@@ -1,15 +1,16 @@
 import pytest
 import torch
 
-from lightstream.core.reducer import AttentionGeMReducer, FusedAttentionGeMReducer, GeMReducer, MeanReducer, SumReducer
-from lightstream.core.reducer.utils import prepare_spatial_mask
+from lightstream.core.reducers import AttentionGeMReducer, FusedAttentionGeMReducer, GeMReducer, MeanReducer, SumReducer
+from lightstream.core.reducers.utils import prepare_spatial_mask
+from lightstream.core.reducers.adapter import ReducerAdapter
 
 
 @pytest.mark.parametrize("reducer_cls", [MeanReducer, SumReducer])
 def test_mask_resize_settings_survive_streaming_conversion_round_trip(reducer_cls):
     reducer = reducer_cls(mask_resize=True, mask_resize_mode="nearest")
 
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     round_tripped = streaming.to_reducer()
 
     assert streaming.mask_resize is True

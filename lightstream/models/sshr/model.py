@@ -10,10 +10,10 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from typing import List
 from torchinfo import summary
 
-from lightstream.core.reducer import MeanReducer
+from lightstream.core.reducers import MeanReducer
 from lightstream.models.segment.resnet import make_resnet_backbone
-from lightstream.core.layers.streamingmerge import StreamingMerge
-from lightstream.core.layers.streaminglayerscale import LayerScale
+from lightstream.core.layers.merge import StreamingMerge
+from lightstream.core.layers.layer_scale import LayerScale
 
 class LocalRectification(nn.Module):
     """

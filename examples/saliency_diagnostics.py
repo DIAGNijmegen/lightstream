@@ -1,4 +1,4 @@
-"""Shared reporting for the opt-in StreamingCNN saliency diagnostics."""
+"""Shared reporting for the opt-in StreamingEngine saliency diagnostics."""
 
 from __future__ import annotations
 

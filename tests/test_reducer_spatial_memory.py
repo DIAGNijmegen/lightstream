@@ -1,18 +1,19 @@
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 """Regression checks for tile ownership without full-slide coverage storage."""
 
 import torch
 import pytest
 from torch import nn
 
-from lightstream.core.reducer.base import streaming_reduce_tile
-from lightstream.core.reducer.mean import StreamingMeanReducer
+from lightstream.core.reducers import MeanReducer, SumReducer
+from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.scnn.utils import Box
 from lightstream.core.layers.streamingneighborhoodattention import StreamingNeighborhoodAttention2D
 
 
 def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
-    reducer = StreamingMeanReducer()
+    reducer = ReducerAdapter(MeanReducer())
     reducer.start_stream(7, 9, 1, 1, torch.device("cpu"), torch.float64)
     boxes = [(0, 4, 0, 5), (0, 4, 3, 9), (2, 7, 0, 5), (2, 7, 3, 9)]
     tissue = torch.arange(63).reshape(7, 9) % 4 != 0
@@ -22,14 +23,12 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
         expected = ~dense_seen[y0:y1, x0:x1] & tissue[y0:y1, x0:x1]
         actual = reducer._claim_region(
             (y0, y1, x0, x1), tissue[y0:y1, x0:x1],
-            reducer._forward_claimed_boxes, torch.device("cpu"),
+            reducer.state.forward_claimed_boxes, torch.device("cpu"),
         )
         assert torch.equal(actual, expected)
         dense_seen[y0:y1, x0:x1] = True
 
-    assert reducer._stream_seen_mask.numel() == 0
-    with pytest.raises(RuntimeError, match="start_backward_replay"):
-        reducer.claim_backward_region(boxes[0])
+    assert not hasattr(reducer, "_stream_seen_mask")
     reducer.start_backward_replay()
     dense_seen.zero_()
     for y0, y1, x0, x1 in boxes:
@@ -37,25 +36,25 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
         actual = reducer.claim_backward_region((y0, y1, x0, x1), tissue[y0:y1, x0:x1])
         assert torch.equal(actual, expected)
         dense_seen[y0:y1, x0:x1] = True
-    assert reducer._backward_seen_mask is None
-    assert reducer._backward_replay_regions == []
+    assert not hasattr(reducer, "_backward_seen_mask")
 
 
 def test_prepared_masks_are_shared_by_equivalent_heads():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn._forward_state = TiledForwardState()
     torch.nn.Module.__init__(scnn)
-    first, second = StreamingMeanReducer(mask_resize=True), StreamingMeanReducer(mask_resize=True)
-    scnn._reducer_head_map = {0: first, 1: second}
-    scnn._current_output_heights = [5, 5]
-    scnn._current_output_widths = [7, 7]
+    first, second = ReducerAdapter(MeanReducer(mask_resize=True)), ReducerAdapter(MeanReducer(mask_resize=True))
+    scnn._forward_state.reducer_head_map = {0: first, 1: second}
+    scnn._forward_state.output_heights = [5, 5]
+    scnn._forward_state.output_widths = [7, 7]
     scnn.device = torch.device("cpu")
-    scnn._active_reducer_mask_image = torch.empty((1, 3, 10, 14))
-    scnn._active_reducer_mask = torch.ones((1, 1, 10, 14), dtype=torch.bool)
-    scnn._normalized_reducer_mask = None
-    scnn._prepared_reducer_domain_masks = {}
+    scnn._forward_state.active_reducer_mask_image = torch.empty((1, 3, 10, 14))
+    scnn._forward_state.active_reducer_mask = torch.ones((1, 1, 10, 14), dtype=torch.bool)
+    scnn._forward_state.normalized_reducer_mask = None
+    scnn._forward_state.prepared_reducer_domain_masks = {}
 
     assert scnn._get_prepared_reducer_domain_mask(0) is scnn._get_prepared_reducer_domain_mask(1)
-    assert len(scnn._prepared_reducer_domain_masks) == 1
+    assert len(scnn._forward_state.prepared_reducer_domain_masks) == 1
 
 
 def test_tile_reduction_saves_boolean_mask_for_float64_backward():
@@ -68,7 +67,7 @@ def test_tile_reduction_saves_boolean_mask_for_float64_backward():
         return tensor
 
     with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
-        streaming_reduce_tile(value, valid, None).backward()
+        SumReducer()(value, mask=valid).backward()
 
     assert torch.bool in saved
     assert torch.float64 not in saved

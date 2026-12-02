@@ -28,7 +28,7 @@ stream_layers = nn.Sequential(
     )
 
 
-sCNN = StreamingCNN(stream_layers, tile_shape=(1, 3, 600, 600))
+sCNN = StreamingEngine(stream_layers, tile_shape=(1, 3, 600, 600))
 str_output = sCNN(image)
 
 final_output = final_layers(str_output)

@@ -3,10 +3,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from lightstream.core.reducer import (
-    NormalizedSigmoidAttentionReducer,
-    StreamingNormalizedSigmoidAttentionReducer,
-)
+from lightstream.core.reducers import NormalizedSigmoidAttentionReducer
+from lightstream.core.reducers.adapter import ReducerAdapter
 
 
 def _reference(values, logits, mask=None):
@@ -70,8 +68,8 @@ def test_streaming_forward_backward_and_conversions_across_tiles():
     torch.autograd.backward(reducer(values, logits), upstream)
     expected_grads = values.grad.clone(), logits.grad.clone()
 
-    streaming = reducer.to_streaming()
-    assert isinstance(streaming, StreamingNormalizedSigmoidAttentionReducer)
+    streaming = ReducerAdapter(reducer)
+    assert streaming.reducer is reducer
     streaming.start_stream(4, 6, 1, 2, values.device, values.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     replay_tiles = []
@@ -83,13 +81,13 @@ def test_streaming_forward_backward_and_conversions_across_tiles():
 
     replay_values = values.detach().clone().requires_grad_(True)
     replay_logits = logits.detach().clone().requires_grad_(True)
-    context = streaming.extra_state_for_backward()
     for x0, x1 in replay_tiles:
-        tile_result = streaming.reduce_tile_for_backward(
+        tile_result, tile_gradient = streaming.build_backward_pair(
             (replay_values[..., x0:x1], replay_logits[..., x0:x1]),
-            torch.ones(4, x1 - x0, dtype=torch.bool), context,
+            upstream, input_y=0, input_x=x0, sides=sides,
+            valid_mask=torch.ones(4, x1 - x0, dtype=torch.bool),
         )
-        torch.autograd.backward(tile_result, upstream)
+        torch.autograd.backward(tile_result, tile_gradient)
     assert torch.allclose(replay_values.grad, expected_grads[0])
     assert torch.allclose(replay_logits.grad, expected_grads[1])
-    assert isinstance(streaming.to_reducer(), NormalizedSigmoidAttentionReducer)
+    assert streaming.to_reducer() is reducer

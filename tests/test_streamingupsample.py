@@ -1,3 +1,4 @@
+from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 import pytest
 import torch
 from copy import deepcopy
@@ -133,11 +134,12 @@ def test_constructor_converts_nearest_upsample_to_streaming_upsample():
 
 def test_bilinear_upsample_statistics_add_explicit_border_loss():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = torch.nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False)
@@ -147,7 +149,7 @@ def test_bilinear_upsample_statistics_add_explicit_border_loss():
         output = module(inpt)
         scnn._forward_gather_statistics_hook(module, (inpt,), output)
 
-    lost = scnn._module_stats[module]["lost"]
+    lost = scnn.geometry.module_stats[module]["lost"]
     assert (lost.top, lost.bottom, lost.left, lost.right) == (1, 1, 1, 1)
     assert torch.all(output[:, :, :1, :] == 0)
     assert torch.all(output[:, :, -1:, :] == 0)
@@ -157,11 +159,12 @@ def test_bilinear_upsample_statistics_add_explicit_border_loss():
 
 def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = torch.nn.Upsample(scale_factor=2, mode="nearest")
@@ -171,7 +174,7 @@ def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
         output = module(inpt)
         scnn._forward_gather_statistics_hook(module, (inpt,), output)
 
-    lost = scnn._module_stats[module]["lost"]
+    lost = scnn.geometry.module_stats[module]["lost"]
     assert lost == Lost(0, 0, 0, 0)
     assert output.shape[-2:] == (10, 14)
     assert torch.all(output == 1)
@@ -187,11 +190,12 @@ def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
 )
 def test_bilinear_upsample_statistics_scale_factor_loss_formula(scale_factor, expected_loss):
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = torch.nn.Upsample(scale_factor=scale_factor, mode="bilinear", align_corners=False)
@@ -201,7 +205,7 @@ def test_bilinear_upsample_statistics_scale_factor_loss_formula(scale_factor, ex
         output = module(inpt)
         scnn._forward_gather_statistics_hook(module, (inpt,), output)
 
-    lost = scnn._module_stats[module]["lost"]
+    lost = scnn.geometry.module_stats[module]["lost"]
     assert (lost.top, lost.bottom, lost.left, lost.right) == (
         expected_loss,
         expected_loss,
@@ -375,11 +379,12 @@ def test_local_rectification_shifted_tile_gradients_keep_bilinear_dependencies()
 
 def test_upsample_statistics_store_pre_upsample_output_stride():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._stats_per_grad_fn = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
@@ -391,7 +396,7 @@ def test_upsample_statistics_store_pre_upsample_output_stride():
         scnn._forward_gather_statistics_hook(module, (inpt,), output.detach().clone())
     scnn._forward_gather_statistics_hook(module, (inpt,), output)
 
-    stats = scnn._module_stats[module]
+    stats = scnn.geometry.module_stats[module]
     assert stats["output_stride"].tolist() == [1, 1, 1]
     assert stats["pre_upsample_output_stride"].tolist() == [1, 2, 2]
     assert stats["backward_valid_lost"] == Lost(0, 0, 0, 0)
@@ -399,51 +404,54 @@ def test_upsample_statistics_store_pre_upsample_output_stride():
 
 def test_upsample_backward_statistics_store_backward_valid_lost():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = torch.nn.Upsample(scale_factor=2, mode="nearest")
     inpt = torch.ones(1, 1, 4, 4, requires_grad=True)
     output = module(inpt)
-    scnn._module_stats[module] = {}
+    scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
     scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
-    assert scnn._module_stats[module]["backward_valid_lost"] == Lost(0, 0, 0, 0)
+    assert scnn.geometry.module_stats[module]["backward_valid_lost"] == Lost(0, 0, 0, 0)
 
 
 def test_nearest_upsample_backward_statistics_do_not_store_bilinear_input_lost():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = torch.nn.Upsample(scale_factor=2, mode="nearest")
     inpt = torch.ones(1, 1, 4, 4, requires_grad=True)
     output = module(inpt)
-    scnn._module_stats[module] = {}
+    scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
     scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
-    stats = scnn._module_stats[module]
+    stats = scnn.geometry.module_stats[module]
     assert stats["backward_valid_lost"] == Lost(0, 0, 0, 0)
     assert stats.get("upsample_backward_input_lost") is None
 
 
 def test_converted_nearest_upsample_uses_backward_valid_lost_without_bilinear_input_lost():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     scnn._streaming_reducers = []
     torch_upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    scnn._module_stats = {
+    scnn.geometry.module_stats = {
         torch_upsample: {
             "grad_lost": Lost(top=0, left=0, bottom=99, right=99),
             "backward_valid_lost": Lost(top=1, left=1, bottom=1, right=1),
@@ -472,9 +480,10 @@ def test_converted_nearest_upsample_uses_backward_valid_lost_without_bilinear_in
 
 def test_safe_input_step_accounts_for_upsample_forward_and_backward_lost_regions():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     torch.nn.Module.__init__(scnn)
     scnn.tile_shape = (1, 1, 64, 64)
-    scnn.tile_gradient_lost = Lost(0, 0, 0, 0)
+    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = StreamingUpsample2d(scale_factor=2, mode="bilinear", align_corners=False)
@@ -484,7 +493,7 @@ def test_safe_input_step_accounts_for_upsample_forward_and_backward_lost_regions
     module.output_stride = torch.tensor([1, 2, 2])
     module.post_upsample_output_stride = module.output_stride
     scnn.stream_module = torch.nn.Sequential(module)
-    scnn._module_stats = {module: {"lost": Lost(top=3, left=5, bottom=7, right=11)}}
+    scnn.geometry.module_stats = {module: {"lost": Lost(top=3, left=5, bottom=7, right=11)}}
 
     safe_h, safe_w = scnn._compute_internal_safe_input_step()
 
@@ -499,11 +508,12 @@ def test_safe_input_step_accounts_for_upsample_forward_and_backward_lost_regions
 
 def test_single_output_valid_input_step_is_reduced_by_upsample_safe_step_without_losing_alignment():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
     torch.nn.Module.__init__(scnn)
     scnn.tile_shape = (1, 1, 64, 64)
-    scnn.tile_gradient_lost = Lost(0, 0, 0, 0)
-    scnn._tile_output_shapes = [(1, 1, 32, 32)]
-    scnn._output_stride_per_output = [torch.tensor([1, 2, 2])]
+    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
+    scnn.geometry.tile_output_shapes = [(1, 1, 32, 32)]
+    scnn.geometry.output_stride_per_output = [torch.tensor([1, 2, 2])]
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = StreamingUpsample2d(scale_factor=2, mode="bilinear", align_corners=False)
@@ -513,7 +523,7 @@ def test_single_output_valid_input_step_is_reduced_by_upsample_safe_step_without
     module.output_stride = torch.tensor([1, 2, 2])
     module.post_upsample_output_stride = module.output_stride
     scnn.stream_module = torch.nn.Sequential(module)
-    scnn._module_stats = {module: {"lost": Lost(top=0, left=0, bottom=0, right=0)}}
+    scnn.geometry.module_stats = {module: {"lost": Lost(top=0, left=0, bottom=0, right=0)}}
 
     step_h, step_w = scnn._compute_valid_input_step([32], [32])
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import os
 import tempfile
 from contextlib import contextmanager
@@ -11,7 +10,7 @@ import torch
 import torch.nn as nn
 
 from lightstream.core.constructor import StreamingConstructor
-from lightstream.core.reducer import BaseReducer
+from lightstream.core.reducers import AdditiveReducer
 
 
 class StreamingModule(nn.Module):
@@ -55,7 +54,7 @@ class StreamingModule(nn.Module):
     """
 
     TILE_CACHE_METADATA_KEY = "tile_cache_metadata"
-    TILE_CACHE_METADATA_VERSION = 1
+    TILE_CACHE_METADATA_VERSION = 2
 
     def __init__(
         self,
@@ -217,12 +216,35 @@ class StreamingModule(nn.Module):
     def _exclusive_tile_cache_lock(self):
         """Hold an exclusive filesystem lock for cache generation."""
         lock_path = self._tile_cache_lock_location()
-        with open(lock_path, "a", encoding="utf-8") as lock_file:
-            fcntl.flock(lock_file, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock_file, fcntl.LOCK_UN)
+        with open(lock_path, "a+b") as lock_file:
+            if os.name == "nt":
+                import msvcrt
+                import time
+
+                lock_file.seek(0, os.SEEK_END)
+                if lock_file.tell() == 0:
+                    lock_file.write(b"\0")
+                    lock_file.flush()
+                while True:
+                    try:
+                        lock_file.seek(0)
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                try:
+                    yield
+                finally:
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock_file, fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file, fcntl.LOCK_UN)
 
     def _default_tile_cache_fname(self) -> str:
         """Return the default cache file name for the configured tile size.
@@ -258,33 +280,9 @@ class StreamingModule(nn.Module):
         TypeError
             If ``output`` contains an unsupported object type.
         """
-        if isinstance(output, torch.Tensor):
-            return [output], ("tensor", None)
-        if isinstance(output, tuple):
-            flat = []
-            children = []
-            for item in output:
-                child_flat, child_spec = cls._flatten_output_structure(item)
-                flat.extend(child_flat)
-                children.append(child_spec)
-            return flat, ("tuple", children)
-        if isinstance(output, list):
-            flat = []
-            children = []
-            for item in output:
-                child_flat, child_spec = cls._flatten_output_structure(item)
-                flat.extend(child_flat)
-                children.append(child_spec)
-            return flat, ("list", children)
-        if isinstance(output, dict):
-            flat = []
-            children = []
-            for key in sorted(output.keys()):
-                child_flat, child_spec = cls._flatten_output_structure(output[key])
-                flat.extend(child_flat)
-                children.append((key, child_spec))
-            return flat, ("dict", children)
-        raise TypeError(f"Unsupported output type for streaming cache metadata: {type(output)}")
+        from lightstream.core.engine.output_helpers import _flatten_output_structure
+
+        return _flatten_output_structure(output)
 
     @classmethod
     def _flatten_output_spec(cls, spec, path: str = "") -> list[str]:
@@ -340,7 +338,7 @@ class StreamingModule(nn.Module):
             output behavior.
         """
         for module in model.modules():
-            if isinstance(module, BaseReducer):
+            if isinstance(module, AdditiveReducer):
                 module._streaming_passthrough = enabled
 
     @staticmethod
@@ -386,7 +384,7 @@ class StreamingModule(nn.Module):
         ``tile_shape`` continues to record the configured tile size.
         """
         reducer_class_names = [
-            module.__class__.__name__ for module in stream_network.modules() if isinstance(module, BaseReducer)
+            module.__class__.__name__ for module in stream_network.modules() if isinstance(module, AdditiveReducer)
         ]
         metadata = {
             "version": self.TILE_CACHE_METADATA_VERSION,

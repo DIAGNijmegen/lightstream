@@ -1,3 +1,5 @@
+from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 import sys
 import types
 
@@ -60,6 +62,8 @@ def test_scnn_toggles_channel_layer_norm_statistics_passthrough(monkeypatch):
     norm = ChannelLayerNorm(3)
     model = torch.nn.Sequential(norm)
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
@@ -145,6 +149,10 @@ def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm(monk
         model[2].norm.bias.copy_(torch.tensor([-1.0, 0.0, 1.0]))
 
     scnn = StreamingCNN.__new__(StreamingCNN)
+
+    scnn.geometry = ModelTileGeometry()
+
+    scnn._forward_state = TiledForwardState()
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
@@ -180,7 +188,7 @@ def test_streaming_statistics_hooks_include_channel_layer_norm(monkeypatch):
     )
 
     norm = scnn.stream_module[1]
-    stats = scnn._module_stats[norm]
+    stats = scnn.geometry.module_stats[norm]
 
     assert stats["stride"].tolist() == [1, 1, 1]
     assert stats["lost"] == Lost(1, 1, 1, 1)
@@ -294,7 +302,9 @@ def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
         "output_stride": torch.tensor([1, 2, 2]),
     }
     scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn._module_stats = {norm: stats}
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.geometry.module_stats = {norm: stats}
     scnn._streaming_reducers = []
 
     converted = scnn._convert_modules_for_streaming(model)
@@ -303,7 +313,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
     assert isinstance(streaming_norm, StreamingChannelLayerNorm)
     assert streaming_norm.grad_lost == stats["grad_lost"]
     torch.testing.assert_close(streaming_norm.output_stride, stats["output_stride"])
-    assert scnn._module_stats == {streaming_norm: stats}
+    assert scnn.geometry.module_stats == {streaming_norm: stats}
 
 
 def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
@@ -318,13 +328,15 @@ def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
         "output_stride": torch.tensor([1, 4, 4]),
     }
     scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn._module_stats = {streaming_norm: stats}
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.geometry.module_stats = {streaming_norm: stats}
 
     restored = scnn._reset_converted_modules(model)
 
     norm = restored[0]
     assert isinstance(norm, ChannelLayerNorm)
-    assert scnn._module_stats == {norm: stats}
+    assert scnn.geometry.module_stats == {norm: stats}
 
 
 def test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_backward():
@@ -486,9 +498,9 @@ def _assert_channel_norm_scnn_parity(elementwise_affine: bool):
     assert scnn.stream_module.norm.elementwise_affine is elementwise_affine
 
     stream_output = scnn.forward(image.detach().clone())
-    assert len(scnn._last_forward_tiles) > 1
-    assert any(y > 0 for y, _, _ in scnn._last_forward_tiles)
-    assert any(x > 0 for _, x, _ in scnn._last_forward_tiles)
+    assert len(scnn._forward_state.tiles) > 1
+    assert any(y > 0 for y, _, _ in scnn._forward_state.tiles)
+    assert any(x > 0 for _, x, _ in scnn._forward_state.tiles)
     torch.testing.assert_close(stream_output, ref_output.detach(), atol=1e-5, rtol=1e-4)
 
     stream_image = image.detach().clone().requires_grad_(True)
@@ -578,7 +590,7 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     streaming_output = scnn.forward(image.detach().clone())
     torch.testing.assert_close(streaming_output, reference_output.detach())
 
-    tile_starts = [(y, x) for y, x, _ in scnn._last_forward_tiles]
+    tile_starts = [(y, x) for y, x, _ in scnn._forward_state.tiles]
     assert tile_starts == [(0, 0), (0, 5), (5, 0), (5, 5)]
     assert tile_starts[-1][0] < tile_starts[-2][0] + tile_shape[0]
     assert tile_starts[-1][1] < tile_starts[1][1] + tile_shape[1]

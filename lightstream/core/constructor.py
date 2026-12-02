@@ -16,12 +16,13 @@ import torch
 import torch.nn as nn
 
 from copy import deepcopy
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.reducer import BaseReducer
-from lightstream.core.layers.streaminglayernorm import ChannelLayerNorm
-from lightstream.core.layers.streaminglayerscale import LayerScale
+from lightstream.core.engine.streaming_engine import StreamingEngine
+from lightstream.core.engine import tile_cache as engine_tile_cache
+from lightstream.core.reducers import AdditiveReducer
+from lightstream.core.layers.layer_norm import ChannelLayerNorm
+from lightstream.core.layers.layer_scale import LayerScale
 from lightstream.core.layers.statisticsprobe import StatisticsProbe
-from lightstream.core.layers.streamingmerge import StreamingMerge
+from lightstream.core.layers.merge import StreamingMerge
 from typing import Any, Callable, Optional
 
 
@@ -54,7 +55,7 @@ class StreamingConstructor:
             Spatial height and width of square NCHW tiles.
         verbose : bool
             If True, print constructor progress and setup-time tile statistics.
-            Per-forward tiling diagnostics are emitted through the StreamingCNN
+            Per-forward tiling diagnostics are emitted through the StreamingEngine
             logger at DEBUG level. Defaults to True.
         deterministic : bool
             Whether to use deterministic cudnn algorithms during streaming setup.
@@ -95,7 +96,7 @@ class StreamingConstructor:
             LayerScale,
             StatisticsProbe,
             StreamingMerge,
-            BaseReducer,
+            AdditiveReducer,
         ]
 
         if add_keep_modules is not None:
@@ -124,6 +125,30 @@ class StreamingConstructor:
         self.keep_modules.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
+        """Prepare streaming and restore the caller's model if setup fails."""
+        original = [(module, dict(module._modules), dict(module._parameters),
+                     dict(module._buffers), module.training)
+                    for module in self.model.modules()]
+        state = deepcopy(self.model.state_dict())
+        gradients = [(parameter, None if parameter.grad is None else parameter.grad.detach().clone())
+                     for parameter in self.model.parameters()]
+        try:
+            return self._prepare_streaming_model()
+        except BaseException:
+            for module, children, parameters, buffers, training in original:
+                module._modules.clear()
+                module._modules.update(children)
+                module._parameters.clear()
+                module._parameters.update(parameters)
+                module._buffers.clear()
+                module._buffers.update(buffers)
+                module.training = training
+            self.model.load_state_dict(state)
+            for parameter, gradient in gradients:
+                parameter.grad = gradient
+            raise
+
+    def _prepare_streaming_model(self) -> nn.Module:
         """Run pre and postprocessing for tile lost calculations
         Returns
         -------
@@ -132,7 +157,7 @@ class StreamingConstructor:
         """
 
         # If tile cache is available, it has already been initialized successfully once
-        if self.tile_cache:
+        if engine_tile_cache.is_compatible(self.tile_cache):
             return self.create_streaming_model()
 
         self._print_verbose("")
@@ -168,7 +193,7 @@ class StreamingConstructor:
         self._print_verbose("")
 
     def create_streaming_model(self) -> nn.Module:
-        return StreamingCNN(
+        return StreamingEngine(
             self.model,
             tile_shape=(1, 3, self.tile_size, self.tile_size),
             deterministic=self.deterministic,

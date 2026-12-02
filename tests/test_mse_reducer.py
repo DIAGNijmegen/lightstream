@@ -7,7 +7,8 @@ import pytest
 import torch
 import torch.nn as nn
 
-from lightstream.core.reducer import MSEReducer, StreamingMSEReducer
+from lightstream.core.reducers import MSEReducer
+from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.scnn.scnn import StreamingCNN
 
 
@@ -90,16 +91,15 @@ def test_empty_mask_resize_validation_and_conversion(use_softmax):
         reducer(torch.ones(2, 3))
     with pytest.raises(TypeError):
         reducer(torch.ones(1, 1, 2, 2, dtype=torch.int64))
-    streamed = reducer.to_streaming()
-    assert isinstance(streamed, StreamingMSEReducer)
-    assert streamed.use_softmax is use_softmax
-    assert streamed.to_reducer().use_softmax is use_softmax
+    streamed = ReducerAdapter(reducer)
+    assert streamed.to_reducer() is reducer
+    assert streamed.reducer.use_softmax is use_softmax
 
 
 def test_independent_mse_heads_have_distinct_passthrough_identities():
     x = torch.randn(1, 2, 3, 4, requires_grad=True)
-    first = MSEReducer().to_streaming()
-    second = MSEReducer(use_softmax=True).to_streaming()
+    first = ReducerAdapter(MSEReducer())
+    second = ReducerAdapter(MSEReducer(use_softmax=True))
     first_output, second_output = first(x), second(x)
     assert first_output is not second_output
     assert first_output.data_ptr() == second_output.data_ptr() == x.data_ptr()
@@ -116,7 +116,7 @@ def test_tiled_forward_and_replay_match_full_frame(use_softmax):
     expected = reducer(x, mask=mask)
     torch.autograd.backward(expected, upstream)
 
-    stream = reducer.to_streaming()
+    stream = ReducerAdapter(reducer)
     stream.start_stream(5, 7, 2, 3, x.device, x.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     for y0, y1 in ((0, 2), (2, 5)):
@@ -127,30 +127,30 @@ def test_tiled_forward_and_replay_match_full_frame(use_softmax):
     torch.testing.assert_close(stream.finish_stream(), expected, rtol=1e-11, atol=1e-12)
 
     replay_x = x.detach().clone().requires_grad_()
-    context = stream.extra_state_for_backward()
-    replay = 0
     for y0, y1 in ((0, 2), (2, 5)):
         for x0, x1 in ((0, 3), (3, 7)):
-            replay = replay + stream.reduce_tile_for_backward(
-                replay_x[..., y0:y1, x0:x1], mask[y0:y1, x0:x1], context
+            replay, gradient = stream.build_backward_pair(
+                replay_x[..., y0:y1, x0:x1], upstream, input_y=y0, input_x=x0,
+                sides=sides, valid_mask=mask[y0:y1, x0:x1]
             )
-    torch.autograd.backward(replay, upstream)
+            torch.autograd.backward(replay, gradient)
     torch.testing.assert_close(replay_x.grad, x.grad, rtol=1e-10, atol=1e-11)
 
 
 @pytest.mark.parametrize("use_softmax", [False, True])
 def test_fully_masked_stream_returns_zero(use_softmax):
     x = torch.randn(1, 2, 3, 4, dtype=torch.float64)
-    stream = MSEReducer(use_softmax=use_softmax).to_streaming()
+    stream = ReducerAdapter(MSEReducer(use_softmax=use_softmax))
     stream.start_stream(3, 4, 1, 2, x.device, x.dtype)
     sides = SimpleNamespace(top=True, left=True, right=True, bottom=True)
     stream.accumulate_stream_tile(x, 0, 0, sides, (0, 3, 0, 4), torch.zeros(3, 4, dtype=torch.bool))
     torch.testing.assert_close(stream.finish_stream(), torch.zeros(1, 2, 1, 1, dtype=x.dtype))
     replay_x = x.clone().requires_grad_()
-    replay = stream.reduce_tile_for_backward(
-        replay_x, torch.zeros(3, 4, dtype=torch.bool), stream.extra_state_for_backward()
+    replay, gradient = stream.build_backward_pair(
+        replay_x, torch.ones_like(stream.finish_stream()), input_y=0, input_x=0,
+        sides=sides, valid_mask=torch.zeros(3, 4, dtype=torch.bool)
     )
-    replay.sum().backward()
+    replay.backward(gradient)
     torch.testing.assert_close(replay_x.grad, torch.zeros_like(replay_x))
 
 

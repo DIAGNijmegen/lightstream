@@ -8,7 +8,8 @@ import torch
 import torch.nn as nn
 
 
-from lightstream.core.reducer import AttentionGeMReducer, FusedAttentionGeMReducer
+from lightstream.core.reducers import AttentionGeMReducer, FusedAttentionGeMReducer
+from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.scnn.scnn import StreamingCNN
 
 
@@ -92,8 +93,8 @@ def test_attention_gem_stopgrad_keeps_values_and_controls_attention(stopgrad, un
     else:
         assert logits.grad is not None and logits.grad.abs().sum() > 0
 
-    streaming = reducer.to_streaming()
-    assert streaming.stopgrad_attention is stopgrad
+    streaming = ReducerAdapter(reducer)
+    assert streaming.reducer.stopgrad_attention is stopgrad
     assert streaming.to_reducer().stopgrad_attention is stopgrad
 
 
@@ -113,14 +114,16 @@ def test_attention_gem_replay_respects_output_clamp(stopgrad, constant):
         valid[0, 1:] = False
         valid[1] = False
     reducer(x, logits, mask=valid).sum().backward()
-    streaming = reducer.to_streaming()
-    streaming.accumulate_valid_tile((x.detach(), logits.detach()), valid)
+    streaming = ReducerAdapter(reducer)
+    streaming.start_stream(2, 3, 1, 1, x.device, x.dtype)
+    sides = SimpleNamespace(top=True, left=True, right=True, bottom=True)
+    streaming.accumulate_stream_tile((x.detach(), logits.detach()), 0, 0, sides, (0, 2, 0, 3), valid)
     replay_x = x.detach().clone().requires_grad_()
     replay_logits = logits.detach().clone().requires_grad_()
-    replay = streaming.reduce_tile_for_backward(
-        (replay_x, replay_logits), valid, streaming.extra_state_for_backward()
-    )
-    replay.sum().backward()
+    replay, gradient = streaming.build_backward_pair(
+        (replay_x, replay_logits), torch.ones_like(streaming.finish_stream()),
+        input_y=0, input_x=0, sides=sides, valid_mask=valid)
+    replay.backward(gradient)
     torch.testing.assert_close(replay_x.grad, x.grad, rtol=1e-9, atol=1e-12)
     if stopgrad:
         assert logits.grad is None and replay_logits.grad is None
@@ -163,7 +166,7 @@ def _fused_formula(y1, y2, y3, logits, *, r, eps, value_weights, attention_weigh
 
 
 def _stream_attention(reducer, x, logits, mask):
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     streaming.start_stream(x.shape[-2], x.shape[-1], x.shape[0], x.shape[1], x.device, x.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     h_mid = x.shape[-2] // 2
@@ -178,7 +181,7 @@ def _stream_attention(reducer, x, logits, mask):
 
 def _stream_fused(reducer, inputs, mask):
     y1, y2, y3, *logits = inputs
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     streaming.start_stream(y1.shape[-2], y1.shape[-1], y1.shape[0], y1.shape[1], y1.device, y1.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     h_mid = y1.shape[-2] // 2
@@ -253,18 +256,17 @@ def test_attention_gem_streaming_backward_replay_matches_nonstreaming_value_and_
     expected_x_grad = x.grad.detach().clone()
     expected_logits_grad = None if stopgrad else logits.grad.detach().clone()
 
-    state_streaming = reducer.to_streaming()
+    state_streaming = ReducerAdapter(reducer)
     valid_mask = torch.ones(x.shape[-2:], dtype=torch.bool) if mask is None else mask
-    state_streaming.accumulate_valid_tile((x.detach(), logits.detach()), valid_mask=valid_mask)
+    state_streaming.start_stream(x.shape[-2], x.shape[-1], x.shape[0], x.shape[1], x.device, x.dtype)
+    sides = SimpleNamespace(top=True, left=True, right=True, bottom=True)
+    state_streaming.accumulate_stream_tile((x.detach(), logits.detach()), 0, 0, sides, (0, x.shape[-2], 0, x.shape[-1]), valid_mask)
 
     replay_x = x.detach().clone().requires_grad_(True)
     replay_logits = logits.detach().clone().requires_grad_(True)
-    replay = state_streaming.reduce_tile_for_backward(
-        (replay_x, replay_logits),
-        valid_mask=valid_mask,
-        global_context=state_streaming.extra_state_for_backward(),
-    )
-    torch.autograd.backward(replay, upstream)
+    replay, gradient = state_streaming.build_backward_pair(
+        (replay_x, replay_logits), upstream, input_y=0, input_x=0, sides=sides, valid_mask=valid_mask)
+    torch.autograd.backward(replay, gradient)
 
     assert torch.allclose(replay_x.grad, expected_x_grad, atol=1e-9, rtol=1e-8)
     if stopgrad:
@@ -293,21 +295,20 @@ def test_fused_attention_gem_streaming_backward_replay_matches_nonstreaming_valu
     expected_value_grads = [value.grad.detach().clone() for value in values]
     expected_logit_grads = [logit.grad.detach().clone() for logit in logits]
 
-    state_streaming = reducer.to_streaming()
+    state_streaming = ReducerAdapter(reducer)
     valid_mask = torch.ones(values[0].shape[-2:], dtype=torch.bool) if mask is None else mask
     with torch.no_grad():
         state_payload = state_streaming(*(tensor.detach() for tensor in (*values, *logits)))
-    state_streaming.accumulate_valid_tile(state_payload, valid_mask=valid_mask)
+    state_streaming.start_stream(values[0].shape[-2], values[0].shape[-1], values[0].shape[0], values[0].shape[1], values[0].device, values[0].dtype)
+    sides = SimpleNamespace(top=True, left=True, right=True, bottom=True)
+    state_streaming.accumulate_stream_tile(state_payload, 0, 0, sides, (0, values[0].shape[-2], 0, values[0].shape[-1]), valid_mask)
 
     replay_values = [value.detach().clone().requires_grad_(True) for value in values]
     replay_logits = [logit.detach().clone().requires_grad_(True) for logit in logits]
     replay_payload = state_streaming(*replay_values, *replay_logits)
-    replay = state_streaming.reduce_tile_for_backward(
-        replay_payload,
-        valid_mask=valid_mask,
-        global_context=state_streaming.extra_state_for_backward(),
-    )
-    torch.autograd.backward(replay, upstream)
+    replay, gradient = state_streaming.build_backward_pair(
+        replay_payload, upstream, input_y=0, input_x=0, sides=sides, valid_mask=valid_mask)
+    torch.autograd.backward(replay, gradient)
 
     for actual, expected in zip(replay_values, expected_value_grads):
         assert torch.allclose(actual.grad, expected, atol=1e-9, rtol=1e-8)

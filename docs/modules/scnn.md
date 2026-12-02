@@ -1,12 +1,16 @@
 # Streaming CNN layers
 
-`lightstream.core.scnn` is the documented public module for streaming CNN layer
-building blocks. Import channel layer normalization and layer scale helpers from
-this package instead of private implementation modules:
+`lightstream.core.engine` exposes `StreamingEngine`, the tiled execution facade.
+Layer building blocks are exported from `lightstream.core.layers`:
 
 ```python
-from lightstream.core.scnn import ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm
+from lightstream.core.layers import ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm
 ```
+
+An engine is configured with a model and tile shape. Call it for tiled forward,
+then pass the image and output gradients to `backward` for training. Use
+`get_tile_cache()` to save measured geometry and pass it as `state_dict` when
+constructing another engine; incompatible cache versions are remeasured.
 
 ## LayerScale for discoverable learned scaling
 
@@ -27,7 +31,7 @@ class Block(torch.nn.Module):
 with a module-based scale:
 
 ```python
-from lightstream.core.scnn import LayerScale
+from lightstream.core.layers import LayerScale
 
 class Block(torch.nn.Module):
     def __init__(self):
@@ -42,7 +46,7 @@ class Block(torch.nn.Module):
 starts at zero:
 
 ```python
-from lightstream.core.scnn import LayerScale
+from lightstream.core.layers import LayerScale
 
 class ResidualBlock(torch.nn.Module):
     def __init__(self, branch):
@@ -63,7 +67,7 @@ the input tensor.
 Raw `nn.Parameter` multiplications inside arbitrary `forward` code are not
 represented as child modules, so the streaming converter cannot discover or
 replace them automatically. `LayerScale` makes the operation explicit in the
-module tree, allowing `StreamingCNN` conversion to replace it with
+module tree, allowing `StreamingEngine` conversion to replace it with
 `StreamingLayerScale` while preserving the `scale` state-dict key.
 
 ## Saliency and input gradients
@@ -105,7 +109,7 @@ memory and backward-processing overhead.
 ### Production saliency generation
 
 Construct the model with `saliency=True`. In this mode,
-`StreamingCNN.backward` gathers input gradients and assembles `saliency_map`.
+`StreamingEngine.backward` gathers input gradients and assembles `saliency_map`.
 This incurs additional memory use and backward-processing cost. Configure the
 mode at construction time; do not mutate `gather_input_gradient` after the
 constructor has installed the associated hooks.
@@ -121,14 +125,14 @@ those older assembly approaches are unsuitable rather than defining additional
 success criteria. Diagnostic candidate maps and write-count maps are not
 created during ordinary training.
 
-Full-resolution saliency maps—and, especially, diagnostic candidate maps—scale
-with the complete NCHW input tensor. A float64 RGB 4608 × 4608 map is
+Full-resolution saliency mapsâ€”and, especially, diagnostic candidate mapsâ€”scale
+with the complete NCHW input tensor. A float64 RGB 4608 Ã— 4608 map is
 approximately 486 MiB, and detailed diagnostics may allocate several such
 maps. Use detailed diagnostics only when that memory cost is acceptable.
 
 ## Output stride and input-alignment metadata
 
-After `StreamingCNN` has been configured, it exposes four read-only metadata
+After `StreamingEngine` has been configured, it exposes four read-only metadata
 attributes:
 
 | Attribute | Type | Meaning |
@@ -161,7 +165,7 @@ height, width = image.shape[-2:]
 
 padded_height = ((height + align_h - 1) // align_h) * align_h
 padded_width = ((width + align_w - 1) // align_w) * align_w
-# Apply your normal image/target padding to padded_height × padded_width.
+# Apply your normal image/target padding to padded_height Ã— padded_width.
 ```
 
 To fail early instead, either call the validator directly or opt into it on a
@@ -209,4 +213,4 @@ first find that output by `path` in `output_metadata`, then translate the
 original extent using that entry's `stride`. Never use
 `required_input_alignment` (for example, 512) as an output-cropping stride.
 
-::: lightstream.core.scnn
+::: lightstream.core.engine.StreamingEngine

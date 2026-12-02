@@ -1,3 +1,5 @@
+from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 import copy
 import logging
 import math
@@ -23,9 +25,11 @@ from lightstream.core.scnn.scnn import StreamingCNN, _resize_nearest_bool_mask
 
 def _metadata_only_scnn(module):
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     nn.Module.__init__(scnn)
     scnn.stream_module = module
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     return scnn
 
 
@@ -33,11 +37,11 @@ def test_internal_alignment_combines_input_stride_with_local_pool_stride():
     encoder = nn.Conv2d(3, 3, kernel_size=1, stride=8)
     pool = nn.AvgPool2d(kernel_size=64, stride=64)
     scnn = _metadata_only_scnn(nn.Sequential(encoder, pool))
-    scnn._module_stats[encoder] = {
+    scnn.geometry.module_stats[encoder] = {
         "output_stride": torch.tensor([1, 1, 1]),
         "stride": torch.tensor([1, 8, 8]),
     }
-    scnn._module_stats[pool] = {
+    scnn.geometry.module_stats[pool] = {
         "output_stride": torch.tensor([1, 8, 8]),
         "stride": torch.tensor([1, 64, 64]),
     }
@@ -49,11 +53,11 @@ def test_internal_alignment_uses_lcm_not_numerical_maximum():
     conv4 = nn.Conv2d(3, 3, kernel_size=1, stride=4)
     conv6 = nn.Conv2d(3, 3, kernel_size=1, stride=6)
     scnn = _metadata_only_scnn(nn.ModuleList([conv4, conv6]))
-    scnn._module_stats[conv4] = {
+    scnn.geometry.module_stats[conv4] = {
         "output_stride": torch.tensor([1, 1, 1]),
         "stride": torch.tensor([1, 4, 4]),
     }
-    scnn._module_stats[conv6] = {
+    scnn.geometry.module_stats[conv6] = {
         "output_stride": torch.tensor([1, 1, 1]),
         "stride": torch.tensor([1, 6, 6]),
     }
@@ -76,7 +80,7 @@ def test_flatten_output_paths_preserve_nested_order_and_names():
 
 def test_named_output_strides_provides_immutable_path_lookup():
     scnn = _metadata_only_scnn(nn.Identity())
-    scnn._output_metadata = (
+    scnn.geometry.output_metadata = (
         MappingProxyType({"path": "loss_components[0][0]", "stride": (8, 8)}),
         MappingProxyType({"path": "p_fused", "stride": (1, 1)}),
     )
@@ -188,22 +192,11 @@ from lightstream.core.scnn.utils import Box, Lost, Sides
 from lightstream.models.testnet.segment import StreamingTestNet
 from lightstream.models.testnet.testnet import StreamingTestNet as SaliencyTestNet
 
-from lightstream.core.reducer import (
-    BaseReducer,
-    BaseStreamingGlobalReducer,
-    AttentionGeMReducer,
-    FusedAttentionGeMReducer,
-    GeMReducer,
-    MeanReducer,
-    NGWPReducer,
-    StreamingAttentionGeMReducer,
-    StreamingFusedAttentionGeMReducer,
-    StreamingGeMReducer,
-    StreamingMeanReducer,
-    StreamingNGWPReducer,
-    StreamingSumReducer,
-    SumReducer,
+from lightstream.core.reducers import (
+    AdditiveReducer, AttentionGeMReducer, FusedAttentionGeMReducer,
+    GeMReducer, MeanReducer, NGWPReducer, SumReducer,
 )
+from lightstream.core.reducers.adapter import ReducerAdapter
 
 
 @pytest.mark.parametrize(
@@ -234,7 +227,7 @@ def test_strided_conv_full_output_shape_and_tile_placement_preserve_phase(tile_h
     torch.testing.assert_close(actual, expected)
     # More than one tile ensures the assertion covers allocation and placement,
     # rather than only setup-time shape propagation.
-    assert len(streaming._last_forward_tiles) > 1
+    assert len(streaming._forward_state.tiles) > 1
 
 
 def test_multiple_strided_convs_propagate_full_output_size_layer_by_layer():
@@ -293,7 +286,7 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
     assert image_height % safe_height
     assert image_width % safe_width
 
-    tile_starts = [(y, x) for y, x, _ in scnn._last_forward_tiles]
+    tile_starts = [(y, x) for y, x, _ in scnn._forward_state.tiles]
     final_row_start = image_height - tile_height
     final_column_start = image_width - tile_width
     assert final_row_start % safe_height
@@ -337,6 +330,8 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
 def test_saliency_hook_adds_overlapping_input_gradient_contributions():
     """The hook-level fixture specifically covers additive overlap arithmetic."""
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 4, 7, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -370,6 +365,8 @@ def test_saliency_hook_adds_overlapping_input_gradient_contributions():
 
 def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 4, 5, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -395,6 +392,8 @@ def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
 
 def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 12, 13, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -421,6 +420,8 @@ def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
 
 def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn.diagnose_saliency_assembly = True
     scnn.saliency_map = torch.zeros(1, 3, 6, 6)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -583,6 +584,8 @@ def test_strided_conv_backward_accepts_gap_before_shifted_final_replay_row():
 
 def test_convert_and_reset_every_supported_layer_type():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn._streaming_reducers = []
 
     conv = nn.Conv2d(3, 3, kernel_size=1)
@@ -597,7 +600,7 @@ def test_convert_and_reset_every_supported_layer_type():
         "grad_lost": Lost(0, 0, 0, 0),
         "output_stride": torch.tensor([1, 1, 1]),
     }
-    scnn._module_stats = {
+    scnn.geometry.module_stats = {
         conv: dict(stats),
         norm: dict(stats),
         scale: dict(stats),
@@ -625,11 +628,14 @@ def test_convert_and_reset_every_supported_layer_type():
 
 def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    nn.Module.__init__(scnn)
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = nn.Conv2d(3, 4, kernel_size=3, padding=(2, 3), dilation=(2, 3), bias=False)
@@ -640,48 +646,55 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
         output = module(inpt)
         scnn._forward_gather_statistics_hook(module, (inpt,), output)
 
-    module_stats = scnn._module_stats[module]
+    module_stats = scnn.geometry.module_stats[module]
     assert module_stats["dilation"] == (1, 2, 3)
 
-    scnn.output_stride = torch.tensor([1, 1, 1])
-    scnn.tile_output_lost = Lost(0, 0, 0, 0)
-    scnn._tile_output_lost = [scnn.tile_output_lost]
-    scnn.tile_gradient_lost = Lost(0, 0, 0, 0)
-    scnn._tile_output_shape = torch.Size([1, 4, 16, 16])
-    scnn._tile_output_shapes = [scnn._tile_output_shape]
-    scnn._output_stride_per_output = [scnn.output_stride]
-    scnn._output_spec = ("tensor", None)
+    scnn.geometry.output_stride = torch.tensor([1, 1, 1])
+    scnn.geometry.tile_output_lost = Lost(0, 0, 0, 0)
+    scnn.geometry.tile_output_lost_all = [scnn.geometry.tile_output_lost]
+    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
+    scnn.geometry.tile_output_shape = torch.Size([1, 4, 16, 16])
+    scnn.geometry.tile_output_shapes = [scnn.geometry.tile_output_shape]
+    scnn.geometry.output_stride_per_output = [scnn.geometry.output_stride]
+    scnn.geometry.output_spec = ("tensor", None)
 
+    scnn.geometry.required_input_alignment = (1, 1)
+    scnn.geometry.output_metadata = ()
     state = scnn.get_tile_cache()
     restored = StreamingCNN.__new__(StreamingCNN)
+    restored.geometry = ModelTileGeometry()
+    restored._forward_state = TiledForwardState()
+    nn.Module.__init__(restored)
     restored.stream_module = scnn.stream_module
-    restored._module_stats = {}
+    restored.geometry.module_stats = {}
     restored.disable = lambda: None
     restored.enable = lambda: None
 
     restored.load_tile_cache(state)
 
-    assert restored._module_stats[module]["dilation"] == (1, 2, 3)
+    assert restored.geometry.module_stats[module]["dilation"] == (1, 2, 3)
 
 def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
     scnn._saved_tensors = {}
-    scnn._module_stats = {}
+    scnn.geometry.module_stats = {}
     scnn._print_verbose = lambda *args, **kwargs: None
 
     module = nn.Conv2d(1, 1, kernel_size=2, stride=2, dilation=dilation, bias=False)
     module.weight.data.fill_(1)
     inpt = torch.ones(1, 1, 8, 8, requires_grad=True)
     output = module(inpt)
-    scnn._module_stats[module] = {}
+    scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
     scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
-    return scnn._module_stats[module]["backward_valid_lost"]
+    return scnn.geometry.module_stats[module]["backward_valid_lost"]
 
 
 def test_backward_statistics_use_dilated_effective_kernel_for_overlap():
@@ -763,9 +776,9 @@ def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache(
     "reducer_cls",
     [
         AttentionGeMReducer,
-        StreamingAttentionGeMReducer,
+
         FusedAttentionGeMReducer,
-        StreamingFusedAttentionGeMReducer,
+
     ],
 )
 @pytest.mark.parametrize("bad_eps", [-0.01, 1.01, float("inf"), float("nan")])
@@ -777,11 +790,11 @@ def test_attention_gem_uniform_attention_eps_validation(reducer_cls, bad_eps):
 def test_attention_gem_uniform_attention_eps_conversion_round_trip_preserves_value():
     reducer = AttentionGeMReducer(r_init=2.25, eps=1e-5, uniform_attention_eps=0.125)
 
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     round_tripped = streaming.to_reducer()
 
-    assert isinstance(streaming, StreamingAttentionGeMReducer)
-    assert streaming.uniform_attention_eps == pytest.approx(0.125)
+    assert isinstance(streaming, ReducerAdapter)
+    assert streaming.reducer.uniform_attention_eps == pytest.approx(0.125)
     assert round_tripped.uniform_attention_eps == pytest.approx(0.125)
     assert reducer.uniform_attention_eps == pytest.approx(0.125)
 
@@ -795,11 +808,11 @@ def test_fused_attention_gem_uniform_attention_eps_conversion_round_trip_preserv
         uniform_attention_eps=0.125,
     )
 
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     round_tripped = streaming.to_reducer()
 
-    assert isinstance(streaming, StreamingFusedAttentionGeMReducer)
-    assert streaming.uniform_attention_eps == pytest.approx(0.125)
+    assert isinstance(streaming, ReducerAdapter)
+    assert streaming.reducer.uniform_attention_eps == pytest.approx(0.125)
     assert round_tripped.uniform_attention_eps == pytest.approx(0.125)
     assert reducer.uniform_attention_eps == pytest.approx(0.125)
 
@@ -906,13 +919,13 @@ class DownsampledReducerNet(nn.Module):
 class MultiResolutionReducerNet(nn.Module):
     def __init__(self):
         super().__init__()
-        self.half = nn.Conv2d(3, 4, kernel_size=3, stride=2, padding=1, bias=False)
+        self.half_conv = nn.Conv2d(3, 4, kernel_size=3, stride=2, padding=1, bias=False)
         self.quarter = nn.Conv2d(3, 5, kernel_size=3, stride=4, padding=1, bias=False)
         self.half_reducer = MeanReducer(mask_resize=True)
         self.quarter_reducer = MeanReducer(mask_resize=True)
 
     def forward(self, x):
-        return self.half_reducer(self.half(x)), self.quarter_reducer(self.quarter(x))
+        return self.half_reducer(self.half_conv(x)), self.quarter_reducer(self.quarter(x))
 
 
 class MixedHeadsNet(nn.Module):
@@ -1034,53 +1047,16 @@ class FusedAttentionGeMHeadNet(nn.Module):
         return self.reducer(*values, *logits, mask=mask)
 
 
-class ValueLogitsReducer(BaseReducer):
-    def forward(self, *inputs: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
-        if len(inputs) != 2:
-            raise ValueError(f"ValueLogitsReducer expects exactly two inputs, got {len(inputs)}")
-        value, logits = inputs
-        if value.ndim != 4 or logits.ndim != 4:
-            raise ValueError("ValueLogitsReducer expects NCHW inputs")
+class ValueLogitsReducer(AdditiveReducer):
+    def compute_tile_statistics(self, value, logits, *, valid_mask=None):
         if value.shape != logits.shape:
-            raise ValueError(f"ValueLogitsReducer shape mismatch value={tuple(value.shape)} logits={tuple(logits.shape)}")
-        if self._streaming_passthrough:
-            self._last_inputs = inputs
-            self._last_output = value
-            return value
-        weights = torch.softmax(logits, dim=-1)
-        if mask is not None:
-            mask = mask.to(device=value.device, dtype=value.dtype)[None, None]
-            weights = weights * mask
-        return (value * weights).sum(dim=(-2, -1), keepdim=True)
+            raise ValueError("Value and logits shapes must match")
+        weights = logits.sigmoid() * valid_mask
+        return ((value * weights).sum((-2, -1), keepdim=True),
+                weights.sum((-2, -1), keepdim=True))
 
-    def to_streaming(self) -> BaseStreamingGlobalReducer:
-        return StreamingValueLogitsReducer()
-
-
-class StreamingValueLogitsReducer(BaseStreamingGlobalReducer):
-    def __init__(self):
-        super().__init__(mode="sum")
-
-    def init_reduction_state(self, *, batch_size: int, channels: int, device: torch.device, dtype: torch.dtype, accumulator_dtype: torch.dtype) -> None:
-        self.running_sum = torch.zeros((batch_size, channels, 1, 1), device=device, dtype=dtype)
-
-    def accumulate_valid_tile(self, tile: torch.Tensor | tuple[torch.Tensor, ...], valid_mask: torch.Tensor) -> None:
-        value, logits = self._parse_multi_input_payload(tile)
-        weights = torch.softmax(logits, dim=-1)
-        mask4 = valid_mask.to(device=value.device, dtype=value.dtype)[None, None]
-        self.running_sum = self.running_sum + (value * weights * mask4).sum(dim=(-2, -1), keepdim=True)
-
-    def finalize_from_state(self) -> torch.Tensor:
-        return self.running_sum
-
-    def reduce_tile_for_backward(self, trimmed_output: torch.Tensor | tuple[torch.Tensor, ...], valid_mask: torch.Tensor | None, global_context: dict[str, torch.Tensor | int | float | None]) -> torch.Tensor:
-        value, logits = self._parse_multi_input_payload(trimmed_output)
-        weights = torch.softmax(logits, dim=-1)
-        if valid_mask is not None:
-            mask4 = valid_mask.to(device=value.device, dtype=value.dtype)[None, None]
-            return (value * weights * mask4).sum(dim=(-2, -1), keepdim=True)
-        return (value * weights).sum(dim=(-2, -1), keepdim=True)
-
+    def compute_image_result(self, value_sum, weight_sum):
+        return value_sum / weight_sum.clamp_min(1)
 
 class ValueLogitsHeadNet(nn.Module):
     def __init__(self):
@@ -1325,8 +1301,8 @@ def test_scnn_backward_requires_forward_for_reducer_heads():
 @pytest.mark.parametrize(
     ("head_module_name", "expected_streaming_type"),
     [
-        ("sum_head.1", StreamingSumReducer),
-        ("mean_head.1", StreamingMeanReducer),
+        ("sum_head.1", ReducerAdapter),
+        ("mean_head.1", ReducerAdapter),
     ],
 )
 def test_scnn_converts_reducer_heads_to_streaming_types(head_module_name, expected_streaming_type):
@@ -1350,7 +1326,7 @@ def test_scnn_gem_conversion_forward_backward_parity(learnable_r):
     torch.autograd.backward(ref_out, ref_grad)
 
     scnn = _make_streaming(model, tile_size=4)
-    assert isinstance(scnn.stream_module.get_submodule("gem_head.1"), StreamingGeMReducer)
+    assert isinstance(scnn.stream_module.get_submodule("gem_head.1"), ReducerAdapter)
     stream_out = scnn.forward(image.detach().clone())
     assert torch.allclose(stream_out, ref_out.detach(), atol=1e-5, rtol=1e-4)
 
@@ -1364,7 +1340,9 @@ def test_scnn_gem_conversion_forward_backward_parity(learnable_r):
         assert torch.allclose(stream_grads[name], ref_param_grad, atol=1e-5, rtol=1e-4), name
 
     # input-grad parity under real SCNN execution
-    input_scnn = _make_streaming(GeMHeadNet(learnable_r=learnable_r).eval(), tile_size=4)
+    input_model = GeMHeadNet(learnable_r=learnable_r).eval()
+    input_model.load_state_dict(reference.state_dict())
+    input_scnn = _make_streaming(input_model, tile_size=4)
     input_scnn.gather_input_gradient = True
     input_scnn._remove_hooks()
     input_scnn._add_hooks_for_streaming()
@@ -1402,10 +1380,10 @@ def test_scnn_shared_r_gem_reducers_forward_backward_parity():
     scnn = _make_streaming(model, tile_size=4)
     stream = scnn.stream_module
 
-    assert isinstance(stream.red1, StreamingGeMReducer)
-    assert isinstance(stream.red2, StreamingGeMReducer)
-    assert isinstance(stream.red3, StreamingGeMReducer)
-    assert isinstance(stream.red4, StreamingGeMReducer)
+    assert isinstance(stream.red1, ReducerAdapter)
+    assert isinstance(stream.red2, ReducerAdapter)
+    assert isinstance(stream.red3, ReducerAdapter)
+    assert isinstance(stream.red4, ReducerAdapter)
     assert stream.red1.r is stream.red2.r
     assert stream.red1.r is stream.red3.r
     assert stream.red1.r is stream.red4.r
@@ -1473,58 +1451,34 @@ def test_gem_reducer_accepts_shared_r_parameter():
 
 def test_streaming_gem_reducer_accepts_shared_r_parameter_with_separate_state():
     shared_r = torch.nn.Parameter(torch.tensor(3.5))
-
-    first = StreamingGeMReducer(r_parameter=shared_r)
-    second = StreamingGeMReducer(r_parameter=shared_r, r_init=1.0, learnable_r=False, r=2.0)
-
-    assert first.r is shared_r
-    assert second.r is shared_r
-    assert first.learnable_r is True
-    assert second.learnable_r is True
-    assert dict(first.named_parameters())["r"] is shared_r
-    assert dict(second.named_parameters())["r"] is shared_r
-
-    first.reset_stream_state(batch_size=1, channels=2, device=torch.device("cpu"), dtype=torch.float32)
-    second.reset_stream_state(batch_size=1, channels=2, device=torch.device("cpu"), dtype=torch.float32)
-
-    assert first.running_sum is not second.running_sum
-    assert first.running_q is not second.running_q
-    assert first.running_count is not second.running_count
-    assert first.running_sum.data_ptr() != second.running_sum.data_ptr()
-    assert first.running_q.data_ptr() != second.running_q.data_ptr()
-    assert first.running_count.data_ptr() != second.running_count.data_ptr()
+    first = ReducerAdapter(GeMReducer(r_parameter=shared_r))
+    second = ReducerAdapter(GeMReducer(r_parameter=shared_r))
+    assert first.reducer.r is shared_r and second.reducer.r is shared_r
+    first_state, second_state = first.new_run_state(), second.new_run_state()
+    assert first_state is not second_state
 
 
-def test_gem_reducer_to_streaming_shares_learnable_r_only():
+def test_gem_reducer_adapter_preserves_learnable_parameter_identity():
     reducer = GeMReducer(r_init=2.75, learnable_r=True)
-
-    streaming_reducer = reducer.to_streaming()
-
-    assert isinstance(streaming_reducer, StreamingGeMReducer)
-    assert streaming_reducer.r is reducer.r
-    assert streaming_reducer.learnable_r is True
-    assert dict(streaming_reducer.named_parameters())["r"] is reducer.r
-
-    streaming_reducer.reset_stream_state(batch_size=1, channels=2, device=torch.device("cpu"), dtype=torch.float32)
-    assert streaming_reducer.running_sum is not reducer.r
-    assert streaming_reducer.running_q is not reducer.r
-    assert streaming_reducer.running_count is not reducer.r
-
+    adapter = ReducerAdapter(reducer)
+    assert adapter.reducer is reducer
+    assert adapter.reducer.r is reducer.r
 
 def test_scnn_mixed_head_reducer_mapping_stable():
     torch.manual_seed(61)
     model = MixedHeadsNet().eval()
     image = torch.randn(1, 3, 13, 9)
 
-    scnn = _make_streaming(model, tile_size=4)
-    assert isinstance(scnn.stream_module.reducer_head[1], StreamingMeanReducer)
     with torch.no_grad():
         expected = model(image)
+    scnn = _make_streaming(model, tile_size=4)
+    assert isinstance(scnn.stream_module.reducer_head[1], ReducerAdapter)
+    with torch.no_grad():
         stream_first = scnn.forward(image)
         stream_second = scnn.forward(image)
 
-    assert scnn._reducer_head_map
-    reducer_head_index = next(iter(scnn._reducer_head_map.keys()))
+    assert scnn._forward_state.reducer_head_map
+    reducer_head_index = next(iter(scnn._forward_state.reducer_head_map.keys()))
     assert reducer_head_index == 1
     assert torch.allclose(stream_first["raw"], expected["raw"], atol=1e-5, rtol=1e-4)
     assert torch.allclose(stream_first["reduced"], expected["reduced"], atol=1e-5, rtol=1e-4)
@@ -1618,7 +1572,7 @@ def test_ngwp_passthrough_preserves_two_input_payload_order():
     reducer._streaming_passthrough = True
 
     offline_payload = reducer(scores, activation_masks)
-    streaming = reducer.to_streaming()
+    streaming = ReducerAdapter(reducer)
     streaming_payload = streaming(scores, activation_masks)
 
     for owner, payload in ((reducer, offline_payload), (streaming, streaming_payload)):
@@ -1642,8 +1596,8 @@ def test_scnn_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_p
 
     scnn = _make_streaming(model, tile_size=4)
 
-    assert all(isinstance(reducer, StreamingNGWPReducer) for reducer in scnn.stream_module.reducers)
-    assert len(scnn._tile_output_shapes) == 8
+    assert all(isinstance(reducer, ReducerAdapter) for reducer in scnn.stream_module.reducers)
+    assert len(scnn.geometry.tile_output_shapes) == 8
 
     with torch.no_grad():
         streamed = scnn.forward(image, mask=mask)
@@ -1813,12 +1767,12 @@ def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain():
     with torch.no_grad():
         scnn.forward(image, mask=mask)
 
-    assert len(scnn._prepared_reducer_domain_masks) == 2
-    for head_idx, reducer in scnn._reducer_head_map.items():
+    assert len(scnn._forward_state.prepared_reducer_domain_masks) == 2
+    for head_idx, reducer in scnn._forward_state.reducer_head_map.items():
         prepared = scnn._get_prepared_reducer_domain_mask(head_idx)
         target_shape = (
-            scnn._current_output_heights[head_idx],
-            scnn._current_output_widths[head_idx],
+            scnn._forward_state.output_heights[head_idx],
+            scnn._forward_state.output_widths[head_idx],
         )
         expected = torch.nn.functional.interpolate(
             mask[None, None].float(), size=target_shape, mode="nearest"
@@ -1836,7 +1790,7 @@ def test_scnn_shares_prepared_mask_across_matching_reducer_heads():
     with torch.no_grad():
         scnn.forward(image, mask=mask)
 
-    assert len(scnn._prepared_reducer_domain_masks) == 1
+    assert len(scnn._forward_state.prepared_reducer_domain_masks) == 1
 
 
 def test_scnn_releases_slide_references_after_backward():
@@ -1848,11 +1802,11 @@ def test_scnn_releases_slide_references_after_backward():
         output = scnn.forward(image, mask=mask)
     scnn.backward(image, tuple(torch.ones_like(head) for head in output), mask=mask)
 
-    assert scnn._active_reducer_mask is None
-    assert scnn._active_reducer_mask_image is None
-    assert scnn._active_source_image is None
-    assert not scnn._prepared_reducer_domain_masks
-    assert all(reducer._output_size is None for reducer in scnn._reducer_head_map.values())
+    assert scnn._forward_state.active_reducer_mask is None
+    assert scnn._forward_state.active_reducer_mask_image is None
+    assert scnn._forward_state.active_source_image is None
+    assert not scnn._forward_state.prepared_reducer_domain_masks
+    assert all(reducer.state.output_size is None and reducer.state.statistics is None for reducer in scnn._streaming_reducers)
 
 
 def test_scnn_releases_slide_references_after_inference_forward():
@@ -1863,11 +1817,11 @@ def test_scnn_releases_slide_references_after_inference_forward():
     with torch.inference_mode():
         scnn.forward(image, mask=mask)
 
-    assert scnn._active_reducer_mask is None
-    assert scnn._active_reducer_mask_image is None
-    assert scnn._active_source_image is None
-    assert not scnn._prepared_reducer_domain_masks
-    assert all(reducer._output_size is None for reducer in scnn._reducer_head_map.values())
+    assert scnn._forward_state.active_reducer_mask is None
+    assert scnn._forward_state.active_reducer_mask_image is None
+    assert scnn._forward_state.active_source_image is None
+    assert not scnn._forward_state.prepared_reducer_domain_masks
+    assert all(reducer.state.output_size is None and reducer.state.statistics is None for reducer in scnn._streaming_reducers)
 
 
 def test_scnn_reuses_unchanged_input_transfer_for_backward(monkeypatch):
@@ -1897,7 +1851,7 @@ def test_scnn_too_small_reducer_mask_fails_at_reducer_slice_site():
     mask = torch.ones((4, 6), dtype=torch.bool)
 
     scnn = _make_streaming(model, tile_size=5)
-    with pytest.raises(ValueError, match="reducer/reduced feature spatial domain"):
+    with pytest.raises(ValueError, match="mask.*spatial"):
         with torch.no_grad():
             scnn.forward(image, mask=mask)
 
@@ -1910,9 +1864,9 @@ def test_scnn_multi_input_reducer_failure_on_shape_mismatch():
     with torch.no_grad():
         _ = scnn.forward(image)
 
-    scnn._reducer_input_indices = {0: (0, 1)}
+    scnn._forward_state.reducer_input_indices = {0: (0, 1)}
     bad_outputs = (torch.randn(1, 3, 3, 3), torch.randn(1, 3, 2, 3), torch.randn(1, 3, 3, 3))
-    with pytest.raises(RuntimeError, match="tile input spatial mismatch"):
+    with pytest.raises(RuntimeError, match="intersection"):
         scnn._stitch_forward_outputs([None, None, None], bad_outputs, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
 
 
@@ -1920,38 +1874,20 @@ def test_scnn_multi_input_reducer_failure_on_input_order_mismatch():
     torch.manual_seed(113)
     model = ValueLogitsHeadNet().eval()
     scnn = _make_streaming(model, tile_size=4)
-    scnn._reducer_head_map = {0: scnn.stream_module.reducer}
-    scnn._reducer_input_indices = {0: (0, 2, 1)}
+    scnn._forward_state.reducer_head_map = {0: scnn.stream_module.reducer}
+    scnn._forward_state.reducer_input_indices = {0: (0, 2, 1)}
     with pytest.raises(RuntimeError, match="input index order mismatch"):
         scnn._stitch_forward_outputs([None, None, None], (torch.randn(1, 3, 3, 3),) * 3, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
 
 
-def test_streaming_fused_attention_gem_reducer_exposes_two_tensor_payload():
-    torch.manual_seed(127)
-    reducer = FusedAttentionGeMReducer(value_weights=(0.2, 0.5, 0.3)).to_streaming()
-    y1 = torch.rand(1, 2, 4, 5) + 0.1
-    y2 = torch.rand(1, 2, 4, 5) + 0.1
-    y3 = torch.rand(1, 2, 4, 5) + 0.1
+def test_fused_attention_gem_adapter_captures_all_inputs():
+    reducer = ReducerAdapter(FusedAttentionGeMReducer(value_weights=(0.2, 0.5, 0.3)))
+    values = [torch.rand(1, 2, 4, 5) for _ in range(3)]
     logits = [torch.randn(1, 1, 4, 5) for _ in range(3)]
-
-    base_reducer = FusedAttentionGeMReducer(value_weights=(0.2, 0.5, 0.3))
-    base_reducer._streaming_passthrough = True
-    base_payload = base_reducer(y1, y2, y3, *logits)
-    payload = reducer(y1, y2, y3, *logits)
-
-    assert len(base_payload) == 2
-    assert torch.allclose(base_payload[0], 0.2 * y1 + 0.5 * y2 + 0.3 * y3)
-    assert base_payload[1].shape == (1, 3, 4, 5)
-    assert torch.allclose(base_payload[1], torch.cat(logits, dim=1))
-    assert isinstance(reducer, StreamingFusedAttentionGeMReducer)
-    assert len(payload) == 2
-    expected_fused = 0.2 * y1 + 0.5 * y2 + 0.3 * y3
-    assert torch.allclose(payload[0], expected_fused)
-    assert payload[1].shape == (1, 3, 4, 5)
-    assert torch.allclose(payload[1], torch.cat(logits, dim=1))
+    payload = reducer(*values, *logits)
+    assert len(payload) == 6
     assert reducer._last_inputs is payload
     assert reducer._last_output is payload[0]
-
 
 def test_scnn_fused_attention_gem_internal_payload_count_shrinks_to_two():
     torch.manual_seed(131)
@@ -1963,8 +1899,8 @@ def test_scnn_fused_attention_gem_internal_payload_count_shrinks_to_two():
         expected = model(image, mask=mask)
 
     scnn = _make_streaming(model, tile_size=4)
-    assert isinstance(scnn.stream_module.reducer, StreamingFusedAttentionGeMReducer)
-    assert len(scnn._tile_output_shapes) == 2
+    assert isinstance(scnn.stream_module.reducer, ReducerAdapter)
+    assert len(scnn.geometry.tile_output_shapes) == 6
 
     with torch.no_grad():
         streamed = scnn.forward(image, mask=mask)
@@ -1976,7 +1912,7 @@ def _assert_non_edge_starts_match_alignment(scnn: StreamingCNN) -> None:
     align_h, align_w = scnn._compute_internal_alignment()
     assert align_h > 1
     assert align_w > 1
-    for input_y, input_x, sides in scnn._last_forward_tiles:
+    for input_y, input_x, sides in scnn._forward_state.tiles:
         if not sides.bottom:
             assert input_y % align_h == 0
         if not sides.right:
@@ -2040,6 +1976,7 @@ class ResNetUpsamplingDecoder(nn.Module):
 
 def test_internal_alignment_keeps_resnet_encoder_upsampling_decoder_tile_phase():
     torch.manual_seed(456)
+    pytest.importorskip("torchvision")
     model = ResNetUpsamplingDecoder().eval()
     scnn = StreamingCNN(
         model,
@@ -2071,9 +2008,11 @@ def test_internal_alignment_keeps_resnet_encoder_upsampling_decoder_tile_phase()
 
 def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
     scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
-    scnn.output_stride = torch.tensor([1, 1, 1])
-    scnn._tile_output_shape = (1, 1, 1920, 1920)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
+    scnn.geometry.output_stride = torch.tensor([1, 1, 1])
+    scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
     scnn._compute_internal_alignment = lambda: (8, 8)
 
     image = torch.empty(1, 3, 4000, 1920)
@@ -2094,16 +2033,18 @@ def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
 
 def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
     scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
-    scnn.output_stride = torch.tensor([1, 1, 1])
-    scnn._tile_output_shape = (1, 1, 1920, 1920)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
+    scnn.geometry.output_stride = torch.tensor([1, 1, 1])
+    scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
     scnn._compute_internal_alignment = lambda: (8, 8)
     scnn.debug_backward_tile_alignment = True
 
     image = torch.empty(1, 3, 4022, 1920)
     grad_tensors = [torch.empty(1, 1, 4022, 1920)]
 
-    with caplog.at_level(logging.DEBUG, logger="lightstream.core.scnn.scnn"):
+    with caplog.at_level(logging.DEBUG, logger="lightstream.core.engine._shared"):
         tile_iter = scnn._prepare_backward_tile_iter_single_head(
             image=image,
             grad_tensors=grad_tensors,

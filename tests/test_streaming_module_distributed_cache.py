@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import sys
 import types
 from pathlib import Path
@@ -18,7 +19,7 @@ def _load_streaming_module():
         "lightstream",
         "lightstream.core",
         "lightstream.core.constructor",
-        "lightstream.core.reducer",
+        "lightstream.core.reducers",
     ]
     previous_modules = {name: sys.modules.get(name) for name in stub_names}
 
@@ -28,13 +29,13 @@ def _load_streaming_module():
     lightstream_core.__path__ = []
     constructor_module = types.ModuleType("lightstream.core.constructor")
     constructor_module.StreamingConstructor = None
-    reducer_module = types.ModuleType("lightstream.core.reducer")
-    reducer_module.BaseReducer = nn.Module
+    reducer_module = types.ModuleType("lightstream.core.reducers")
+    reducer_module.AdditiveReducer = nn.Module
 
     sys.modules["lightstream"] = lightstream
     sys.modules["lightstream.core"] = lightstream_core
     sys.modules["lightstream.core.constructor"] = constructor_module
-    sys.modules["lightstream.core.reducer"] = reducer_module
+    sys.modules["lightstream.core.reducers"] = reducer_module
 
     try:
         spec = importlib.util.spec_from_file_location(
@@ -235,7 +236,7 @@ def test_distributed_nonzero_rank_errors_when_cache_missing_after_barrier(monkey
     monkeypatch.setattr(StreamingModule, "_distributed_rank", staticmethod(lambda: 1))
     monkeypatch.setattr(StreamingModule, "_distributed_barrier", staticmethod(lambda: None))
 
-    with pytest.raises(RuntimeError, match=f"Rank 1.*Expected cache path: {cache_path}"):
+    with pytest.raises(RuntimeError, match=f"Rank 1.*Expected cache path: {re.escape(str(cache_path))}"):
         StreamingModule(nn.Identity(), 8, tile_cache_path=cache_path)
 
     assert DummyConstructor.calls == []

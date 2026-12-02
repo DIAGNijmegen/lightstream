@@ -126,7 +126,7 @@ def _assert_close_with_diagnostics(
             "diagnostics are requested"
         )
     if streaming is not None and actual_detached.ndim >= 4:
-        starts = [(int(y), int(x)) for y, x, _ in streaming._last_forward_tiles]
+        starts = [(int(y), int(x)) for y, x, _ in streaming._forward_state.tiles]
         context.append(f"input_tile_starts={starts}")
 
         valid_heights, valid_widths = streaming._compute_valid_output_sizes()
@@ -156,7 +156,7 @@ def _assert_close_with_diagnostics(
                 (start, start + int(streaming.tile_shape[-1])) for start in columns
             ]
         else:
-            stride = streaming._output_stride_per_output[0]
+            stride = streaming.geometry.output_stride_per_output[0]
             stride_y, stride_x = int(stride[1]), int(stride[2])
             input_y, input_x = y * stride_y, x * stride_x
             y_boundaries = [
@@ -1077,7 +1077,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     value = torch.randn(1, 3, *image_shape)
     expected = full_prefix(value)
     actual = streaming(value)
-    starts = [(y, x) for y, x, _ in streaming._last_forward_tiles]
+    starts = [(y, x) for y, x, _ in streaming._forward_state.tiles]
     rows = sorted({y for y, _ in starts})
     columns = sorted({x for _, x in starts})
     valid_heights, valid_widths = streaming._compute_valid_output_sizes()
@@ -1087,7 +1087,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     assert rows[-1] != (len(rows) - 1) * step_y
     assert columns[-1] != (len(columns) - 1) * step_x
     # Tokenizer stride 4 followed by the stage downsampler stride 2.
-    assert streaming.output_stride.tolist() == [1, 8, 8]
+    assert streaming.geometry.output_stride.tolist() == [1, 8, 8]
     assert all(y % 8 == 0 and x % 8 == 0 for y, x in starts)
     _assert_close_with_diagnostics(
         actual,

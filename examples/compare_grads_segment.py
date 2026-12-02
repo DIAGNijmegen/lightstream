@@ -161,7 +161,7 @@ def _run_compare(args: argparse.Namespace, img: torch.Tensor, mask: torch.Tensor
     network.stream_network.mean = network.stream_network.mean.to(device=device, dtype=dtype)
     network.stream_network.std = network.stream_network.std.to(device=device, dtype=dtype)
 
-    # Valid StreamingCNN debug information
+    # Valid StreamingEngine debug information
     print("output_spec:", network.stream_network._output_spec)
     print(
         "output_stride_per_output:",

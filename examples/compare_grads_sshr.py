@@ -239,7 +239,7 @@ def _run_compare(args: argparse.Namespace, img: torch.Tensor, mask: torch.Tensor
         f"(shifted boundary tiles by axis={shifted_boundaries})"
     )
 
-    # Valid StreamingCNN debug information
+    # Valid StreamingEngine debug information
     print("output_spec:", network.stream_network._output_spec)
     print(
         "output_stride_per_output:",

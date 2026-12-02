@@ -1,3 +1,4 @@
+from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 import types
 
 import pytest
@@ -21,11 +22,12 @@ class _IdentityNeighborhoodAttention(nn.Module):
 
 def _statistics_collector():
     collector = StreamingCNN.__new__(StreamingCNN)
+    collector.geometry = ModelTileGeometry()
     collector.eps = 1e-5
     collector.dtype = torch.float32
     collector.device = torch.device("cpu")
     collector._saved_tensors = {}
-    collector._module_stats = {}
+    collector.geometry.module_stats = {}
     collector._print_verbose = lambda *args, **kwargs: None
     return collector
 
@@ -57,7 +59,7 @@ def test_nat_statistics_derive_validity_from_input_and_declared_support(
     expected_lost = Lost(top=3, left=4, bottom=4, right=3)
     assert len(inspected_tensors) == 1
     assert inspected_tensors[0] is inputs
-    assert collector._module_stats[module]["lost"] == expected_lost
+    assert collector.geometry.module_stats[module]["lost"] == expected_lost
 
     expected_mask = torch.zeros_like(output)
     expected_mask[

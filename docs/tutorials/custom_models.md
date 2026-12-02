@@ -27,7 +27,7 @@ Before implementing a streaming version of your model, make sure that the follow
 ```python
 import torch.nn as nn
 
-from lightstream.core.scnn import ChannelLayerNorm
+from lightstream.core.layers import ChannelLayerNorm
 
 num_channels = 64
 streamable_block = nn.Sequential(
@@ -154,7 +154,7 @@ def forward(self, x):
 
 ```
 
-- Backward pass/training step: The StreamingCNN object that defines the streaming network requires the gradient and input image as input. To actually backpropagate the input, you can use the `backward_streaming` function which requires the input image and the gradient of the head of the model.
+- Backward pass/training step: The StreamingEngine object that defines the streaming network requires the gradient and input image as input. To actually backpropagate the input, you can use the `backward_streaming` function which requires the input image and the gradient of the head of the model.
 
 ```python
 
@@ -216,7 +216,7 @@ after_streaming_init_callbacks: list[Callable[[torch.nn.modules], None], ...] | 
 
 The `saliency=False` default affects only collection of the input gradient; it
 does **not** disable parameter gradients or parameter training. Use
-`saliency=True` when a production run needs `StreamingCNN.backward` to assemble
+`saliency=True` when a production run needs `StreamingEngine.backward` to assemble
 an input `saliency_map`. Select this at construction time rather than mutating
 `gather_input_gradient` after input-gradient hooks have been installed. See
 [Saliency and input gradients](../modules/scnn.md#saliency-and-input-gradients)
@@ -249,7 +249,7 @@ python examples/grad_compare_testnet.py --no-input-grad
 ```
 
 Full-resolution saliency and diagnostic candidate maps scale with the complete
-NCHW input tensor. A float64 RGB 4608 × 4608 map is approximately 486 MiB;
+NCHW input tensor. A float64 RGB 4608 Ã— 4608 map is approximately 486 MiB;
 detailed diagnostics may allocate several such maps. Diagnostic candidate and
 write-count maps are not allocated during ordinary training.
 

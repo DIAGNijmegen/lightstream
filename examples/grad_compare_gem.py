@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from lightstream.core.reducer import AttentionGeMReducer
+from lightstream.core.reducers import AttentionGeMReducer
 from lightstream.modules.streaming import StreamingModule
 
 

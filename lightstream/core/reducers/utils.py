@@ -25,14 +25,14 @@ def normalize_spatial_mask(mask: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
         return mask[None, None].to(device=x.device, dtype=torch.bool)
 
     if mask.ndim == 3:
-        if mask.shape[0] != x.shape[0] or mask.shape[-2:] != x.shape[-2:]:
+        if mask.shape[0] not in (1, x.shape[0]) or mask.shape[-2:] != x.shape[-2:]:
             raise ValueError(
                 f"3D mask shape {tuple(mask.shape)} must be [N,H,W] with N={x.shape[0]}, H/W={tuple(x.shape[-2:])}"
             )
         return mask[:, None].to(device=x.device, dtype=torch.bool)
 
     if mask.ndim == 4:
-        if mask.shape[0] != x.shape[0] or mask.shape[-2:] != x.shape[-2:]:
+        if mask.shape[0] not in (1, x.shape[0]) or mask.shape[-2:] != x.shape[-2:]:
             raise ValueError(
                 f"4D mask shape {tuple(mask.shape)} must be [N,1,H,W] with N={x.shape[0]}, H/W={tuple(x.shape[-2:])}"
             )
@@ -82,13 +82,13 @@ def prepare_spatial_mask(
     if mask.ndim == 2:
         mask_nchw = mask[None, None]
     elif mask.ndim == 3:
-        if mask.shape[0] != x.shape[0]:
+        if mask.shape[0] not in (1, x.shape[0]):
             raise ValueError(
                 f"3D mask shape {tuple(mask.shape)} must be [N,H,W] with N={x.shape[0]} before resizing"
             )
         mask_nchw = mask[:, None]
     else:
-        if mask.shape[0] != x.shape[0]:
+        if mask.shape[0] not in (1, x.shape[0]):
             raise ValueError(
                 f"4D mask shape {tuple(mask.shape)} must have N={x.shape[0]} before resizing"
             )

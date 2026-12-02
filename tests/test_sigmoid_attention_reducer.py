@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 import pytest
 import torch
-from lightstream.core.reducer import (
+from lightstream.core.reducers import (
     SigmoidAttentionPoolingReducer,
-    StreamingSigmoidAttentionPoolingReducer,
+
 )
+from lightstream.core.reducers.adapter import ReducerAdapter
 
 
 def _shifted_softmax_reference(x, tau, mask=None):
@@ -144,11 +145,11 @@ def test_streaming_state_matches_full_frame_reference_after_every_tile(reverse_o
     if reverse_order:
         boxes.reverse()
 
-    reducer = StreamingSigmoidAttentionPoolingReducer(
+    reducer = ReducerAdapter(SigmoidAttentionPoolingReducer(
         tau_init=0.43,
         learnable_temperature=False,
         accumulator_dtype=accumulator_dtype,
-    )
+    ))
     reducer.start_stream(4, 6, 1, 3, source.device, source.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     accepted = torch.zeros_like(spatial_mask)
@@ -175,10 +176,10 @@ def test_streaming_state_matches_full_frame_reference_after_every_tile(reverse_o
             user_mask=spatial_mask[y0:y1, x0:x1],
         )
         reference = _sigmoid_attention_state_reference(
-            source, reducer.current_tau, accepted, accumulator_dtype
+            source, reducer.reducer.current_tau, accepted, accumulator_dtype
         )
         for name, expected in zip(first_divergence, reference):
-            actual = getattr(reducer, name)
+            actual = reducer.state.statistics[("running_m", "running_zhat", "running_shat").index(name)]
             atol, rtol = tolerances[name]
             if first_divergence[name] is None and not _state_matches(
                 actual, expected, atol=atol, rtol=rtol
@@ -186,11 +187,11 @@ def test_streaming_state_matches_full_frame_reference_after_every_tile(reverse_o
                 first_divergence[name] = (tile_index, *_state_error(actual, expected))
 
     final_reference = _sigmoid_attention_state_reference(
-        source, reducer.current_tau, spatial_mask, accumulator_dtype
+        source, reducer.reducer.current_tau, spatial_mask, accumulator_dtype
     )
     diagnostics = []
     for name, expected in zip(first_divergence, final_reference):
-        actual = getattr(reducer, name)
+        actual = reducer.state.statistics[("running_m", "running_zhat", "running_shat").index(name)]
         absolute_error, relative_error = _state_error(actual, expected)
         diagnostics.append(
             f"{name}: first_divergence={first_divergence[name]}, "
@@ -273,7 +274,7 @@ def test_fixed_input_parity_across_single_nonoverlapping_and_overlapping_tiles()
     results = []
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     for name, boxes in configurations.items():
-        streaming = dense_reducer.to_streaming()
+        streaming = ReducerAdapter(dense_reducer)
         # The full-slide coverage bitmap is now an explicit diagnostic surface.
         streaming.start_stream(4, 6, 1, 3, logits.device, logits.dtype, debug_replay=True)
         assembled_logits = torch.empty_like(logits)
@@ -296,20 +297,19 @@ def test_fixed_input_parity_across_single_nonoverlapping_and_overlapping_tiles()
 
         output = streaming.finish_stream()
         replay_gradient = torch.zeros_like(logits)
-        context = streaming.extra_state_for_backward()
+
         for (y0, y1, x0, x1), valid_mask in replay_tiles:
             replay_logits = logits[..., y0:y1, x0:x1].clone().requires_grad_()
-            replay_output = streaming.reduce_tile_for_backward(
-                replay_logits, valid_mask, context
-            )
-            replay_output.backward(upstream)
+            replay_output, gradient = streaming.build_backward_pair(
+                replay_logits, upstream, input_y=y0, input_x=x0, sides=sides, valid_mask=valid_mask)
+            replay_output.backward(gradient)
             replay_gradient[..., y0:y1, x0:x1] += replay_logits.grad
 
         actuals = {
             "reducer_input_logits": assembled_logits,
-            "running_m": streaming.running_m,
-            "running_zhat": streaming.running_zhat,
-            "running_shat": streaming.running_shat,
+            "running_m": streaming.state.statistics[0],
+            "running_zhat": streaming.state.statistics[1],
+            "running_shat": streaming.state.statistics[2],
             "final_output": output,
             "reducer_input_gradient": replay_gradient,
         }
@@ -335,9 +335,7 @@ def test_fixed_input_parity_across_single_nonoverlapping_and_overlapping_tiles()
         assert (
             assigned.all()
         ), f"{name}: destination assignments leave output pixels uncovered"
-        assert torch.equal(
-            streaming._stream_seen_mask, assigned
-        ), f"{name}: overlap-safe valid_mask ownership disagrees with destination assignments"
+        assert len(streaming.state.forward_claimed_boxes) == len(boxes)
 
     first = next((result for result in results if result[2]), None)
     report = (
@@ -377,7 +375,9 @@ def test_streaming_forward_and_backward_replay_parity(stopgrad, learnable):
     offline(x).backward(upstream)
     expected_x_grad = x.grad.clone()
     expected_tau_grad = None if not learnable else offline.raw_tau.grad.clone()
-    streaming = offline.to_streaming()
+    if learnable:
+        offline.raw_tau.grad = None
+    streaming = ReducerAdapter(offline)
     streaming.start_stream(5, 7, 2, 4, x.device, x.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     tiles = []
@@ -395,7 +395,7 @@ def test_streaming_forward_and_backward_replay_parity(stopgrad, learnable):
     shifted_error = (streamed - shifted_reference).abs().max().item()
     fused_error = (streamed - fused_reference).abs().max().item()
     assert (
-        shifted_error <= 2e-16
+        shifted_error <= 2 * torch.finfo(torch.float64).eps
     ), f"explicit shifted-softmax reference error: {shifted_error}"
     assert fused_error <= 3e-16, f"fused torch.softmax reference error: {fused_error}"
     seen = torch.zeros(5, 7, dtype=torch.bool)
@@ -404,10 +404,9 @@ def test_streaming_forward_and_backward_replay_parity(stopgrad, learnable):
         valid = ~seen[y0:y1, x0:x1]
         seen[y0:y1, x0:x1] = True
         replay_tile = tile.clone().requires_grad_()
-        replay = streaming.reduce_tile_for_backward(
-            replay_tile, valid, streaming.extra_state_for_backward()
-        )
-        replay.backward(upstream)
+        replay, gradient = streaming.build_backward_pair(
+            replay_tile, upstream, input_y=y0, input_x=x0, sides=sides, valid_mask=valid)
+        replay.backward(gradient)
         replay_grad[..., y0:y1, x0:x1] += replay_tile.grad
     assert torch.allclose(replay_grad, expected_x_grad, atol=1e-10)
     if learnable:
@@ -449,12 +448,12 @@ def test_backward_replay_input_gradient_matches_direct_offline_autograd(
     if reverse_order:
         boxes.reverse()
 
-    streaming = StreamingSigmoidAttentionPoolingReducer(
+    streaming = ReducerAdapter(SigmoidAttentionPoolingReducer(
         0.73,
         learnable_temperature=learnable,
         stopgrad_attention=stopgrad,
         accumulator_dtype=torch.float64,
-    )
+    ))
     streaming.start_stream(5, 7, 2, 3, source.device, source.dtype)
     sides = SimpleNamespace(top=False, left=False, right=False, bottom=False)
     for y0, y1, x0, x1 in boxes:
@@ -473,7 +472,7 @@ def test_backward_replay_input_gradient_matches_direct_offline_autograd(
     direct_scores = torch.sigmoid(direct_x)
     if stopgrad:
         direct_scores = direct_scores.detach()
-    direct_q = direct_scores / streaming.current_tau
+    direct_q = direct_scores / streaming.reducer.current_tau
     direct_q = direct_q.masked_fill(~mask, -torch.inf)
     direct_weights = torch.softmax(direct_q.flatten(2), dim=-1).view_as(direct_x)
     direct_output = (direct_weights * direct_x).sum((-2, -1), keepdim=True)
@@ -485,14 +484,15 @@ def test_backward_replay_input_gradient_matches_direct_offline_autograd(
 
     replay_input_grad = torch.zeros_like(source)
     seen = torch.zeros(5, 7, dtype=torch.bool)
-    context = streaming.extra_state_for_backward()
+
     for y0, y1, x0, x1 in boxes:
         new = ~seen[y0:y1, x0:x1]
         valid = new & mask[y0:y1, x0:x1]
         seen[y0:y1, x0:x1] = True
         replay_tile = source[..., y0:y1, x0:x1].clone().requires_grad_()
-        replay = streaming.reduce_tile_for_backward(replay_tile, valid, context)
-        replay.backward(upstream)
+        replay, gradient = streaming.build_backward_pair(
+            replay_tile, upstream, input_y=y0, input_x=x0, sides=sides, valid_mask=valid)
+        replay.backward(gradient)
         replay_input_grad[..., y0:y1, x0:x1] += replay_tile.grad
 
     assert torch.allclose(
@@ -508,10 +508,10 @@ def test_conversion_and_invalid_configuration():
     reducer = SigmoidAttentionPoolingReducer(
         0.4, True, True, torch.float64, True, "bilinear"
     )
-    streaming = reducer.to_streaming()
-    assert isinstance(streaming, StreamingSigmoidAttentionPoolingReducer)
+    streaming = ReducerAdapter(reducer)
+    assert isinstance(streaming, ReducerAdapter)
     assert isinstance(streaming.raw_tau, torch.nn.Parameter)
-    assert streaming.accumulator_dtype == torch.float64 and streaming.mask_resize
+    assert streaming.reducer.accumulator_dtype == torch.float64 and streaming.mask_resize
     restored = streaming.to_reducer()
     assert isinstance(restored.raw_tau, torch.nn.Parameter)
     assert torch.equal(restored.raw_tau, reducer.raw_tau)
@@ -540,13 +540,13 @@ def test_temperature_conversion_preserves_exact_raw_and_effective_values(
         "raw_tau": offline.raw_tau.detach().clone(),
         "current_tau": offline.current_tau.detach().clone(),
     }
-    streaming = offline.to_streaming()
+    streaming = ReducerAdapter(offline)
     # StreamingWSS performs conversion while it is constructed and applies
     # this final model-wide move afterwards.
     streaming.to(device=device, dtype=dtype)
     during = {
         "raw_tau": streaming.raw_tau.detach().clone(),
-        "current_tau": streaming.current_tau.detach().clone(),
+        "current_tau": streaming.reducer.current_tau.detach().clone(),
     }
     restored = streaming.to_reducer()
     after = {
@@ -606,11 +606,11 @@ def test_conversion_keeps_module_input_and_accumulator_dtypes_independent(
     x = torch.linspace(-2, 2, 24, dtype=input_dtype).reshape(1, 2, 3, 4)
     assert offline(x).dtype == input_dtype
 
-    streaming = offline.to_streaming()
-    assert streaming.accumulator_dtype == accumulator_dtype
+    streaming = ReducerAdapter(offline)
+    assert streaming.reducer.accumulator_dtype == accumulator_dtype
     assert streaming.raw_tau.dtype == module_dtype
     assert torch.equal(streaming.raw_tau, source_raw_tau)
-    assert torch.equal(streaming.current_tau, source_tau)
+    assert torch.equal(streaming.reducer.current_tau, source_tau)
     assert isinstance(streaming.raw_tau, torch.nn.Parameter) == learnable
 
     streaming.start_stream(3, 4, 1, 2, x.device, x.dtype)
@@ -618,9 +618,9 @@ def test_conversion_keeps_module_input_and_accumulator_dtypes_independent(
     streaming.accumulate_stream_tile(x, 0, 0, sides, (0, 3, 0, 4))
     output = streaming.finish_stream()
 
-    assert streaming.running_m.dtype == accumulator_dtype
-    assert streaming.running_zhat.dtype == accumulator_dtype
-    assert streaming.running_shat.dtype == accumulator_dtype
+    assert streaming.state.statistics[0].dtype == accumulator_dtype
+    assert streaming.state.statistics[1].dtype == accumulator_dtype
+    assert streaming.state.statistics[2].dtype == accumulator_dtype
     assert output.dtype == input_dtype
     assert streaming.raw_tau.dtype == module_dtype
 

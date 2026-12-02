@@ -51,7 +51,7 @@ The softmax option can accept logits directly; inputs already normalized by a
 spatial softmax should use the default mode. An empty valid set returns zero.
 
 ```python
-from lightstream.core.reducer import MSEReducer
+from lightstream.core.reducers import MSEReducer
 
 raw_consistency = MSEReducer()(instance_values)
 softmax_consistency = MSEReducer(use_softmax=True)(instance_logits)
@@ -124,7 +124,7 @@ derivatives are zero. A shared upstream network can still receive gradients
 from the value branch.
 
 ```python
-from lightstream.core.reducer import AttentionGeMReducer, SoftmaxAttentionReducer
+from lightstream.core.reducers import AttentionGeMReducer, SoftmaxAttentionReducer
 
 gem = AttentionGeMReducer(r_init=3.0, stopgrad_attention=True)
 softmax = SoftmaxAttentionReducer(stopgrad_attention=True)
@@ -178,3 +178,34 @@ The teacher is always detached. The output is a spatial **sum** per batch
 and class; average across samples and classes in the caller if desired.
 An empty valid set returns zero. This computes a KL objective, rather than
 pooling instance values.
+
+# Whole-image reducers
+
+Import reducers from `lightstream.core.reducers`. Each reducer is the same `nn.Module` in ordinary and streamed execution. Positional inputs are spatial tensors; the optional `mask` argument selects valid positions per sample. The result is one tensor. Trainable reducer parameters retain their identity when streaming is enabled, so optimizers created before configuration remain valid.
+
+To add a reducer, subclass `AdditiveReducer` and implement `compute_tile_statistics(*inputs, valid_mask=None)` and `compute_image_result(*statistics)`. Return a tuple of compact additive statistics from the first method. The second method receives their image-wide sums as separate arguments and returns a tensor. Statistics should stay independent of image height and width. For example:
+
+The first input must be NCHW. Aligned auxiliary inputs supplied as `[N,H,W]` are presented to `compute_tile_statistics` as `[N,1,H,W]` in both whole-image and tiled execution.
+
+```python
+from lightstream.core.reducers import AdditiveReducer
+
+class WeightedMean(AdditiveReducer):
+    def compute_tile_statistics(self, values, weights, *, valid_mask=None):
+        if valid_mask is not None:
+            weights = weights * valid_mask
+        return (values * weights).sum((-2, -1), keepdim=True), weights.sum((-2, -1), keepdim=True)
+
+    def compute_image_result(self, value_sum, weight_sum):
+        return value_sum / weight_sum.clamp_min(1)
+```
+
+A streaming run accumulates statistics without retaining tile graphs. During backward it differentiates the whole-image result with respect to the statistics and recomputes each tile. Reducer parameters used in either method therefore participate in autograd. The internal adapter handles ownership of overlapping rectangles; extension code should apply the supplied validity mask without collapsing its batch dimension.
+
+Softmax-based built-ins use shifted statistics and stable merging. MSE uses centered moments when operating on raw values. Fully masked outputs follow each reducer's documented mathematical convention.
+
+## Migration and checkpoints
+
+Replace `lightstream.core.reducer` imports with `lightstream.core.reducers`; remove `Streaming*Reducer` and calls to `to_streaming()` or `to_reducer()`. Construct the public reducer once and let the streaming engine capture it. Parameters and buffers keep their public module names, so ordinary model checkpoints can be loaded by their existing keys when the surrounding model structure is unchanged. Checkpoints containing separate streaming reducer objects or optimizer state tied to converted parameter objects require explicit migration and should be checked against the receiving model's state dictionary.
+
+For WEISS, update imports in `weiss/models/base/modules.py`, `weiss/models/decoders/swinmil/model.py`, `weiss/models/decoders/swinmil/segment_model.py`, `weiss/models/decoders/segmil/model.py`, and `weiss/models/decoders/wsss/model.py`. The custom reducer in `weiss/models/decoders/wsss/kl.py` must implement the two methods above, or use `AttentionKLDivergenceReducer` if its semantics match. Update `tests/test_hierarchical_reducers.py` accordingly. These are instructions for the separate WEISS repository; no WEISS files are changed here.

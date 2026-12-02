@@ -5,7 +5,8 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lightstream.core.reducer import MeanReducer, StreamingMeanReducer
+from lightstream.core.reducers import MeanReducer
+from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.layers import LayerScale, StreamingLayerScale
 from lightstream.core.layers import LayerScale as ImportedLayerScale
 
@@ -176,7 +177,7 @@ def test_scnn_layer_scale_reducer_head_forward_backward_scale_gradient_parity():
         normalize_on_gpu=False,
     )
     assert isinstance(scnn.stream_module.features[1], StreamingLayerScale)
-    assert isinstance(scnn.stream_module.head[1], StreamingMeanReducer)
+    assert isinstance(scnn.stream_module.head[1], ReducerAdapter)
 
     stream_output = scnn.forward(image.detach().clone())
     torch.testing.assert_close(stream_output, ref_output.detach(), atol=1e-5, rtol=1e-4)
@@ -257,7 +258,7 @@ def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
         streaming_output = scnn(image)
         torch.testing.assert_close(streaming_output, reference_output.detach())
 
-        tile_starts = [(y, x) for y, x, _ in scnn._last_forward_tiles]
+        tile_starts = [(y, x) for y, x, _ in scnn._forward_state.tiles]
         assert any(
             0 < next_x - x < tile_shape[1]
             for (y, x), (next_y, next_x) in zip(tile_starts, tile_starts[1:])
