@@ -1,7 +1,27 @@
+"""Replay forward tiles to accumulate parameter and optional input gradients.
+
+Replay accumulates gradients across overlapping input tiles.
+"""
+
 from ._shared import (BackwardContext, Box, H_DIM, Lost, Sides, W_DIM, _is_backward_streaming_module, _new_value_indices, copy, logger, logging, math, torch)
 
 class TiledBackwardMixin:
+    """Prepare and execute backward replay for individual tiles.
+    """
     def _prepare_backward_tile_iter_single_head(self, image, grad_tensors, tile_height, tile_width):
+        """Plan replay tiles for a single output head and its gradient.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            Input tensor in NCHW layout.
+        grad_tensors : list of torch.Tensor or None
+            Flat gradients corresponding to the output heads.
+        tile_height : int
+            Input tile height in pixels.
+        tile_width : int
+            Input tile width in pixels.
+        """
         grad_lost = self.geometry.tile_gradient_lost
         output_height = self.geometry.tile_output_shape[H_DIM]
         output_width = self.geometry.tile_output_shape[W_DIM]
@@ -88,6 +108,25 @@ class TiledBackwardMixin:
         tile_height,
         tile_width,
     ):
+        """Plan replay tiles covering multiple output heads.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            Input tensor in NCHW layout.
+        n_rows : int
+            Number of tile rows.
+        n_cols : int
+            Number of tile columns.
+        valid_input_height : int
+            Usable input tile height in pixels.
+        valid_input_width : int
+            Usable input tile width in pixels.
+        tile_height : int
+            Input tile height in pixels.
+        tile_width : int
+            Input tile width in pixels.
+        """
         return list(
             self._iter_input_tiles(
                 image=image,
@@ -100,6 +139,19 @@ class TiledBackwardMixin:
             )
         )
     def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
+        """Replay one input tile and accumulate gradients for its output heads.
+
+        Parameters
+        ----------
+        backward_ctx : BackwardContext
+            Replay context for the current backward tile.
+        input_y : int
+            Vertical tile origin in input-image pixels.
+        input_x : int
+            Horizontal tile origin in input-image pixels.
+        sides : Sides
+            Flags identifying tile edges that touch the image boundary.
+        """
         input_loc = Box(input_y, backward_ctx.tile_height, input_x, backward_ctx.tile_width, sides)
         tile = backward_ctx.image[
             :,
@@ -192,6 +244,27 @@ class TiledBackwardMixin:
         sides,
         backward_ctx,
     ):
+        """Build the tile output and corresponding gradient for one head.
+
+        Parameters
+        ----------
+        head_idx : int
+            Index of the output head in the flattened structure.
+        head_output : torch.Tensor
+            Output tensor for one head on the current tile.
+        tile_outputs : list of torch.Tensor
+            Flat output tensors produced by the current tile.
+        head_grad : torch.Tensor
+            Gradient tensor for one output head.
+        tile_input_y : int
+            Vertical input-tile origin in image pixels.
+        tile_input_x : int
+            Horizontal input-tile origin in image pixels.
+        sides : Sides
+            Flags identifying tile edges that touch the image boundary.
+        backward_ctx : BackwardContext
+            Replay context for the current backward tile.
+        """
         head_lost = self._get_tile_lost_for_sides(sides, self.geometry.tile_output_lost_all[head_idx])
         head_tile_height = self.geometry.tile_output_shapes[head_idx][H_DIM]
         head_tile_width = self.geometry.tile_output_shapes[head_idx][W_DIM]
@@ -266,6 +339,19 @@ class TiledBackwardMixin:
             ],
         )
     def _build_non_reducer_backward_pair(self, trimmed_output, gradient, head_lost, image):
+        """Pair a trimmed spatial output with the matching gradient slice.
+
+        Parameters
+        ----------
+        trimmed_output : torch.Tensor
+            Output tile with invalid borders removed.
+        gradient : torch.Tensor
+            Gradient tensor for the current output region.
+        head_lost : Lost
+            Invalid border widths for this output head.
+        image : torch.Tensor
+            Input tensor in NCHW layout.
+        """
         trimmed_grad = gradient[
             :,
             :,
@@ -293,6 +379,29 @@ class TiledBackwardMixin:
         output_y,
         output_x,
     ):
+        """Build the output and gradient used for reducer replay.
+
+        Parameters
+        ----------
+        head_idx : int
+            Index of the output head in the flattened structure.
+        trimmed_output : torch.Tensor
+            Output tile with invalid borders removed.
+        tile_outputs : list of torch.Tensor
+            Flat output tensors produced by the current tile.
+        gradient : torch.Tensor
+            Gradient tensor for the current output region.
+        tile_input_y : int
+            Vertical input-tile origin in image pixels.
+        tile_input_x : int
+            Horizontal input-tile origin in image pixels.
+        sides : Sides
+            Flags identifying tile edges that touch the image boundary.
+        output_y : int
+            Vertical origin in output pixels.
+        output_x : int
+            Horizontal origin in output pixels.
+        """
         reducer = self._forward_state.reducer_head_map[head_idx]
         ordered_indices = self._forward_state.reducer_input_indices.get(head_idx, (head_idx,))
         if len(ordered_indices) == 1:
@@ -349,6 +458,15 @@ class TiledBackwardMixin:
 
         return reduced_output, reduced_grad
     def _get_tile_lost_for_sides(self, sides, output_lost=None):
+        """Omit border losses on tile sides that touch the full image boundary.
+
+        Parameters
+        ----------
+        sides : Sides
+            Flags identifying tile edges that touch the image boundary.
+        output_lost : Lost or None
+            Invalid output border widths.
+        """
         output_lost = self.geometry.tile_output_lost if output_lost is None else output_lost
         lost_top = output_lost.top if not sides.top else 0
         lost_bottom = output_lost.bottom if not sides.bottom else 0
@@ -359,7 +477,17 @@ class TiledBackwardMixin:
 
 
 def tiled_backward(self, image, grad, mask=None):
-    """Perform backward pass with lightstream."""
+    """Replay tiles to accumulate gradients for the current forward pass.
+
+    Notes
+    -----
+    Mutates model parameter gradients and, when enabled, the CPU input saliency
+    map. Reducer state retained by forward is rebound for the replay.
+
+    See Also
+    --------
+    StreamingEngine.backward : Public arguments, shapes and return value.
+    """
     if self._forward_state is not None:
         for reducer, state in self._forward_state.reducer_states.items():
             reducer.bind_run_state(state)

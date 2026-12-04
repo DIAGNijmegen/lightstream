@@ -1,0 +1,243 @@
+from lightstream.core.scnn.utils import Box, Lost, Sides
+from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
+from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.layers import StreamingConv2d
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
+import copy
+import torch.nn as nn
+import pytest
+import torch
+
+
+@pytest.mark.parametrize(
+    ("saliency", "diagnose_saliency_assembly", "expect_saliency", "expect_diagnostics"),
+    [
+        (False, False, False, False),
+        (True, False, True, False),
+        (True, True, True, True),
+        (False, True, False, False),
+    ],
+)
+def test_saliency_diagnostic_state_is_opt_in(
+    saliency, diagnose_saliency_assembly, expect_saliency, expect_diagnostics
+):
+    scnn = StreamingCNN(
+        torch.nn.Sequential(torch.nn.Conv2d(3, 2, kernel_size=3, padding=1)),
+        tile_shape=(1, 3, 4, 4),
+        saliency=saliency,
+        diagnose_saliency_assembly=diagnose_saliency_assembly,
+        copy_to_gpu=False,
+        statistics_on_cpu=False,
+    )
+
+    scnn(torch.rand(1, 3, 4, 4))
+
+    assert hasattr(scnn, "saliency_map") is expect_saliency
+    for name in (
+        "saliency_coverage_map",
+        "saliency_nonzero_coverage_map",
+        "saliency_diagnostic_maps",
+        "saliency_diagnostic_write_count_maps",
+        "saliency_diagnostic_records",
+        "_saliency_diagnostic_destination_coverage",
+    ):
+        assert hasattr(scnn, name) is expect_diagnostics
+
+def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
+    """Production replay preserves input and parameter gradients at shifted edges."""
+    torch.manual_seed(94)
+    dtype = torch.float64
+    rtol, atol = 1e-7, 1e-9
+    tile_height, tile_width = 8, 8
+    image_height, image_width = 11, 13
+
+    model = nn.Sequential(
+        nn.Conv2d(3, 4, kernel_size=3, padding=1),
+        nn.Softplus(),
+        nn.Conv2d(4, 2, kernel_size=3, padding=1),
+    ).to(dtype=dtype).eval()
+    reference = copy.deepcopy(model)
+    scnn = StreamingCNN(
+        model,
+        tile_shape=(1, 3, tile_height, tile_width),
+        deterministic=True,
+        saliency=True,
+        copy_to_gpu=False,
+        statistics_on_cpu=False,
+        normalize_on_gpu=False,
+    )
+    image = torch.randn(1, 3, image_height, image_width, dtype=dtype)
+
+    streamed_output = scnn(image)
+    safe_height, safe_width = scnn._compute_internal_safe_input_step()
+    assert image_height % safe_height
+    assert image_width % safe_width
+
+    tile_starts = [(y, x) for y, x, _ in scnn._forward_state.tiles]
+    final_row_start = image_height - tile_height
+    final_column_start = image_width - tile_width
+    assert final_row_start % safe_height
+    assert final_column_start % safe_width
+    assert any(y == final_row_start for y, _ in tile_starts)
+    assert any(x == final_column_start for _, x in tile_starts)
+
+    output_gradient = torch.randn_like(streamed_output)
+    scnn.backward(image, output_gradient)
+
+    reference_input = image.detach().clone().requires_grad_(True)
+    reference_output = reference(reference_input)
+    torch.autograd.backward(reference_output, output_gradient)
+    reference_saliency = reference_input.grad
+
+    tolerance = atol + rtol * reference_saliency.abs()
+    reference_support = reference_saliency.abs() > tolerance
+    production_support = scnn.saliency_map.abs() > tolerance
+
+    # Keep these checks ordered from missing support, through excess support and
+    # complete numeric parity, to the independent parameter-gradient contract.
+    assert not (reference_support & ~production_support).any()
+    assert not (production_support & ~reference_support).any()
+    torch.testing.assert_close(scnn.saliency_map, reference_saliency, rtol=rtol, atol=atol)
+
+    streaming_parameters = dict(scnn.stream_module.named_parameters())
+    reference_parameters = dict(reference.named_parameters())
+    assert streaming_parameters.keys() == reference_parameters.keys()
+    for name, reference_parameter in reference_parameters.items():
+        assert streaming_parameters[name].grad is not None, name
+        assert reference_parameter.grad is not None, name
+        torch.testing.assert_close(
+            streaming_parameters[name].grad,
+            reference_parameter.grad,
+            rtol=rtol,
+            atol=atol,
+            msg=lambda message, name=name: f"{name}: {message}",
+        )
+
+def test_saliency_hook_adds_overlapping_input_gradient_contributions():
+    """The hook-level fixture specifically covers additive overlap arithmetic."""
+    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.saliency_map = torch.zeros(1, 3, 4, 7, dtype=torch.double)
+    scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+    scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+
+    input_conv = StreamingConv2d(3, 2, kernel_size=1).double()
+    input_conv.grad_lost = Lost(0, 0, 0, 0)
+    input_conv.output_stride = torch.tensor([1, 1, 1])
+    expected = torch.zeros_like(scnn.saliency_map)
+
+    contributions = (
+        (1.0, (0, 0), Box(0, 0, 0, 0, None)),
+        (2.0, (0, 3), Box(0, 4, 4, 0, None)),
+    )
+    for value, (input_y, input_x), previously_seen in contributions:
+        input_conv.input_loc = Box(input_y, 4, input_x, 4, Sides(False, False, False, False))
+        scnn.saliency_old_indices = previously_seen
+        tile_gradient = torch.full((1, 3, 4, 4), value, dtype=torch.double)
+        scnn._backward_saliency_hook(
+            input_conv,
+            (tile_gradient,),
+            (torch.ones(1, 2, 4, 4, dtype=torch.double),),
+        )
+        expected[
+            :, :, input_y : input_y + tile_gradient.shape[-2],
+            input_x : input_x + tile_gradient.shape[-1],
+        ] += tile_gradient
+
+    assert scnn.saliency_map[0, 0, 0, 3].item() == 3
+    torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
+
+def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
+    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.saliency_map = torch.zeros(1, 3, 4, 5, dtype=torch.double)
+    scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+    scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+
+    input_conv = StreamingConv2d(3, 2, kernel_size=1).double()
+    input_conv.grad_lost = Lost(0, 0, 0, 0)
+    input_conv.output_stride = torch.tensor([1, 1, 1])
+    input_conv.input_loc = Box(0, 4, 0, 4, Sides(True, True, False, True))
+    scnn.saliency_old_indices = Box(0, 0, 0, 0, None)
+    tile_gradient = torch.zeros(1, 3, 4, 4, dtype=torch.double)
+    tile_gradient[..., 1, 2] = 1
+
+    scnn._backward_saliency_hook(
+        input_conv,
+        (tile_gradient,),
+        (torch.ones(1, 2, 4, 4, dtype=torch.double),),
+    )
+
+    assert scnn.saliency_coverage_map[..., :4].all()
+    assert not scnn.saliency_coverage_map[..., 4].any()
+    torch.testing.assert_close(scnn.saliency_nonzero_coverage_map, scnn.saliency_map.ne(0))
+
+def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
+    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.saliency_map = torch.zeros(1, 3, 12, 13, dtype=torch.double)
+    scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+    scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+
+    input_conv = StreamingConv2d(3, 2, kernel_size=3, stride=2, padding=1).double()
+    input_conv.grad_lost = Lost(0, 0, 0, 0)
+    input_conv.output_stride = torch.tensor([1, 1, 1])
+    input_conv.input_loc = Box(3, 4, 5, 6, Sides(False, False, True, True))
+    # The legacy ownership calculation still runs for the diagnostic candidates.
+    scnn.saliency_old_indices = Box(1, 0, 2, 0, None)
+    raw = torch.arange(72, dtype=torch.double).reshape(1, 3, 4, 6)
+
+    scnn._backward_saliency_hook(
+        input_conv,
+        (raw,),
+        (torch.ones(1, 2, 2, 3, dtype=torch.double),),
+    )
+
+    expected = torch.zeros_like(scnn.saliency_map)
+    expected[:, :, 3:7, 5:11] = raw
+    torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
+    assert scnn.saliency_coverage_map[:, :, 3:7, 5:11].all()
+
+def test_saliency_diagnostics_capture_stages_without_changing_production_map():
+    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn.geometry = ModelTileGeometry()
+    scnn._forward_state = TiledForwardState()
+    scnn.diagnose_saliency_assembly = True
+    scnn.saliency_map = torch.zeros(1, 3, 6, 6)
+    scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+    scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
+    scnn.saliency_diagnostic_records = []
+    scnn.saliency_diagnostic_maps = {
+        name: torch.zeros_like(scnn.saliency_map)
+        for name in ("raw", "grad_lost", "ownership", "production")
+    }
+    scnn.saliency_diagnostic_write_count_maps = {
+        name: torch.zeros_like(scnn.saliency_map, dtype=torch.int32)
+        for name in ("raw", "grad_lost", "ownership")
+    }
+    scnn._saliency_diagnostic_destination_coverage = torch.zeros(6, 6, dtype=torch.bool)
+
+    input_conv = StreamingConv2d(3, 2, kernel_size=1)
+    input_conv.grad_lost = Lost(1, 1, 1, 1)
+    input_conv.output_stride = torch.tensor([1, 1, 1])
+    input_conv.input_loc = Box(0, 6, 0, 6, Sides(True, True, False, False))
+    scnn.saliency_old_indices = Box(0, 0, 0, 0, None)
+    raw = torch.ones(1, 3, 6, 6)
+
+    scnn._backward_saliency_hook(input_conv, (raw,), (torch.ones(1, 2, 6, 6),))
+
+    record = scnn.saliency_diagnostic_records[0]
+    assert record["raw_shape"] == (1, 3, 6, 6)
+    assert record["post_grad_lost_shape"] == (1, 3, 5, 5)
+    assert record["post_ownership_shape"] == (1, 3, 5, 5)
+    assert record["raw_nonzero"] == 108
+    assert record["destination_overlaps_previous"] is False
+    torch.testing.assert_close(scnn.saliency_diagnostic_maps["production"], scnn.saliency_map)
+    assert scnn.saliency_diagnostic_write_count_maps["raw"].eq(1).all()
+    assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., :5, :5].eq(1).all()
+    assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., 5, :].eq(0).all()
+    assert scnn.saliency_diagnostic_write_count_maps["ownership"][..., :5, :5].eq(1).all()
+

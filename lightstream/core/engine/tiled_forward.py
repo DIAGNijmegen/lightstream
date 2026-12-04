@@ -1,3 +1,8 @@
+"""Run a forward pass over image tiles and manage retained slide state.
+
+Input images use NCHW layout; a mask limits the reducer domain.
+"""
+
 from ._shared import (B_DIM, C_DIM, H_DIM, W_DIM, logger, math, torch)
 
 from .tiled_forward_state import TiledForwardState
@@ -5,6 +10,12 @@ from .image_tile_plan import ImageTilePlan
 from .input_saliency import initialize_input_saliency
 
 class TiledForwardMixin:
+    """Validate input alignment and release retained tiled-run state.
+
+    Notes
+    -----
+    Input images use NCHW layout; a mask limits the reducer domain.
+    """
     def validate_input_alignment(self, image):
         """Raise early when an input is not on the required internal lattice."""
         height, width = int(image.shape[H_DIM]), int(image.shape[W_DIM])
@@ -40,7 +51,18 @@ class TiledForwardMixin:
 
 
 def tiled_forward(self, image, result_on_cpu=False, mask=None, validate_input_alignment=False):
-    """Perform forward pass with lightstream."""
+    """Run and stitch the input image tiles.
+
+    Notes
+    -----
+    Replaces the previous forward state and retains the source image, tile plan,
+    mask and reducer state needed by backward replay. The mask selects the
+    reducer domain; output tensors follow the model's public structure.
+
+    See Also
+    --------
+    StreamingEngine.forward : Public arguments, shapes and return value.
+    """
     if validate_input_alignment:
         self.validate_input_alignment(image)
     self._forward_state = TiledForwardState()

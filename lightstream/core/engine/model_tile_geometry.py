@@ -9,6 +9,21 @@ from lightstream.core.geometry import Lost
 
 @dataclass
 class ModelTileGeometry:
+    """Store measurements reused across images and cache reloads.
+
+    Attributes
+    ----------
+    module_stats : dict
+        Maps module instances to measured support, stride and loss metadata.
+    tile_output_shapes, tile_output_lost_all : list
+        Shape and invalid border widths for each flattened output head.
+    output_stride_per_output : list of torch.Tensor
+        Input-relative stride vectors for the corresponding output heads.
+    required_input_alignment : tuple of int
+        Required vertical and horizontal tile-origin alignment in input pixels.
+    output_spec : tuple
+        Structure used to reconstruct the model's public outputs.
+    """
     tile_output_shape: torch.Size | None = None
     tile_output_shapes: list[torch.Size] | None = None
     tile_output_lost_all: list[Lost] | None = None

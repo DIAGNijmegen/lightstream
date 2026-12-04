@@ -1,3 +1,8 @@
+"""Serialize and reload versioned measured geometry for a compatible model.
+
+The cache stores measured geometry and its format version, not a model parameter snapshot.
+"""
+
 from ._shared import (MappingProxyType)
 
 CACHE_VERSION = 2
@@ -8,6 +13,13 @@ def is_compatible(state):
     return isinstance(state, dict) and state.get("engine_cache_version") == CACHE_VERSION
 
 def get_tile_cache(engine):
+    """Build a versioned cache of measured geometry keyed by module name.
+
+    Parameters
+    ----------
+    engine : StreamingEngine
+        Engine whose state is read or updated.
+    """
     named_stats = {"engine_cache_version": CACHE_VERSION, "net_stats": {}}
     for name, module in engine.stream_module.named_modules():
         if module in engine.geometry.module_stats:
@@ -27,6 +39,15 @@ def get_tile_cache(engine):
 
 
 def load_tile_cache(engine, state):
+    """Load a compatible geometry cache and enable converted streaming layers.
+
+    Parameters
+    ----------
+    engine : StreamingEngine
+        Engine whose state is read or updated.
+    state : dict
+        Versioned cached geometry.
+    """
     if not is_compatible(state):
         raise ValueError("Incompatible streaming engine tile cache; remeasure geometry")
     engine.disable()

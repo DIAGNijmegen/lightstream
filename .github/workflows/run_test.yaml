@@ -30,7 +30,7 @@ jobs:
           # also verifies that the runner exposes the CUDA environment for
           # which the pinned production backend was built.
           LIGHTSTREAM_REQUIRE_NATTEN: "1"
-        run: python -m pytest -ra tests/test_streamingneighborhoodattention.py
+        run: python -m pytest -ra tests/layers/test_streamingneighborhoodattention.py
 
   test_model:
     name: CPU test suite (optional NATTEN tests may skip)

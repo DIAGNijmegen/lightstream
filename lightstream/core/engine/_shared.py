@@ -122,6 +122,8 @@ def _is_backward_streaming_module(module):
 
 @dataclass(frozen=True)
 class ForwardContext:
+    """Hold the coordinates and state needed to execute a forward tile.
+    """
     image: torch.Tensor
     tile_height: int
     tile_width: int
@@ -136,6 +138,19 @@ class ForwardContext:
 
 @dataclass(frozen=True)
 class BackwardContext:
+    """Hold image and output geometry for backward tile replay.
+
+    Attributes
+    ----------
+    image : torch.Tensor
+        Source image in NCHW layout.
+    grad_tensors : list
+        Flattened internal head gradients; auxiliary heads may contain None.
+    tile_height, tile_width : int
+        Input tile dimensions in pixels.
+    output_heights, output_widths : list of int
+        Full spatial dimensions for each output head.
+    """
     image: torch.Tensor
     grad_tensors: list
     tile_height: int

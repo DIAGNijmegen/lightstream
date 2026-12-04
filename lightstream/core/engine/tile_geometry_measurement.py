@@ -1,14 +1,49 @@
+"""Measure receptive support and derive aligned input tile positions.
+
+A constant NCHW probe exposes unreliable borders in feature and gradient
+tiles. Measured local strides and lost borders then constrain the step
+between neighboring tile origins in full input pixels.
+"""
+
 from ._shared import (B_DIM, C_DIM, H_DIM, Lost, MappingProxyType, NeighborhoodAttention2D, StreamingConv2d, StreamingMerge, StreamingUpsample2d, W_DIM, _is_spatial_preserving_pointwise_module, _triple, logger, math, np, torch)
 
 class TileGeometryMeasurementMixin:
-    def _compute_internal_safe_input_step(self):
-        """Compute conservative input-step bounds from per-layer lost-region stats.
+    """Provide the engine's setup probe and image-independent tiling geometry.
 
-        Upsampling layers report two different losses in layer-local coordinates:
-        forward loss is measured on the high-resolution upsample output, while
-        backward input loss is measured on the low-resolution gradient input.
-        Convert both to input-image coordinates before comparing them to the
-        input tile size so tile overlap covers the largest lost border.
+    Notes
+    -----
+    Temporary statistics hooks record layer geometry during the forward and
+    backward probes. Tiling helpers use those saved measurements after model
+    restoration and streaming-layer installation.
+    """
+    def _add_hooks_for_statistics(self):
+        """Attach the temporary forward and backward measurement hooks.
+
+        Notes
+        -----
+        Registers for the engine's supported spatial and pointwise layers and
+        stores removable handles on the engine. Configuration removes the
+        handles before running the public output probe.
+        """
+        self._add_hooks(
+            forward_hook=self._forward_gather_statistics_hook,
+            backward_hook=self._backward_gather_statistics_hook,
+        )
+
+    def _compute_internal_safe_input_step(self):
+        """Bound the input tile step using forward and backward support losses.
+
+        Returns
+        -------
+        tuple of int
+            Maximum height and width steps in input pixels, each at least one.
+
+        Notes
+        -----
+        Convolution and upsample losses live in their own grids. Upsampling
+        forward loss is in its output grid and bilinear backward input loss is in
+        its input grid. Both are converted to full input pixels before comparison
+        with the global backward-safe span.
         """
         candidates_h = []
         candidates_w = []
@@ -94,7 +129,19 @@ class TileGeometryMeasurementMixin:
 
         return max(1, min(candidates_h)), max(1, min(candidates_w))
     def _module_alignment_stats(self, module):
-        """Return module input-space stride stats used for tile-start alignment."""
+        """Get the upstream and local spatial strides for one internal layer.
+
+        Parameters
+        ----------
+        module : torch.nn.Module
+            Layer whose geometry or stride attributes are used for alignment.
+
+        Returns
+        -------
+        torch.Tensor, torch.Tensor
+            Upstream stride and module stride, both integer (1, height, width)
+            vectors.
+        """
         stats = self.geometry.module_stats.get(module, {})
 
         stride = stats.get("stride")
@@ -111,11 +158,18 @@ class TileGeometryMeasurementMixin:
 
         return output_stride, stride
     def _compute_internal_alignment(self):
-        """Compute input-space alignment constraints from internal downsampling layers.
+        """Compute the common input lattice for internal downsampling layers.
 
-        When output heads are upsampled back to stride-1, alignment based only on
-        head output stride becomes 1 and can lose the internal phase constraints
-        required by earlier strided convolutions and pooling layers.
+        Returns
+        -------
+        tuple of int
+            Least common multiples of effective height and width strides for
+            downsampling convolutions and pools.
+
+        Notes
+        -----
+        A head can be upsampled to stride one while earlier layers still require
+        their sampling phase to be preserved across adjacent input tiles.
         """
 
         align_h = 1
@@ -141,6 +195,21 @@ class TileGeometryMeasurementMixin:
 
         return align_h, align_w
     def _compute_multi_output_input_step(self, valid_output_heights, valid_output_widths, include_grad_safe=True):
+        """Choose an input step compatible with all measured output heads.
+
+        Parameters
+        ----------
+        valid_output_heights, valid_output_widths : sequence of int
+            Per-head valid tile extents, in each head's output pixels.
+        include_grad_safe : bool, optional
+            Include the backward-safe input span alongside output coverage limits.
+
+        Returns
+        -------
+        tuple of int
+            Height and width steps in full input pixels, rounded to the joint
+            output and internal stride lattice and bounded below by one lattice unit.
+        """
         step_candidates_h = [
             valid_output_heights[idx] * int(self.geometry.output_stride_per_output[idx][1])
             for idx in range(len(self.geometry.tile_output_shapes))
@@ -172,6 +241,20 @@ class TileGeometryMeasurementMixin:
     def _non_max_border_amount(self, tensor):
         # Sum over the channels, useful for networks that treat certain channels
         # different (e.g., DenseNet)
+        """Measure the border outside the probe's near-maximum support.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            Spatial probe values. For NCHW input, sums channels and uses the
+            first batch item.
+
+        Returns
+        -------
+        Lost
+            Top, left, bottom, and right widths outside the bounding box of
+            near-maximum cells, in the tensor's own pixel grid.
+        """
         if tensor.dim() > 3:
             tensor = torch.sum(tensor, dim=1)[0]
         tensor = tensor / tensor.max()  # normalize
@@ -184,7 +267,14 @@ class TileGeometryMeasurementMixin:
         )
         return Lost(int(top), int(left), int(bottom), int(right))
     def _compute_valid_output_sizes(self):
-        """Return per-head valid output sizes after removing border loss."""
+        """Remove the measured border losses from each head's output tile extent.
+
+        Returns
+        -------
+        list of int, list of int
+            Valid heights and widths in flattened statistics-output order, each
+            expressed in its head's own grid.
+        """
         valid_output_heights = [
             self.geometry.tile_output_shapes[idx][H_DIM] - self.geometry.tile_output_lost_all[idx].top - self.geometry.tile_output_lost_all[idx].bottom
             for idx in range(len(self.geometry.tile_output_shapes))
@@ -195,12 +285,23 @@ class TileGeometryMeasurementMixin:
         ]
         return valid_output_heights, valid_output_widths
     def _compute_full_output_sizes(self, image):
-        """Return per-head output sizes while retaining every strided layer's phase.
+        """Infer the full spatial size of every measured output head.
 
-        A total stride is not sufficient to infer an output extent: the result also
-        depends on the padding, effective kernel, and phase at *each* layer.  Replay
-        the spatial size transforms captured during setup instead.  Old tile caches
-        without this metadata retain the previous delta-based fallback.
+        Parameters
+        ----------
+        image : torch.Tensor
+            NCHW input supplying the full height and width.
+
+        Returns
+        -------
+        list of int, list of int
+            Full heights and widths in flattened statistics-output order.
+
+        Notes
+        -----
+        Replays the captured padding, kernel, dilation, and stride sequence to
+        retain each layer's phase. When size transforms are unavailable, uses
+        the measured tile extent and the input-size delta at total output stride.
         """
         transforms_per_output = self.geometry.output_size_transforms_per_output
         output_heights = []
@@ -236,7 +337,19 @@ class TileGeometryMeasurementMixin:
             output_widths.append(width)
         return output_heights, output_widths
     def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
-        """Return input-space stride between neighboring streaming tiles."""
+        """Choose a step between adjacent input tiles from measured support.
+
+        Parameters
+        ----------
+        valid_output_heights, valid_output_widths : sequence of int
+            Valid output-tile extents for each measured head, in head pixels.
+
+        Returns
+        -------
+        tuple of int
+            Height and width steps in input pixels, respecting backward support
+            and the internal sampling lattice.
+        """
         if len(self.geometry.tile_output_shapes) > 1:
             return self._compute_multi_output_input_step(
                 valid_output_heights,
@@ -271,6 +384,22 @@ class TileGeometryMeasurementMixin:
         valid_input_height,
         valid_input_width,
     ):
+        """Count the grid rows and columns required to cover the image.
+
+        Parameters
+        ----------
+        image_height, image_width : int
+            Full image dimensions in input pixels.
+        tile_height, tile_width : int
+            Untrimmed tile extent in input pixels.
+        valid_input_height, valid_input_width : int
+            Step between adjacent tile starts in input pixels.
+
+        Returns
+        -------
+        tuple of int
+            Row count and column count.
+        """
         from lightstream.core.geometry import tile_grid
         return tile_grid(image_height, image_width, tile_height, tile_width,
                          valid_input_height, valid_input_width)
@@ -284,7 +413,25 @@ class TileGeometryMeasurementMixin:
         tile_height,
         tile_width,
     ):
-        """Yield input-space tile coordinates with border-aware side markers."""
+        """Traverse an aligned grid of input tiles in plan order.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            Full NCHW image.
+        n_rows, n_cols : int
+            Tile grid dimensions.
+        valid_input_height, valid_input_width : int
+            Interior tile step in input pixels.
+        tile_height, tile_width : int
+            Tile extent in input pixels.
+
+        Yields
+        ------
+        int, int, Sides
+            Input tile origin (y, x) in full input pixels and flags for the
+            image boundaries touched by the tile.
+        """
         from .image_tile_plan import ImageTilePlan
         yield from ImageTilePlan(
             image_height=int(image.shape[H_DIM]), image_width=int(image.shape[W_DIM]),
@@ -293,7 +440,22 @@ class TileGeometryMeasurementMixin:
             n_rows=n_rows, n_cols=n_cols, alignment=self._compute_internal_alignment(),
         )
     def _log_and_validate_tile_start(self, input_y, input_x, sides, internal_alignment):
-        """Log tile starts and verify non-edge starts keep internal sampling phase."""
+        """Log one tile origin and check its interior sampling phase.
+
+        Parameters
+        ----------
+        input_y, input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Image boundaries touched by the tile; bottom/right starts may snap.
+        internal_alignment : tuple of int
+            Height and width lattice multiples.
+
+        Raises
+        ------
+        AssertionError
+            If a start on a non-snapped axis lies off the required lattice.
+        """
         align_h, align_w = internal_alignment
         logger.debug(
             "Forward tile start: y=%s, x=%s, sides=%s, internal_alignment=(%s, %s)",
@@ -312,14 +474,50 @@ class TileGeometryMeasurementMixin:
                 f"Non-right-edge tile x-start {input_x} is not a multiple of " f"internal alignment {align_w}"
             )
     def _tile_start_list(self, tile_iter):
-        """Return input-space tile starts for compact forward/backward diagnostics."""
+        """Materialize the ordered origins for tile traversal diagnostics.
+
+        Parameters
+        ----------
+        tile_iter : iterable
+            Entries of the form (input_y, input_x, sides).
+
+        Returns
+        -------
+        list of tuple of int
+            Ordered (y, x) starts in full input pixels.
+        """
         return [(int(input_y), int(input_x)) for input_y, input_x, _ in tile_iter]
     def _log_forward_tile_starts(self):
+        """Log the forward run's recorded input tile origins.
+
+        Notes
+        -----
+        Reads the active run's tile list and emits a DEBUG message.
+        """
         logger.debug("forward tile starts: %s", self._tile_start_list(self._forward_state.tiles))
     def _log_backward_tile_starts(self, tile_iter):
+        """Log the input tile origins selected for backward replay.
+
+        Parameters
+        ----------
+        tile_iter : iterable
+            Planned replay entries (input_y, input_x, sides).
+        """
         logger.debug("backward tile starts: %s", self._tile_start_list(tile_iter))
     def _validate_backward_tile_iter_matches_forward(self, tile_iter):
-        """Assert in debug mode that backward replays the exact forward tile starts."""
+        """Check that backward replays the original forward tile starts.
+
+        Parameters
+        ----------
+        tile_iter : iterable
+            Replay entries with origins in input pixels.
+
+        Raises
+        ------
+        AssertionError
+            In debug Python execution, if recorded forward starts exist and
+            differ in order or position from the replay starts.
+        """
         if not __debug__ or not self._forward_state.tiles:
             return
 
@@ -332,6 +530,20 @@ class TileGeometryMeasurementMixin:
 
     def _gather_backward_statistics(self, tile):
         # Forward pass with grads enabled
+        """Probe gradients to measure output strides and input support.
+
+        Parameters
+        ----------
+        tile : torch.Tensor
+            Constant NCHW tile with requires_grad enabled.
+
+        Notes
+        -----
+        Runs a grad-enabled probe, seeds unit output gradients over each head's
+            valid region, and runs autograd with the measurement hooks installed.
+        Updates per-head geometry, output metadata, and the global input
+        gradient border loss. Configuration manages gradient mode and cleanup.
+        """
         torch.set_grad_enabled(True)
         output = self.stream_module(tile)
         output_tensors, output_spec, output_paths = self._flatten_output_structure(
@@ -394,6 +606,19 @@ class TileGeometryMeasurementMixin:
         self._print_verbose("\n", "Input gradient lost", self.geometry.tile_gradient_lost)
 
     def _gather_forward_statistics(self, tile):
+        """Measure the valid output border for each probe head.
+
+        Parameters
+        ----------
+        tile : torch.Tensor
+            Constant NCHW setup tile.
+
+        Notes
+        -----
+        Runs with grad disabled and records output structure and per-head lost
+        borders. The following backward probe uses the recorded borders to seed
+        gradients only in each valid output region.
+        """
         torch.set_grad_enabled(False)
         output = self.stream_module(tile)
         output_tensors, output_spec, _ = self._flatten_output_structure(output, include_paths=True)
@@ -403,6 +628,22 @@ class TileGeometryMeasurementMixin:
         self._print_verbose("\n", "Output lost", self.geometry.tile_output_lost)
 
     def _resolve_upsample_scale(self, module, inpt, output):
+        """Resolve the vertical and horizontal scale of an interpolation layer.
+
+        Parameters
+        ----------
+        module : torch.nn.Upsample
+            Layer supplying an explicit scale when configured.
+        inpt : tuple of torch.Tensor
+            Layer arguments; the first NCHW tensor supplies the input dimensions.
+        output : torch.Tensor
+            NCHW output used to infer the scale for size-based interpolation.
+
+        Returns
+        -------
+        tuple of float
+            Height and width scale factors.
+        """
         if module.scale_factor is not None:
             sf = module.scale_factor
             if isinstance(sf, tuple):
@@ -413,6 +654,20 @@ class TileGeometryMeasurementMixin:
         return float(out_h) / float(max(1, in_h)), float(out_w) / float(max(1, in_w))
 
     def _update_output_stride_for_upsample(self, prev_output_stride, scale_h, scale_w):
+        """Express the upsample output stride in input-image pixels.
+
+        Parameters
+        ----------
+        prev_output_stride : torch.Tensor
+            (1, height, width) stride before interpolation.
+        scale_h, scale_w : float
+            Height and width interpolation scale factors.
+
+        Returns
+        -------
+        torch.Tensor
+            Integer stride vector for the upsampled grid.
+        """
         out_stride = prev_output_stride.clone().detach().to(torch.float32)
         out_stride[1] = max(1.0, out_stride[1] / max(scale_h, 1e-8))
         out_stride[2] = max(1.0, out_stride[2] / max(scale_w, 1e-8))
@@ -421,6 +676,23 @@ class TileGeometryMeasurementMixin:
         return out_stride
 
     def _forward_gather_statistics_hook(self, module, inpt, output):
+        """Measure border support and trace cumulative geometry for one layer.
+
+        Parameters
+        ----------
+        module : torch.nn.Module
+            Hooked spatial or pointwise module.
+        inpt : tuple
+            Positional input tensors, with spatial payloads in NCHW order.
+        output : torch.Tensor
+            Layer output from the active probe.
+
+        Notes
+        -----
+        The no-grad pass records borders and saves inputs for the backward probe.
+        The grad-enabled pass traces upstream records to propagate stride and
+        shape transforms, then stores stats by both module and grad function.
+        """
         is_upsample = isinstance(module, torch.nn.Upsample)
         is_neighborhood_attention = isinstance(module, NeighborhoodAttention2D)
         is_pointwise_module = _is_spatial_preserving_pointwise_module(module)
@@ -623,7 +895,24 @@ class TileGeometryMeasurementMixin:
             self.geometry.module_stats[module] = module_stats
 
     def _bilinear_upsample_backward_input_valid_mask(self, grad_output, grad_input, grad_lost, scale_h, scale_w):
-        """Return low-resolution grad-input cells with complete valid high-resolution support."""
+        """Identify low-resolution gradient cells with wholly valid output support.
+
+        Parameters
+        ----------
+        grad_output, grad_input : torch.Tensor
+            High- and low-resolution NCHW gradients of the upsample operation.
+        grad_lost : Lost
+            Invalid border widths in high-resolution output pixels.
+        scale_h, scale_w : float
+            Interpolation scale in height and width.
+
+        Returns
+        -------
+        torch.Tensor
+            Boolean (input_height, input_width) mask on the gradient device.
+            True cells have at least one contributor and no contributors beyond
+            the valid output box under the half-pixel interpolation rule.
+        """
         out_h, out_w = int(grad_output.shape[H_DIM]), int(grad_output.shape[W_DIM])
         in_h, in_w = int(grad_input.shape[H_DIM]), int(grad_input.shape[W_DIM])
         device = grad_output.device
@@ -634,6 +923,23 @@ class TileGeometryMeasurementMixin:
         high_valid_x1 = out_w - int(grad_lost.right)
 
         def contributing_outputs(input_idx, out_size, scale):
+            """Find output positions that interpolate from one input position.
+
+            Parameters
+            ----------
+            input_idx : int
+                Low-resolution index on one axis.
+            out_size : int
+                High-resolution length on the same axis.
+            scale : float
+                Interpolation scale for that axis.
+
+            Returns
+            -------
+            list of int
+                High-resolution indices whose half-pixel floor or ceiling matches
+                the input index.
+            """
             outputs = []
             for out_idx in range(out_size):
                 src = (float(out_idx) + 0.5) / float(scale) - 0.5
@@ -663,6 +969,28 @@ class TileGeometryMeasurementMixin:
         return valid_mask
 
     def _backward_gather_statistics_hook(self, module, grad_in, grad_out):
+        """Measure local gradient support and propagate the backward probe.
+
+        Parameters
+        ----------
+        module : torch.nn.Module
+            Layer currently receiving the backward hook.
+        grad_in, grad_out : tuple
+            Input and output gradient arguments. The first spatial element is
+            the NCHW probe tensor when present.
+
+        Returns
+        -------
+        tuple or None
+            Replacement input gradients for continued geometry measurement, or
+            None when no input gradient is available.
+
+        Notes
+        -----
+        Records output-gradient lost borders and input-gradient valid borders.
+        Bilinear interpolation additionally records low-resolution losses from
+        the complete-support mask.
+        """
         is_upsample = isinstance(module, torch.nn.Upsample)
         is_neighborhood_attention = isinstance(module, NeighborhoodAttention2D)
         is_pointwise_module = _is_spatial_preserving_pointwise_module(module)
@@ -807,14 +1135,17 @@ class TileGeometryMeasurementMixin:
             return (new_grad_in, *grad_in[1:])
 
     def _prev_stats(self, grad_fn):
-        """DAG traversal, finds the first grad_fn that is in self._stats_per_grad_fn
-
-        Finds the first grad_fn that is in self._stats_per_grad_fn, which is needed for output stride calculations
+        """Find the first measured ancestor in a probe autograd graph.
 
         Parameters
         ----------
-        grad_fn: the grad function of the current output tensor
+        grad_fn : torch.Tensor or autograd node
+            Starting tensor or node from which to walk next_functions.
 
+        Returns
+        -------
+        dict or None
+            First statistics entry found in depth-first edge order, if any.
         """
         if hasattr(grad_fn, "grad_fn"):
             grad_fn = grad_fn.grad_fn

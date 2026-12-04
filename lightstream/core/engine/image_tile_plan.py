@@ -6,6 +6,21 @@ from lightstream.core.geometry import Sides, clipped_placement, head_output_wind
 
 @dataclass(frozen=True)
 class ImageTilePlan:
+    """Describe a grid of input-image tile origins.
+
+    Attributes
+    ----------
+    image_height, image_width : int
+        Full image dimensions in pixels.
+    tile_height, tile_width : int
+        Input tile dimensions in pixels.
+    valid_input_height, valid_input_width : int
+        Nominal vertical and horizontal steps between tiles.
+    n_rows, n_cols : int
+        Number of rows and columns in the traversal.
+    alignment : tuple of int
+        Required vertical and horizontal origin alignment in input pixels.
+    """
     image_height: int
     image_width: int
     tile_height: int
@@ -28,6 +43,15 @@ class ImageTilePlan:
         return head_output_window(tile_y, tile_x, stride, tile_shape, sides, output_shape)
 
     def __iter__(self):
+        """Yield the planned input tile locations and boundary flags.
+
+        Yields
+        ------
+        y, x : int
+            Tile origin in full input-image pixels.
+        sides : Sides
+            Flags for tile edges touching the image boundary.
+        """
         align_h, align_w = self.alignment
         for row in range(self.n_rows):
             for col in range(self.n_cols):

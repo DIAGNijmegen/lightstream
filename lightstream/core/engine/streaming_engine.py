@@ -1,3 +1,6 @@
+"""Public entry point for configuring and executing a tiled model.
+"""
+
 import torch
 
 from .model_configuration import ModelConfigurationMixin
@@ -12,7 +15,16 @@ from .model_tile_geometry import ModelTileGeometry
 
 
 class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, ModelOutputsMixin, TiledForwardMixin, TiledBackwardMixin, InputSaliencyMixin, torch.nn.Module):
-    """Configure and run a module using tiled forward and backward passes."""
+    """Run a measured model over an NCHW image in spatial tiles.
+
+    Notes
+    -----
+    Forward stitches public spatial heads and aggregates reducers. Backward
+    replays the tile coordinates to accumulate parameter gradients and optional
+    input saliency. The engine retains the active forward traversal until
+    backward or explicit release; inference mode releases retained tensors
+    when forward finishes.
+    """
 
 
     def __init__(
@@ -32,18 +44,46 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         std=None,
         state_dict=None,
     ):
-        """
-        Parameters:
-            stream_module (torch.nn.Module): modules containing the to be streamed layers
-            tile_shape (tuple, NCHW): size of the to be streamed tiles
-            verbose (bool): if True, print setup-time tile statistics and progress output
-                during configuration. Per-forward tiling diagnostics are emitted through this
-                module's logger at DEBUG level (default is False).
-            deterministic (bool): whether to use the deterministic algorithms for cudnn
-            saliency (bool): will gather the gradients of the input image (saliency map)
-            diagnose_saliency_assembly (bool): additionally retain per-tile saliency
-                transformation metadata and counterfactual candidate maps when saliency is enabled.
-            eps (float): epsilon error to compare floating values
+        """Configure the caller's model for tiled execution.
+
+        Parameters
+        ----------
+        stream_module : torch.nn.Module
+            Model containing the layers to stream. Its first parameter supplies
+            the default device and dtype. Supported children may be replaced
+            in place after probing or loading cached geometry.
+        tile_shape : tuple of int
+            Setup tile shape (N, C, H, W). H and W also size runtime tiles.
+        verbose : bool, optional
+            Print probe progress and layer statistics during fresh configuration.
+        deterministic : bool, optional
+            Retained engine option. Fresh probing temporarily enables
+            deterministic cuDNN behavior and disables benchmarking, then
+            restores the previous backend settings.
+        saliency : bool, optional
+            Accumulate input-gradient contributions during backward.
+        diagnose_saliency_assembly : bool, optional
+            Retain additional saliency placement metadata and candidate maps
+            when saliency is enabled.
+        eps : float, optional
+            Relative tolerance used to identify valid probe support.
+        copy_to_gpu : bool, optional
+            Transfer the full image to the model device before processing.
+            Otherwise the engine transfers each tile as needed.
+        dtype : torch.dtype, optional
+            Override the dtype of probes, output buffers, and normalization.
+        statistics_on_cpu : bool, optional
+            Run the fresh geometry probe on CPU and restore the model device
+            before sampling its public output structure.
+        normalize_on_gpu : bool, optional
+            Convert each tile to engine dtype, divide its pixel values by 255,
+            then apply channel-wise mean and standard deviation.
+        mean, std : sequence of float or torch.Tensor, optional
+            Per-channel normalization values broadcast across an NCHW tile.
+            Sequences are reshaped to (C, 1, 1).
+        state_dict : dict, optional
+            Versioned tile geometry cache. A compatible cache supplies geometry
+            without probing; incompatible and absent caches trigger measurement.
         """
         super().__init__()
         self.stream_module = stream_module
@@ -87,16 +127,79 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             self._configure()
 
     def get_tile_cache(self):
+        """Build a versioned cache of geometry keyed by module name.
+
+        Returns
+        -------
+        dict
+            Measured layer and head geometry used by compatible engine
+            instances to initialize without rerunning the setup probe.
+        """
         return tile_cache.get_tile_cache(self)
 
     def load_tile_cache(self, state):
+        """Install geometry from a compatible cache and enable streaming layers.
+
+        Parameters
+        ----------
+        state : dict
+            Cache containing the supported engine cache version and measurements.
+
+        Raises
+        ------
+        ValueError
+            If the cache version is incompatible.
+        """
         return tile_cache.load_tile_cache(self, state)
 
     def forward(self, image, result_on_cpu=False, mask=None, validate_input_alignment=False):
-        """Stream an image through the model, returning its structured outputs."""
+        """Stream one image and reconstruct the model's structured outputs.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            Full NCHW input image.
+        result_on_cpu : bool, optional
+            Materialize results on CPU. Otherwise use the model device.
+        mask : torch.Tensor or None, optional
+            Reducer selection mask of shape (H, W), (N, H, W), or (N, C, H, W).
+            Spatial dimensions must match each reducer's full output grid unless
+            that reducer enables nearest-neighbor mask resizing.
+        validate_input_alignment : bool, optional
+            Check H and W against the model's internal input lattice before tiling.
+
+        Returns
+        -------
+        torch.Tensor, tuple, list or dict
+            Stitched spatial tensors and finalized reducer tensors in the model's
+            public output structure.
+
+        Notes
+        -----
+        Records tile starts, reducer head mappings, and masks for backward replay.
+        Inference mode releases the retained spatial tensors after stitching.
+        """
         return tiled_forward(self, image, result_on_cpu=result_on_cpu, mask=mask,
                                          validate_input_alignment=validate_input_alignment)
 
     def backward(self, image, grad, mask=None):
-        """Replay the forward tiles to accumulate model and optional input gradients."""
+        """Replay the matching forward tiles and accumulate gradients in place.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            NCHW input used for the corresponding forward call.
+        grad : torch.Tensor, tuple, list or dict
+            Output gradients matching the structure of the public forward result.
+            Spatial heads use their full NCHW grid; reducer heads use (N, C, 1, 1).
+        mask : torch.Tensor or None, optional
+            Reducer mask in the same format as forward. When omitted, replay uses
+            the stored forward mask.
+
+        Notes
+        -----
+        Adds to model parameter gradients and, when enabled, the CPU
+        saliency map. A completed backward releases retained image, mask, and
+        reducer state.
+        """
         return tiled_backward(self, image, grad, mask=mask)

@@ -1,3 +1,8 @@
+"""Provide an identity module that marks a location for statistics collection.
+
+
+"""
+
 import torch
 
 

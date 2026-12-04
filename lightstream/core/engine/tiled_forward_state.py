@@ -6,6 +6,21 @@ from .image_tile_plan import ImageTilePlan
 
 @dataclass
 class TiledForwardState:
+    """Hold state for the current image until backward replay or release.
+
+    Attributes
+    ----------
+    image : torch.Tensor or None
+        Source image in NCHW layout retained for replay.
+    plan : ImageTilePlan or None
+        Input-image tile origins and boundary flags for this pass.
+    reducer_states : dict
+        Per-reducer intermediate state accumulated during forward.
+    normalized_reducer_mask : torch.Tensor or None
+        Spatial mask selecting the reducer domain for the current image.
+    reducer_head_map : dict
+        Mapping from flattened output heads to their reducers.
+    """
     image: torch.Tensor | None = None
     plan: ImageTilePlan | None = None
     output_heights: list | None = None

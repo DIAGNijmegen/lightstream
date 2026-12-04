@@ -1,6 +1,45 @@
+"""Register the input gradient hook and assemble CPU saliency maps from tile contributions.
+
+Images and gradients use NCHW layout. Saliency maps accumulate input-pixel contributions on CPU.
+"""
+
 from ._shared import (logger, Box, H_DIM, List, Lost, StreamingConv2d, W_DIM, _new_value_indices, _triple, torch)
 
 class InputSaliencyMixin:
+    """Register and handle input-gradient assembly for streaming.
+    """
+    def _register_input_saliency_hook(self):
+        """Register one backward hook on the first three-channel streaming convolution when saliency is enabled.
+        """
+        self.saliency_input_module = None
+        if self.gather_input_gradient:
+
+            def back_lambda(module, grad_in, grad_out):
+                """Pass the PyTorch backward hook arguments to the engine callback.
+
+                Notes
+                -----
+                Images and gradients use NCHW layout. Saliency maps accumulate input-pixel contributions on CPU.
+
+                Parameters
+                ----------
+                module : StreamingConv2d
+                    Module whose streaming or geometry state is inspected or changed.
+                grad_in : tuple of torch.Tensor
+                    Tuple of input gradients supplied by PyTorch.
+                grad_out : tuple of torch.Tensor
+                    Tuple of output gradients supplied by PyTorch.
+                """
+                return self._backward_saliency_hook(module, grad_in, grad_out)
+
+            for mod in self.stream_module.modules():
+                if isinstance(mod, StreamingConv2d):
+                    if mod.in_channels == 3:
+                        self.saliency_input_module = mod
+                        back_handle = mod.register_full_backward_hook(back_lambda)
+                        self._hooks.append(back_handle)
+                        # Saliency describes the model input, not later RGB-like feature maps.
+                        break
     def _backward_saliency_hook(
         self,
         module: StreamingConv2d,
@@ -9,6 +48,21 @@ class InputSaliencyMixin:
         is_bias=False,
         change_grad=True,
     ):
+        """Accumulate each input-tile gradient at its image-space location and record optional diagnostics.
+
+        Parameters
+        ----------
+        module : StreamingConv2d
+            Module whose streaming or geometry state is inspected or changed.
+        grad_in : tuple of torch.Tensor
+            Tuple of input gradients supplied by PyTorch.
+        grad_out : tuple of torch.Tensor
+            Tuple of output gradients supplied by PyTorch.
+        is_bias : bool
+            Legacy hook argument; currently unused.
+        change_grad : bool
+            Legacy hook argument; currently unused.
+        """
         stride: List[int] = _triple(module.stride)  # type:ignore
         raw_input_grad = grad_in[0]
 

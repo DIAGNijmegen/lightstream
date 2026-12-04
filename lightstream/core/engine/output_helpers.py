@@ -3,7 +3,25 @@ import torch
 
 
 def _normalize_reducer_mask(mask: torch.Tensor | None, image: torch.Tensor) -> torch.Tensor | None:
-    """Normalize masks while retaining each sample's spatial domain."""
+    """Normalize a reducer mask while retaining each sample's domain.
+
+    Parameters
+    ----------
+    mask : torch.Tensor or None
+        Shared H,W mask, per-sample N,H,W mask, or N,C,H,W mask.
+    image : torch.Tensor
+        NCHW image providing the expected batch size.
+
+    Returns
+    -------
+    torch.Tensor or None
+        Boolean H,W mask or N,1,H,W mask; None remains None.
+
+    Raises
+    ------
+    ValueError
+        If the rank is unsupported or the batch dimension differs from image.
+    """
     if mask is None:
         return None
     if mask.ndim == 2:
@@ -35,6 +53,35 @@ def _slice_reducer_mask(
     context: str,
     expected_shape: tuple[int, int],
 ) -> torch.Tensor | None:
+    """Extract the mask region corresponding to a tile and output window.
+
+    Parameters
+    ----------
+    mask : torch.Tensor or None
+        Optional spatial mask selecting the reducer domain.
+    y0 : int
+        Inclusive vertical boundary.
+    y1 : int
+        Exclusive vertical boundary.
+    x0 : int
+        Inclusive horizontal boundary.
+    x1 : int
+        Exclusive horizontal boundary.
+    context : str
+        Description included in validation diagnostics.
+    expected_shape : tuple of int
+        Expected height and width of the sliced region.
+
+    Returns
+    -------
+    torch.Tensor or None
+        View of the requested spatial region, or None for an absent mask.
+
+    Raises
+    ------
+    ValueError
+        If the region is outside the mask or does not match expected_shape.
+    """
     if mask is None:
         return None
 
@@ -115,6 +162,17 @@ def _flatten_output_structure(output, include_paths=False, _path=""):
 
 
 def _unflatten_output_structure(flat, spec, index=0):
+    """Reconstruct nested outputs from flat tensors and a saved specification.
+
+    Parameters
+    ----------
+    flat : list of torch.Tensor
+        Flat sequence of output tensors.
+    spec : tuple
+        Saved nested-output structure specification.
+    index : int
+        Current position in the flattened tensor sequence.
+    """
     kind, child_specs = spec
     if kind == "tensor":
         return flat[index], index + 1
@@ -134,6 +192,13 @@ def _unflatten_output_structure(flat, spec, index=0):
 
 
 def _count_tensors_in_spec(spec) -> int:
+    """Count tensor leaves in a saved nested-output specification.
+
+    Parameters
+    ----------
+    spec : tuple
+        Saved nested-output structure specification.
+    """
     kind, child_specs = spec
     if kind == "tensor":
         return 1

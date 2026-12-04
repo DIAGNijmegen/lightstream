@@ -61,10 +61,20 @@ class StreamingConstructor:
             Whether to use deterministic cudnn algorithms during streaming setup.
         saliency : bool
             Whether to gather gradients for the input image.
+        tile_cache : dict, optional
+            Compatible measured geometry skips preprocessing and both callback
+            lists. Fresh or stale caches run before callbacks, build the engine,
+            restore original layers and preparation-entry weights, then run
+            after callbacks. Failed preparation restores module registrations,
+            weights, gradients, and training flags.
+        mean, std : tuple of float, optional
+            Per-channel RGB normalization values. When omitted, the engine uses
+            its ImageNet RGB defaults.
+        before_streaming_init_callbacks, after_streaming_init_callbacks : list of callable, optional
+            Callbacks receiving the model, respectively before engine creation
+            and after original layers and weights have been restored.
         """
         self.model = model
-        self.model_copy = deepcopy(self.model)
-        self.state_dict = self.save_parameters()
 
         self.tile_size = tile_size
         self.verbose = verbose
@@ -129,11 +139,12 @@ class StreamingConstructor:
         original = [(module, dict(module._modules), dict(module._parameters),
                      dict(module._buffers), module.training)
                     for module in self.model.modules()]
-        state = deepcopy(self.model.state_dict())
-        gradients = [(parameter, None if parameter.grad is None else parameter.grad.detach().clone())
+        state = self.save_parameters()
+        gradients = [(parameter, parameter.grad,
+                      None if parameter.grad is None else parameter.grad.detach().clone())
                      for parameter in self.model.parameters()]
         try:
-            return self._prepare_streaming_model()
+            return self._prepare_streaming_model(state)
         except BaseException:
             for module, children, parameters, buffers, training in original:
                 module._modules.clear()
@@ -144,12 +155,17 @@ class StreamingConstructor:
                 module._buffers.update(buffers)
                 module.training = training
             self.model.load_state_dict(state)
-            for parameter, gradient in gradients:
-                parameter.grad = gradient
+            for parameter, gradient_ref, gradient_value in gradients:
+                parameter.grad = gradient_ref
+                if gradient_ref is not None:
+                    with torch.no_grad():
+                        gradient_ref.copy_(gradient_value)
             raise
 
-    def _prepare_streaming_model(self) -> nn.Module:
-        """Run pre and postprocessing for tile lost calculations
+    def _prepare_streaming_model(self, original_state: dict) -> nn.Module:
+        """Run tile setup; compatible caches skip callbacks, while fresh setups run
+        before callbacks before engine construction and after callbacks only after
+        original layers and preparation-entry weights have been restored.
         Returns
         -------
         sCNN : torch.nn.modules
@@ -159,6 +175,9 @@ class StreamingConstructor:
         # If tile cache is available, it has already been initialized successfully once
         if engine_tile_cache.is_compatible(self.tile_cache):
             return self.create_streaming_model()
+
+        # Kept only for this setup call: legacy restoration needs the original leaf layers.
+        model_copy = deepcopy(self.model)
 
         self._print_verbose("")
         # Prepare for streaming tile statistics calculations
@@ -173,8 +192,8 @@ class StreamingConstructor:
 
         # check self.stream_network, and reload the proper weights
         self._print_verbose("Restoring model weights")
-        self.restore_model_layers(self.model_copy, sCNN.stream_module)
-        sCNN.stream_module.load_state_dict(self.state_dict)
+        self.restore_model_layers(model_copy, sCNN.stream_module)
+        sCNN.stream_module.load_state_dict(original_state)
 
         self._print_verbose("Executing post-streaming initialization callbacks (if any):")
         self._execute_after_callbacks()
@@ -209,9 +228,8 @@ class StreamingConstructor:
         )
 
     def save_parameters(self) -> dict:
-        state_dict = self.model.state_dict()
-        state_dict = deepcopy(state_dict)
-        return state_dict
+        """Return a detached snapshot of current model weights."""
+        return deepcopy(self.model.state_dict())
 
     def convert_to_identity(self, model: torch.nn.modules) -> None:
         """Convert non-conv and non-local pooling layers to identity
@@ -273,30 +291,3 @@ class StreamingConstructor:
                     except (ValueError, TypeError):
                         # Try setting it through block dot operations
                         setattr(model_rep, n_rep, getattr(model_ref, n_ref))
-
-
-if __name__ == "__main__":
-    from lightstream.models.resnet.resnet import resnet18
-    import torchvision
-
-    print("Starting constructor checks:")
-    """
-    print("Test 1: ResNet18")
-    network = resnet18()
-    stream_network, head = split_resnet(network, num_classes=2)
-    constructor = StreamingConstructor(stream_network, 1920, verbose=True)
-    constructor.add_keep_modules([torch.nn.BatchNorm2d])
-    stream_network = constructor.prepare_streaming_model()
-    del network, stream_network, constructor
-    print("")
-    print("Test succesfully passed")
-    
-    print("Starting test 2: Convnext-tiny")
-
-    network = convnext_tiny()
-    stream_network, head = network.features, torch.nn.Sequential(network.avgpool, network.classifier)
-    constructor = StreamingConstructor(
-        stream_network, 3520, verbose=True, before_streaming_init_callbacks=[set_layer_scale, toggle_stochastic_depth]
-    )
-    stream_network = constructor.prepare_streaming_model()
-    """

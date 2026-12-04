@@ -1,7 +1,22 @@
+"""Resolve model output heads and stitch their spatial tiles.
+
+Reducer adapters expose spatial inputs during replay. This module maps those
+internal outputs to public heads, prepares masks in each head's coordinate
+domain, and supplies shared crop and placement operations for both passes.
+"""
+
 from .output_helpers import _count_tensors_in_spec, _flatten_output_structure, _normalize_reducer_mask, _slice_reducer_mask, _unflatten_output_structure
 from ._shared import (B_DIM, Box, H_DIM, MappingProxyType, Sides, W_DIM, _is_backward_streaming_module, _resize_nearest_bool_mask, torch)
 
 class ModelOutputsMixin:
+    """Map flattened outputs to public heads and assemble per-head results.
+
+    Notes
+    -----
+    Head geometry belongs to the engine. Reducer mappings, prepared masks, and
+    output buffers are tied to the active forward traversal and its backward
+    replay.
+    """
     _normalize_reducer_mask = staticmethod(_normalize_reducer_mask)
     def _prepare_reducer_domain_mask(
         self,
@@ -11,7 +26,31 @@ class ModelOutputsMixin:
         output_height: int,
         output_width: int,
     ) -> torch.Tensor | None:
-        """Normalize and optionally resize a full user mask to one reducer output domain."""
+        """Normalize the user mask into one reducer's full output grid.
+
+        Parameters
+        ----------
+        mask : torch.Tensor or None
+            User mask with spatial dimensions in the image or reducer domain.
+        head_idx : int
+            Flattened reducer head index used in validation errors.
+        reducer : ReducerAdapter
+            Adapter supplying the mask resize policy.
+        output_height, output_width : int
+            Full reducer-domain dimensions, in output pixels.
+
+        Returns
+        -------
+        torch.Tensor or None
+            Boolean mask on the engine device. A shared mask retains shape
+            (output_height, output_width), and batched masks have shape
+            (N, 1, output_height, output_width). None indicates no mask.
+
+        Notes
+        -----
+        Caches the normalized mask for the active image. Nearest-neighbor resizing
+        requires explicit opt-in on the reducer.
+        """
         if mask is None:
             return None
         if self._forward_state.active_reducer_mask_image is None:
@@ -44,6 +83,23 @@ class ModelOutputsMixin:
         resized = _resize_nearest_bool_mask(normalized, output_height, output_width)
         return resized.to(device=self.device)
     def _get_prepared_reducer_domain_mask(self, head_idx: int) -> torch.Tensor | None:
+        """Retrieve or prepare the full mask for a resolved reducer head.
+
+        Parameters
+        ----------
+        head_idx : int
+            Flattened index already present in the active reducer head map.
+
+        Returns
+        -------
+        torch.Tensor or None
+            Boolean mask on the engine device, or None when no mask is active.
+
+        Notes
+        -----
+        Shares the cached result with other heads that have the same domain size
+        and resize policy.
+        """
         reducer = self._forward_state.reducer_head_map[head_idx]
         cache_key = (
             int(self._forward_state.output_heights[head_idx]),
@@ -64,33 +120,86 @@ class ModelOutputsMixin:
     _flatten_output_structure = staticmethod(_flatten_output_structure)
     @property
     def output_strides(self):
-        """Immutable spatial strides in the same order as flattened outputs."""
+        """Return immutable spatial strides in flattened statistics-output order.
+
+        Returns
+        -------
+        tuple of tuple of int
+            Ordered (height, width) stride pairs in input pixels.
+        """
         return tuple(tuple(int(value) for value in stride[-2:]) for stride in self.geometry.output_stride_per_output)
     @property
     def required_input_alignment(self):
-        """Spatial input lattice required by all internal downsampling layers."""
+        """Return the spatial lattice required by internal downsampling layers.
+
+        Returns
+        -------
+        tuple of int
+            Required height and width multiples in input pixels.
+        """
         return self.geometry.required_input_alignment
     @property
     def output_metadata(self):
-        """Immutable diagnostic metadata for every flattened statistics output."""
+        """Return immutable diagnostics for the flattened statistics outputs.
+
+        Returns
+        -------
+        tuple of mapping
+            One entry per statistics output, with its path, spatial stride, and
+            measured tile shape.
+        """
         return self.geometry.output_metadata
     @property
     def named_output_strides(self):
-        """Immutable mapping from stable output paths to spatial strides."""
+        """Associate stable output paths with their spatial strides.
+
+        Returns
+        -------
+        mapping
+            Immutable mapping from paths to (height, width) stride pairs.
+        """
         return MappingProxyType(
             {metadata["path"]: metadata["stride"] for metadata in self.geometry.output_metadata}
         )
     _unflatten_output_structure = staticmethod(_unflatten_output_structure)
     def _reducer_aux_indices(self) -> set[int]:
+        """Find output slots used as secondary inputs to active reducer heads.
+
+        Returns
+        -------
+        set of int
+            Flattened indices reserved for reducer payloads.
+        """
         aux_indices = set()
         for reducer_head, indices in self._forward_state.reducer_input_indices.items():
             if reducer_head in self._forward_state.reducer_head_map:
                 aux_indices.update(indices[1:])
         return aux_indices
     def _public_output_indices(self) -> list[int]:
+        """Find the public outputs in their flattened order.
+
+        Returns
+        -------
+        list of int
+            Measured output indices with reducer auxiliary slots excluded.
+        """
         reducer_aux_indices = self._reducer_aux_indices()
         return [idx for idx in range(len(self.geometry.tile_output_shapes)) if idx not in reducer_aux_indices]
     def _public_output_debug_context(self, public_indices, reducer_aux_indices=None) -> str:
+        """Format output-index details for stitching validation errors.
+
+        Parameters
+        ----------
+        public_indices : iterable of int
+            Flattened indices treated as public heads.
+        reducer_aux_indices : iterable of int, optional
+            Flattened auxiliary indices. Defaults to the active reducer mapping.
+
+        Returns
+        -------
+        str
+            Public and auxiliary indices plus each reducer's input indices.
+        """
         if reducer_aux_indices is None:
             reducer_aux_indices = self._reducer_aux_indices()
         return (
@@ -99,6 +208,18 @@ class ModelOutputsMixin:
             f"self._forward_state.reducer_input_indices={self._forward_state.reducer_input_indices}"
         )
     def _validate_public_output_indices(self, public_indices) -> None:
+        """Reject auxiliary reducer inputs that appear in the public output list.
+
+        Parameters
+        ----------
+        public_indices : iterable of int
+            Flattened indices selected for reconstruction.
+
+        Raises
+        ------
+        RuntimeError
+            If a selected index is also a secondary reducer input.
+        """
         reducer_aux_indices = self._reducer_aux_indices()
         leaked_aux_indices = sorted(set(public_indices) & reducer_aux_indices)
         if leaked_aux_indices:
@@ -108,6 +229,21 @@ class ModelOutputsMixin:
                 f"{self._public_output_debug_context(public_indices, reducer_aux_indices)}"
             )
     def _validate_public_forward_outputs(self, outputs, public_indices) -> None:
+        """Verify that every public output was populated during forward.
+
+        Parameters
+        ----------
+        outputs : sequence of torch.Tensor or None
+            Stitching buffers in flattened statistics-output order.
+        public_indices : iterable of int
+            Flattened public head indices to check.
+
+        Raises
+        ------
+        RuntimeError
+            If a public buffer is missing, or sentinel checks are enabled and the
+            buffer contains only the allocation sentinel.
+        """
         context = self._public_output_debug_context(public_indices)
         for idx in public_indices:
             output = outputs[idx]
@@ -119,6 +255,13 @@ class ModelOutputsMixin:
                 )
     _count_tensors_in_spec = staticmethod(_count_tensors_in_spec)
     def _validate_reducer_head_map_resolved(self):
+        """Verify that tile sampling resolved every installed reducer adapter.
+
+        Raises
+        ------
+        RuntimeError
+            If an installed reducer is absent from the active run's head map.
+        """
         if not self._streaming_reducers:
             return
 
@@ -130,6 +273,13 @@ class ModelOutputsMixin:
                 f"resolved={len(resolved_reducers)}, expected={len(self._streaming_reducers)}"
             )
     def _validate_reducer_lifecycle_for_backward(self):
+        """Require an established reducer mapping before replay.
+
+        Raises
+        ------
+        RuntimeError
+            If reducers are installed but no preceding forward resolved their heads.
+        """
         if not self._streaming_reducers:
             return
         if not self._forward_state.reducer_head_map:
@@ -139,6 +289,19 @@ class ModelOutputsMixin:
     def _resolve_reducer_head_map(self, flat_outputs):
         # Invariant: reducer-head resolution happens once per forward stream and remains stable
         # for the paired backward replay traversal.
+        """Associate reducer adapters and their inputs with flattened tensor slots.
+
+        Parameters
+        ----------
+        flat_outputs : sequence of torch.Tensor
+            Outputs from the first sampled tile in statistics-output order.
+            Identity matches adapter inputs and outputs to slots.
+
+        Notes
+        -----
+        Populates the current run's head map and input indices once. Backward
+        reuses that mapping to replay each adapter's inputs in the recorded order.
+        """
         if self._forward_state.reducer_head_map or not self._streaming_reducers:
             return
 
@@ -174,9 +337,35 @@ class ModelOutputsMixin:
                 self._forward_state.reducer_head_map[output_index] = reducer
                 self._forward_state.reducer_input_indices[output_index] = (output_index,)
     def _prepare_forward_outputs(self, image, output_heights, output_widths, result_device):
+        """Prepare the flattened output slots and defer spatial buffer allocation.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            NCHW image supplying the batch size.
+        output_heights, output_widths : sequence of int
+            Full spatial dimensions for each measured head.
+        result_device : torch.device
+            Destination device for stitched buffers.
+
+        Returns
+        -------
+        list of torch.Tensor or None
+            Mutable slots indexed by flattened statistics output.
+        callable
+            Allocator to invoke after reducer head discovery so it can exclude
+            reducer-backed and auxiliary slots.
+        """
         outputs = [None] * len(self.geometry.tile_output_shapes)
 
         def allocate_non_reducer_outputs():
+            """Allocate missing spatial head buffers after reducer discovery.
+
+            Notes
+            -----
+            Mutates the captured output list in place. Each buffer is NCHW and
+            starts filled with the sentinel value used by optional stitch checks.
+            """
             aux_indices = self._reducer_aux_indices()
             for idx in range(len(self.geometry.tile_output_shapes)):
                 if idx in self._forward_state.reducer_head_map:
@@ -198,6 +387,29 @@ class ModelOutputsMixin:
 
         return outputs, allocate_non_reducer_outputs
     def _run_forward_tile(self, image, input_y, input_x, tile_height, tile_width):
+        """Run the model on one NCHW tile.
+
+        Parameters
+        ----------
+        image : torch.Tensor
+            Full NCHW streaming image.
+        input_y, input_x : int
+            Tile origin in full input pixels.
+        tile_height, tile_width : int
+            Requested tile extent in input pixels.
+
+        Returns
+        -------
+        torch.Tensor
+            Input tile after optional device transfer and normalization.
+        list of torch.Tensor
+            Flattened raw tile outputs.
+
+        Notes
+        -----
+        Updates streaming layers with the tile location and image boundary flags
+        before calling the model.
+        """
         tile = image[:, :, input_y : input_y + tile_height, input_x : input_x + tile_width]
 
         if not self.copy_to_gpu:
@@ -221,6 +433,20 @@ class ModelOutputsMixin:
         tile_outputs, _ = self._flatten_output_structure(tile_output)
         return tile, tile_outputs
     def _stitch_non_reducer_output(self, outputs, idx, trimmed_output, output_loc):
+        """Place a valid tile crop in its full spatial output buffer.
+
+        Parameters
+        ----------
+        outputs : sequence of torch.Tensor
+            Flattened output buffers. Writes in place to the selected buffer.
+        idx : int
+            Flattened head index.
+        trimmed_output : torch.Tensor
+            Valid NCHW tile crop.
+        output_loc : Box
+            Top-left placement in full head output pixels. Clips source and
+            destination slices to the output's spatial bounds.
+        """
         from .image_tile_plan import ImageTilePlan
         placement = ImageTilePlan.clipped_placement(
             int(output_loc.y), int(output_loc.x), *trimmed_output.shape[-2:],
@@ -240,6 +466,26 @@ class ModelOutputsMixin:
         output_widths,
         head_grad,
     ):
+        """Find the output-grid origin for a tile during gradient replay.
+
+        Parameters
+        ----------
+        head_idx : int
+            Flattened statistics head index.
+        tile_input_y, tile_input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Flags indicating the image boundaries touched by the input tile.
+        output_heights, output_widths : sequence of int
+            Full head dimensions for resolving reducer spatial domains.
+        head_grad : torch.Tensor
+            User gradient. Its spatial shape defines the domain of a spatial head.
+
+        Returns
+        -------
+        int, int, bool
+            Output-grid origin (y, x) and whether the head is reducer-backed.
+        """
         from .image_tile_plan import ImageTilePlan
         is_reducer_head = head_idx in self._forward_state.reducer_head_map
         output_shape = ((output_heights[head_idx], output_widths[head_idx])
@@ -249,6 +495,22 @@ class ModelOutputsMixin:
                                   self.geometry.tile_output_shapes[head_idx], sides, output_shape)
         return y, x, is_reducer_head
     def _slice_non_reducer_gradient(self, head_grad, head_output_y, head_output_x, head_tile_height, head_tile_width):
+        """Select the replay window of a full spatial gradient.
+
+        Parameters
+        ----------
+        head_grad : torch.Tensor
+            NCHW gradient for the full public spatial head.
+        head_output_y, head_output_x : int
+            Window origin in full head output pixels.
+        head_tile_height, head_tile_width : int
+            Requested window extent in head output pixels.
+
+        Returns
+        -------
+        torch.Tensor
+            NCHW slice retaining the batch and channel axes.
+        """
         return head_grad[
             :,
             :,
@@ -256,11 +518,42 @@ class ModelOutputsMixin:
             head_output_x : head_output_x + head_tile_width,
         ]
     def _build_reducer_gradient(self, head_grad):
+        """Move the gradient of a pooled head to the engine device.
+
+        Parameters
+        ----------
+        head_grad : torch.Tensor
+            Gradient of the reducer result, with shape (N, C, 1, 1).
+
+        Returns
+        -------
+        torch.Tensor
+            The pooled gradient on the engine device.
+
+        Raises
+        ------
+        ValueError
+            If either spatial dimension is greater or smaller than one.
+        """
         gradient = head_grad.to(self.device, non_blocking=True)
         if gradient.shape[H_DIM] != 1 or gradient.shape[W_DIM] != 1:
             raise ValueError(f"Reducer-backed head expects gradient of shape N,C,1,1, got {tuple(gradient.shape)}")
         return gradient
     def _trim_head_output(self, head_output, head_lost):
+        """Crop halo positions from a raw spatial tile output.
+
+        Parameters
+        ----------
+        head_output : torch.Tensor
+            Raw NCHW head output for one tile.
+        head_lost : Lost
+            Border widths along the four sides, in head output pixels.
+
+        Returns
+        -------
+        torch.Tensor
+            NCHW view of the valid spatial region.
+        """
         return head_output[
             :,
             :,
@@ -268,6 +561,25 @@ class ModelOutputsMixin:
             head_lost.left : head_output.shape[W_DIM] - head_lost.right,
         ]
     def _build_stitched_tile_output(self, head_idx, head_output, tile_input_y, tile_input_x, sides):
+        """Calculate a tile's valid crop and its placement in the head domain.
+
+        Parameters
+        ----------
+        head_idx : int
+            Flattened head index used to select stride and border geometry.
+        head_output : torch.Tensor
+            Raw NCHW head output for the tile.
+        tile_input_y, tile_input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Image boundaries touched by the input tile.
+
+        Returns
+        -------
+        Lost, Box, torch.Tensor
+            Effective border crop, top-left placement in full head output pixels,
+            and NCHW view of the valid region.
+        """
         head_lost = self._get_tile_lost_for_sides(sides, self.geometry.tile_output_lost_all[head_idx])
         head_stride = self.geometry.output_stride_per_output[head_idx]
         head_output_y = tile_input_y // int(head_stride[1])
@@ -285,6 +597,33 @@ class ModelOutputsMixin:
         tile_input_x,
         sides,
     ):
+        """Crop ordered reducer inputs to their common valid output-grid region.
+
+        Parameters
+        ----------
+        head_idx : int
+            Flattened reducer head index, which must be the first input slot.
+        tile_outputs : sequence of torch.Tensor
+            Raw outputs for the current model tile.
+        ordered_indices : sequence of int
+            Strictly increasing flattened indices of the reducer inputs.
+        tile_input_y, tile_input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Flags identifying image boundaries touched by the tile.
+
+        Returns
+        -------
+        list of torch.Tensor, Box, tuple of int
+            NCHW views with shared batch and spatial dimensions, a placement box,
+            and half-open bounds (y0, y1, x0, x1) in the full output domain.
+
+        Raises
+        ------
+        RuntimeError
+            If indices do not match the output order, inputs have incompatible
+            shapes, or their valid spatial regions do not intersect.
+        """
         if not ordered_indices or ordered_indices[0] != head_idx:
             raise RuntimeError(f"Reducer head {head_idx} input index order mismatch: indices={ordered_indices}")
 
@@ -364,6 +703,29 @@ class ModelOutputsMixin:
         sides,
         user_mask,
     ):
+        """Send a valid spatial region and its mask to the active reducer.
+
+        Parameters
+        ----------
+        head_idx : int
+            Flattened reducer head index.
+        valid_input_tiles : sequence of torch.Tensor
+            Ordered NCHW crops with matching batch and spatial dimensions.
+        dst_box : tuple of int
+            Half-open (y0, y1, x0, x1) placement in the reducer output domain.
+        tile_input_y, tile_input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Image boundaries touched by the input tile.
+        user_mask : torch.Tensor or None
+            Mask threaded from the traversal; slices use the active run's prepared
+            reducer-domain mask.
+
+        Notes
+        -----
+        Mutates the adapter's run-bound accumulation state. The mask slice has
+        the same spatial dimensions as the common crop.
+        """
         if not isinstance(valid_input_tiles, (tuple, list)) or len(valid_input_tiles) == 0:
             raise RuntimeError(
                 f"Reducer head {head_idx} expects non-empty tuple/list of input tiles, got {type(valid_input_tiles)}"
@@ -398,6 +760,26 @@ class ModelOutputsMixin:
             user_mask=tile_mask,
         )
     def _stitch_forward_outputs(self, outputs, tile_outputs, tile_input_y, tile_input_x, sides, user_mask):
+        """Assemble all public head contributions from a single model tile.
+
+        Parameters
+        ----------
+        outputs : sequence of torch.Tensor or None
+            Flattened buffers. Populated spatial buffers are updated in place.
+        tile_outputs : sequence of torch.Tensor
+            Raw flattened NCHW tile outputs, including reducer payloads.
+        tile_input_y, tile_input_x : int
+            Tile origin in full input pixels.
+        sides : Sides
+            Image boundaries touched by the input tile.
+        user_mask : torch.Tensor or None
+            Forward mask passed through to the reducer accumulation helper.
+
+        Notes
+        -----
+        Each spatial head uses its own stride and border crop, and reducer heads
+        accumulate the common crop of their ordered inputs in adapter run state.
+        """
         reducer_aux_indices = self._reducer_aux_indices()
         for head_idx, head_output in enumerate(tile_outputs):
             if head_idx in reducer_aux_indices:
