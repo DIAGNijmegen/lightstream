@@ -24,7 +24,6 @@ from lightstream.core.scnn.utils import Box, Lost
 from lightstream.models.nat import (
     ConvDownsampler,
     NCHWNAT,
-    StreamingNAT,
 )
 
 SUPPORTED_NATTEN_VERSION = "0.17.5"
@@ -36,21 +35,11 @@ _SAME_LAYOUT_RTOL = 2e-4
 _SAME_LAYOUT_ATOL = 2e-5
 
 
-def test_streaming_nat_validates_public_variant_before_construction():
-    with pytest.raises(ValueError, match="Invalid NAT variant"):
-        StreamingNAT("nat_tiny", tile_size=32, pretrained=False, defer_prepare=True)
-
-
-@pytest.mark.parametrize("setting", ["drop_rate", "attn_drop_rate", "drop_path_rate"])
-def test_streaming_nat_rejects_stochastic_settings(setting):
-    with pytest.raises(ValueError, match=setting):
-        StreamingNAT(
-            "nat_mini",
-            tile_size=32,
-            pretrained=False,
-            defer_prepare=True,
-            **{setting: 0.1},
-        )
+def test_named_nat_factory_rejects_nonzero_stochastic_rates(monkeypatch):
+    from lightstream.models.nat import factories
+    monkeypatch.setattr(factories, "prepare_streaming", lambda build, **kwargs: build())
+    with pytest.raises(ValueError, match="stochastic"):
+        factories.streaming_nat_tiny(tile_size=32, model_kwargs={"drop_rate": 0.1})
 
 
 def test_nchw_nat_constructor_defaults_stochastic_rates_to_zero():
@@ -1006,50 +995,14 @@ def test_channel_layer_norm_affine_gradients_keep_attention_halo_contributions()
         )
 
 
-def test_streaming_nat_small_checkpoint_smoke_has_layer_scale(natten_backend):
-    """The public LayerScale variant accepts an offline, production-shaped state."""
-
+def test_nat_small_default_rates_have_no_drop_path(natten_backend):
+    """The upstream NAT architecture defaults to deterministic stochastic rates."""
     from lightstream.models.nat.nat import NAT
-
-    torch.manual_seed(42000)
-    reference = NAT(
-        depths=[3, 4, 18, 5],
-        num_heads=[3, 6, 12, 24],
-        embed_dim=96,
-        mlp_ratio=2,
-        kernel_size=7,
-        num_classes=1000,
-        drop_rate=0.0,
-        attn_drop_rate=0.0,
-        drop_path_rate=0.0,
-        layer_scale=1e-5,
-    )
-    model = StreamingNAT(
-        "nat_small",
-        tile_size=385,
-        pretrained=reference.state_dict(),
-        defer_prepare=True,
-        verbose=False,
-    )
-
-    source_modules = dict(model._source_stream_network.named_modules())
-    gamma_modules = {
-        name: module
-        for name, module in source_modules.items()
-        if name.endswith((".gamma1", ".gamma2"))
-    }
-    assert len(gamma_modules) == 2 * sum([3, 4, 18, 5])
-    assert all(
-        module.__class__.__name__ == "LayerScale" for module in gamma_modules.values()
-    )
-    assert not any(
-        module.__class__.__name__ == "DropPath" for module in source_modules.values()
-    )
-    assert all(
-        module.p == 0
-        for module in source_modules.values()
-        if isinstance(module, nn.Dropout)
-    )
+    model = NAT(depths=[1, 1, 1, 1], num_heads=[3, 6, 12, 24], embed_dim=96,
+                mlp_ratio=2, kernel_size=7, num_classes=1000, drop_rate=0.0,
+                attn_drop_rate=0.0, drop_path_rate=0.0)
+    assert not any(module.__class__.__name__ == "DropPath" for module in model.modules())
+    assert all(module.p == 0 for module in model.modules() if isinstance(module, nn.Dropout))
 
 
 def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend):

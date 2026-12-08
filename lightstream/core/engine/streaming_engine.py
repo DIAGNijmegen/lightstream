@@ -43,6 +43,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         mean=None,
         std=None,
         state_dict=None,
+        cache_only=False,
     ):
         """Configure the caller's model for tiled execution.
 
@@ -121,6 +122,8 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self._streaming_reducers = []
         self._forward_state.reducer_head_map = {}
         self._forward_state.reducer_input_indices = {}
+        if cache_only and not tile_cache.is_valid(state_dict, stream_module):
+            raise ValueError("Invalid tile cache; cache-only engine cannot measure geometry")
         if tile_cache.is_compatible(state_dict):
             self.load_tile_cache(state_dict)
         else:

@@ -1,3 +1,3 @@
-from .resnet import StreamingResNet
+from .factories import streaming_resnet18, streaming_resnet34, streaming_resnet50
 
-__all__ = ["StreamingResNet"]
+__all__ = ["streaming_resnet18", "streaming_resnet34", "streaming_resnet50"]

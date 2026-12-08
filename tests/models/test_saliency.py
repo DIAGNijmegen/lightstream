@@ -1,4 +1,5 @@
-from lightstream.models.testnet.testnet import StreamingTestNet as SaliencyTestNet
+from lightstream import prepare_streaming
+from lightstream.models.testnet.testnet import testnet as build_testnet
 import torch.nn as nn
 import pytest
 import torch
@@ -12,22 +13,15 @@ def test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions(tm
     dtype = torch.float64
     rtol, atol = 1e-7, 1e-9
 
-    # These are deliberately the dimensions used by grad_compare_testnet.py,
+    # These are deliberately the dimensions used by compare_grad_testnet.py,
     # rather than a reduced unit-test proxy: shifted final tiles are part of
     # the diagnostic result being locked down here.
     tile_size = 960
     input_size = 3520
     image = torch.rand((1, 3, input_size, input_size), device=device, dtype=dtype)
-    network = SaliencyTestNet(
-        tile_size,
-        verbose=False,
-        mean=[0, 0, 0],
-        std=[1, 1, 1],
-        normalize_on_gpu=False,
-        saliency=True,
-        tile_cache_path=tmp_path / "testnet_saliency_tile_cache",
-    ).to(device=device, dtype=dtype)
-    scnn = network.stream_network
+    scnn = prepare_streaming(build_testnet, tile_size=tile_size, verbose=False,
+        mean=[0, 0, 0], std=[1, 1, 1], normalize_on_gpu=False, saliency=True,
+        tile_cache_path=tmp_path / "testnet_saliency_tile_cache").to(device=device, dtype=dtype)
     scnn.device = device
     scnn.dtype = dtype
     scnn.mean = scnn.mean.to(device=device, dtype=dtype)
@@ -39,7 +33,7 @@ def test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions(tm
             for parameter in module.parameters():
                 parameter.requires_grad = False
 
-    streamed_output = network(image)
+    streamed_output = scnn(image)
     if not isinstance(streamed_output, torch.Tensor):
         assert len(streamed_output) == 1
         streamed_output = streamed_output[0]

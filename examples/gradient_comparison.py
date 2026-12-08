@@ -1,0 +1,308 @@
+"""Shared setup, measurements and reports for gradient examples."""
+
+from __future__ import annotations
+
+from time import perf_counter
+import torch
+from saliency_diagnostics import compare_saliency_candidates
+
+
+def add_common_args(
+    parser, tile_size, input_size, *, rtol=1e-4, atol=1e-6, saliency_diagnostics=True
+):
+    """Add the shared comparison options."""
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument(
+        "--dtype", choices=("float16", "float32", "float64"), default="float64"
+    )
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--tile-size", type=int, default=tile_size)
+    parser.add_argument("--input-size", type=int, default=input_size)
+    parser.add_argument("--no-input-grad", dest="input_grad", action="store_false")
+    parser.add_argument(
+        "--verbose", action="store_true", help="Print all parameter comparisons"
+    )
+    if saliency_diagnostics:
+        parser.add_argument("--input-grad-rtol", type=float, default=rtol)
+        parser.add_argument("--input-grad-atol", type=float, default=atol)
+        parser.add_argument("--diagnose-saliency-assembly", action="store_true")
+        parser.add_argument("--verbose-saliency-coordinates", action="store_true")
+
+
+def setup(args):
+    """Seed and resolve the selected device and dtype."""
+    torch.manual_seed(args.seed)
+    device = torch.device(
+        "cuda"
+        if args.device == "auto" and torch.cuda.is_available()
+        else "cpu" if args.device == "auto" else args.device
+    )
+    dtype = getattr(torch, args.dtype)
+    print(
+        f"device={device}, dtype={dtype}, tile_size={args.tile_size}, input_size={args.input_size}"
+    )
+    return device, dtype
+
+
+def place_engine(engine, device, dtype):
+    """Move engine and synchronize its normalization metadata."""
+    engine.to(device=device, dtype=dtype)
+    engine.device, engine.dtype = device, dtype
+    engine.mean = engine.mean.to(device=device, dtype=dtype)
+    engine.std = engine.std.to(device=device, dtype=dtype)
+    return engine
+
+
+def freeze_batchnorm(module):
+    """Freeze batch normalization without changing other normalization layers."""
+    for layer in module.modules():
+        if isinstance(layer, torch.nn.BatchNorm2d):
+            layer.eval()
+            for param in layer.parameters():
+                param.requires_grad_(False)
+
+
+def snapshot(module):
+    """Copy available named gradients before the next backward pass."""
+    return {
+        name: p.grad.detach().clone()
+        for name, p in module.named_parameters()
+        if p.grad is not None
+    }
+
+
+def sync(device):
+    """Synchronize CUDA work for accurate timing."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+
+
+def measure(device, function):
+    """Time a callable, synchronizing device work at both boundaries."""
+    sync(device)
+    start = perf_counter()
+    result = function()
+    sync(device)
+    return result, perf_counter() - start
+
+
+def begin_measure(device):
+    """Start a synchronized timing interval and reset total live peak allocation."""
+    sync(device)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    return perf_counter()
+
+
+def end_measure(start, device):
+    """Finish timing and return peak total live CUDA allocation."""
+    sync(device)
+    peak = (
+        f"{torch.cuda.max_memory_allocated(device) / 2**20:.1f} MiB"
+        if device.type == "cuda"
+        else "n/a (CPU)"
+    )
+    return perf_counter() - start, peak
+
+
+def tolerance_difference(label, left, right, rtol, atol, *, verbose=True):
+    """Measure finite tensor differences and evaluate the requested tolerance."""
+    if left.shape != right.shape:
+        raise ValueError(f"{label}: shape mismatch {left.shape} vs {right.shape}")
+    diff = (left - right).abs()
+    maximum = diff.max().item() if diff.numel() else 0.0
+    mean = diff.mean().item() if diff.numel() else 0.0
+    finite = bool(torch.isfinite(left).all() and torch.isfinite(right).all())
+    passed = finite and torch.allclose(left, right, rtol=rtol, atol=atol)
+    if verbose:
+        print(
+            f"{label}: mean_abs={mean:.6e}, max_abs={maximum:.6e}, finite={finite}, pass={passed} (rtol={rtol:g}, atol={atol:g})"
+        )
+    return maximum, passed
+
+
+def report_tensor(label, left, right):
+    """Print absolute error for equally shaped tensors."""
+    if left.shape != right.shape:
+        raise ValueError(
+            f"{label}: shape mismatch {tuple(left.shape)} vs {tuple(right.shape)}"
+        )
+    print(
+        f"{label}: finite={bool(torch.isfinite(left).all() and torch.isfinite(right).all())}"
+    )
+    diff = (left.detach() - right.detach()).abs()
+    print(
+        f"{label}: mean abs diff={diff.mean().item():.6e}, max abs diff={diff.max().item():.6e}, sum abs diff={diff.sum().item():.6e}"
+    )
+
+
+def report_gradients(
+    module, stream, normal, *, verbose=False, name_filter=None, kernel_filter=None
+):
+    """Report missing gradients and the largest absolute errors."""
+    names = [
+        name
+        for name, p in module.named_parameters()
+        if p.requires_grad and (name_filter is None or name_filter(name, p))
+    ]
+    frozen = sum(not p.requires_grad for p in module.parameters())
+    print(f"Frozen parameters excluded: {frozen}")
+    rows = []
+    for name in names:
+        missing = [
+            side
+            for side, grads in (("streaming", stream), ("normal", normal))
+            if name not in grads
+        ]
+        if missing:
+            print(f"{name}: MISSING gradient ({', '.join(missing)})")
+            continue
+        a, b = stream[name], normal[name]
+        if a.shape != b.shape or not (
+            torch.isfinite(a).all() and torch.isfinite(b).all()
+        ):
+            print(f"{name}: INVALID gradient (shape mismatch or nonfinite)")
+            continue
+        diff = (a - b).abs()
+        rows.append(
+            (
+                diff.max().item(),
+                name,
+                diff.mean().item(),
+                a.abs().mean().item(),
+                b.abs().mean().item(),
+            )
+        )
+    print(
+        f"Parameter gradients: {len(rows)}/{len(names)} compared; worst {min(10, len(rows))} by max absolute error"
+    )
+    for maximum, name, mean, a, b in (
+        sorted(rows, reverse=True) if verbose else sorted(rows, reverse=True)[:10]
+    ):
+        print(
+            f"  {name}: stream mean abs={a:.6e}, normal mean abs={b:.6e}, mean abs diff={mean:.6e}, max abs diff={maximum:.6e}"
+        )
+    if kernel_filter:
+        kernel_rows = [
+            row
+            for row in rows
+            if kernel_filter(row[1], dict(module.named_parameters())[row[1]])
+        ]
+        if kernel_rows:
+            print(
+                f"Spatial kernel gradients: {len(kernel_rows)} compared; max abs diff={max(row[0] for row in kernel_rows):.6e}"
+            )
+
+
+def dummy_mask(size, device):
+    """Build the spatial mask used by the masked model examples."""
+    yy, xx = torch.meshgrid(
+        torch.arange(size, device=device),
+        torch.arange(size, device=device),
+        indexing="ij",
+    )
+    return ((yy - size // 2).abs() + (xx - size // 2).abs()) <= max(8, size // 3)
+
+
+def run_comparison(
+    engine,
+    image,
+    loss_fn,
+    args,
+    *,
+    mask=None,
+    name_filter=None,
+    kernel_filter=None,
+    coverage=None,
+):
+    """Compare streaming replay with an ordinary independently differentiated pass."""
+    kwargs = {} if mask is None else {"mask": mask}
+    model = engine.stream_module
+    model.zero_grad(set_to_none=True)
+    output, sf = measure(image.device, lambda: engine(image, **kwargs))
+    if hasattr(engine, "_compute_valid_output_sizes"):
+        valid = engine._compute_valid_output_sizes()
+        step = engine._compute_valid_input_step(*valid)
+        shifted = tuple(
+            size % stride != 0 for size, stride in zip(image.shape[-2:], step)
+        )
+        print(f"Safe tile step={step}, shifted boundary axes={shifted}")
+        if args.verbose and getattr(engine, "_forward_state", None) is not None:
+            print(
+                f"Tile starts: {engine._tile_start_list(engine._forward_state.tiles)}"
+            )
+    outputs = (output,) if isinstance(output, torch.Tensor) else tuple(output)
+    leaves = tuple(x.detach().requires_grad_() for x in outputs)
+    upstream = torch.autograd.grad(loss_fn(leaves), leaves)
+    replay_grad = upstream[0] if isinstance(output, torch.Tensor) else upstream
+    _, sb = measure(image.device, lambda: engine.backward(image, replay_grad, **kwargs))
+    stream_grads = snapshot(model)
+    engine.disable()
+    model.zero_grad(set_to_none=True)
+    normal_image = image.detach().clone().requires_grad_(args.input_grad)
+    normal_output, nf = measure(image.device, lambda: model(normal_image, **kwargs))
+    normal_outputs = (
+        (normal_output,)
+        if isinstance(normal_output, torch.Tensor)
+        else tuple(normal_output)
+    )
+    if len(outputs) != len(normal_outputs):
+        raise RuntimeError("Streaming and normal output counts differ")
+    for index, (a, b) in enumerate(zip(outputs, normal_outputs)):
+        report_tensor(f"Output {index}", a, b)
+    normal_loss = loss_fn(normal_outputs)
+    normal_upstream = torch.autograd.grad(
+        normal_loss, normal_outputs, retain_graph=True
+    )
+    _, nb = measure(
+        image.device, lambda: torch.autograd.backward(normal_outputs, normal_upstream)
+    )
+    normal_grads = snapshot(model)
+    if args.input_grad:
+        saliency = getattr(engine, "saliency_map", None)
+        if normal_image.grad is None or saliency is None:
+            print(
+                "Input gradient: MISSING "
+                + ("normal" if normal_image.grad is None else "streaming")
+            )
+        else:
+            saliency = saliency.to(device=image.device, dtype=image.dtype)
+            if (
+                saliency.shape != normal_image.grad.shape
+                and saliency[0].shape == normal_image.grad.shape
+            ):
+                saliency = saliency[0]
+            report_tensor("Input gradient", saliency, normal_image.grad)
+            if coverage and args.diagnose_saliency_assembly:
+                coverage(
+                    saliency,
+                    normal_image.grad,
+                    engine.saliency_coverage_map.to(image.device),
+                    engine.saliency_nonzero_coverage_map.to(image.device),
+                    rtol=args.input_grad_rtol,
+                    atol=args.input_grad_atol,
+                )
+            if (
+                args.verbose
+                or args.verbose_saliency_coordinates
+                or args.diagnose_saliency_assembly
+            ):
+                compare_saliency_candidates(
+                    engine,
+                    normal_image.grad,
+                    rtol=args.input_grad_rtol,
+                    atol=args.input_grad_atol,
+                    verbose=args.verbose_saliency_coordinates,
+                    diagnose_assembly=args.diagnose_saliency_assembly,
+                )
+    report_gradients(
+        model,
+        stream_grads,
+        normal_grads,
+        verbose=args.verbose,
+        name_filter=name_filter,
+        kernel_filter=kernel_filter,
+    )
+    print(
+        f"Backbone timings (seconds; loss derivative excluded): streaming forward={sf:.3f}, backward={sb:.3f}; normal forward={nf:.3f}, backward={nb:.3f}"
+    )

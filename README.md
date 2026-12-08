@@ -25,24 +25,38 @@ pip install albumentationsxl
 
 
 ### Requirements
-The lightstream package requires PyTorch version 2.0 or greater to be installed, along with Pytorch lightning version 2.0.0 or greater. 
+The lightstream package requires PyTorch version 2.0 or greater. PyTorch Lightning is optional for the PyTorch API and required for the Lightning adapter.
 - PyTorch 2.0.0 or greater
-- Pytorch Lightning 2.0.0 or greater
+- PyTorch Lightning 2.0.0 or greater (Lightning integration)
 - Albumentationsxl (recommended)
 Furthermore, we recommend a GPU with at least 10 GB of VRAM, and a system with at least 32 GB of RAM.
 
 
 ## Using lightstream with pre-trained networks
-lightstream offers several out-of-the-box streaming equivalents of ImageNet classifiers. Currently ResNet and ConvNext architectures are supported
+Lightstream provides named streaming feature extractors for ResNet, ConvNeXt,
+InceptionNeXt and NAT, along with custom architectures. Optional model backends
+are imported only when requested.
 
 ```python
-import torch.nn
-from lightstream.models.resnet.resnet import StreamingResNet
+from torchvision.models import ResNet18_Weights
+from lightstream.models import streaming_resnet18
 
-model = StreamingResNet(model_name="resnet18", tile_size=2880, loss_fn=torch.nn.CrossEntropyLoss(), train_streaming_layers=True)
+model = streaming_resnet18(
+    tile_size=2880,
+    weights=ResNet18_Weights.DEFAULT,
+    tile_cache_path="resnet18.geometry",
+)
+# features = model(image)
 ```
 
+For Lightning, pass `partial(streaming_resnet18, ...)` as `engine_factory` to
+`StreamingClassifier`. Preparation runs in `setup()`, with geometry measured
+only on global rank zero. For custom backbones, use `prepare_streaming()`.
+
 ## Documentation
+For a plain PyTorch loop, Lightning classification, and distributed preparation,
+see the [PyTorch and Lightning interface guide](docs/tutorials/interfaces.md).
+
 The documentation can be found at https://diagnijmegen.github.io/lightstream/
 
 Alternatively the documentation can be generated locally using 
@@ -50,4 +64,4 @@ Alternatively the documentation can be generated locally using
 ```
 make docs
 ```
-## 
+##

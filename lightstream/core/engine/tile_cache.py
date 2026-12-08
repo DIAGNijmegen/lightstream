@@ -12,6 +12,57 @@ def is_compatible(state):
     """Whether cached geometry matches the current engine contract."""
     return isinstance(state, dict) and state.get("engine_cache_version") == CACHE_VERSION
 
+
+def is_valid(state, model=None, required_names=()):
+    """Check required geometry before attempting a cache-only installation."""
+    import torch
+    from lightstream.core.geometry import Lost
+    if not is_compatible(state):
+        return False
+    try:
+        stats = state["net_stats"]
+        stride = state["output_stride"]
+        shape = state["tile_output_shape"]
+        if not isinstance(stats, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in stats.items()):
+            return False
+        if not isinstance(stride, torch.Tensor) or stride.numel() < 3 or not bool((stride[-2:] > 0).all()):
+            return False
+        if not isinstance(shape, (tuple, list, torch.Size)) or len(shape) < 2:
+            return False
+        if not all(isinstance(state[k], Lost) for k in ("tile_output_lost", "tile_gradient_lost")):
+            return False
+        strides = state.get("output_stride_per_output", [stride])
+        shapes = state.get("tile_output_shapes", [shape])
+        losses = state.get("tile_output_lost_all", [state["tile_output_lost"]])
+        if not strides or len(strides) != len(shapes) or len(strides) != len(losses):
+            return False
+        if not all(isinstance(s, torch.Tensor) and s.numel() >= 3 and bool((s[-2:] > 0).all()) for s in strides):
+            return False
+        if not all(isinstance(s, (tuple, list, torch.Size)) and len(s) >= 2 for s in shapes):
+            return False
+        if not all(isinstance(loss, Lost) for loss in losses):
+            return False
+        if not set(required_names).issubset(stats):
+            return False
+        if model is not None:
+            for name, module in model.named_modules():
+                if name not in stats:
+                    continue
+                entry = stats[name]
+                if isinstance(module, torch.nn.Conv2d):
+                    if not isinstance(entry.get("grad_lost"), Lost):
+                        return False
+                if name in required_names or isinstance(module, torch.nn.Conv2d):
+                    layer_stride = entry.get("output_stride")
+                    if (not isinstance(layer_stride, torch.Tensor) or layer_stride.numel() < 3
+                            or not bool((layer_stride[-2:] > 0).all())):
+                        return False
+                    if not isinstance(entry.get("lost"), Lost):
+                        return False
+        return True
+    except (KeyError, TypeError, ValueError, RuntimeError, IndexError):
+        return False
+
 def get_tile_cache(engine):
     """Build a versioned cache of measured geometry keyed by module name.
 

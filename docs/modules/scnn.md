@@ -76,16 +76,18 @@ Input-gradient collection is optional and is separate from parameter-gradient
 training. Choose the mode when constructing the streaming model:
 
 ```python
+from lightstream.models import streaming_sshr
+
 # Normal training: no input saliency overhead.
-network = StreamingSSHR(
-    "resnet18",
+network = streaming_sshr(
+    encoder="resnet18",
     tile_size=3072,
     saliency=False,  # Default
 )
 
 # Generate an input saliency map.
-network = StreamingSSHR(
-    "resnet18",
+network = streaming_sshr(
+    encoder="resnet18",
     tile_size=3072,
     saliency=True,
 )

@@ -277,14 +277,14 @@ class ModelConfigurationMixin:
         self.stream_module.load_state_dict(state_dict)
 
     def _normalize_on_gpu(self, tile):
-        """Cast and normalize an image tile in place using the configured mean and standard deviation.
+        """Normalize a private tile copy, preserving the source image for replay.
 
         Parameters
         ----------
         tile : torch.Tensor
             Input tile in NCHW layout.
         """
-        tile_norm = tile.to(self.dtype)
+        tile_norm = tile.to(self.dtype, copy=True)
         del tile
         tile_norm.div_(255)
         tile_norm.sub_(self.mean)

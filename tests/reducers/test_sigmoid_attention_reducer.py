@@ -541,7 +541,7 @@ def test_temperature_conversion_preserves_exact_raw_and_effective_values(
         "current_tau": offline.current_tau.detach().clone(),
     }
     streaming = ReducerAdapter(offline)
-    # StreamingWSS performs conversion while it is constructed and applies
+    # streaming_wss performs conversion while its engine is prepared and applies
     # this final model-wide move afterwards.
     streaming.to(device=device, dtype=dtype)
     during = {

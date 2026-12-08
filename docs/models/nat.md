@@ -1,5 +1,11 @@
 # Neighborhood Attention Transformer (NAT)
 
+Named factories such as `streaming_nat_tiny` return a prepared NCHW feature
+extractor. They preserve neighborhood attention during measurement, require
+zero stochastic rates, and accept supplied `tile_cache` geometry. For Lightning,
+pass the factory with its arguments bound as `engine_factory`; only rank zero
+measures geometry.
+
 ## Initial streaming target
 
 The initial Lightstream target is the **standalone NAT backbone** with this
@@ -22,7 +28,34 @@ outside the first validation boundary.
 
 ## Supported dependency and API
 
-Only **PyTorch 2.13.0 with the NATTEN `v0.17.5-blackwell` build** is supported.
+NCHW NAT supports the PyTorch FlexAttention backend as well as NATTEN. Set
+`attention_backend="auto"` (the default), `"natten"`, or `"flex"` on
+`NCHWNAT`, `NCHWNATBlock`, or `NCHWNATLayer`; streaming factories accept these
+through `model_kwargs`. Auto prefers a compatible NATTEN 0.17.5
+constructor and otherwise selects Flex. Flex currently requires an odd square
+kernel, dilation 1, and zero attention dropout. `attention_compile` accepts
+`"auto"`, `"eager"`, `"kernel"`, or `"module"`; auto uses eager on CPU and
+FP64 and module compilation on CUDA otherwise. The selected Flex module exposes
+`effective_compile_mode` after its first call.
+CUDA mask construction is compiled separately on first use, including when
+attention itself is set to eager. The first call includes that setup cost.
+Auto fallback to Flex requires a PyTorch build that provides FlexAttention;
+the base `torch>=2.0` dependency alone does not guarantee it. The current Docker
+environment uses PyTorch 2.13.0 as the supported reference.
+
+For example, select Flex through a streaming factory:
+
+```python
+from lightstream.models.nat import streaming_nat_pico
+
+model = streaming_nat_pico(
+    tile_size=2560,
+    model_kwargs={"attention_backend": "flex", "attention_compile": "module"},
+)
+```
+
+The supported NATTEN installation is **PyTorch 2.13.0 with the NATTEN
+`v0.17.5-blackwell` build**.
 That NATTEN branch identifies itself as the ordinary Python version `0.17.5`,
 so a requirement such as `natten==0.17.5-blackwell` is not valid package
 metadata and `natten==0.17.5` could silently select the non-Blackwell release.
@@ -50,7 +83,7 @@ pip install --no-deps lightstream
 Change `NATTEN_CUDA_ARCH` only when the production GPU has a different compute
 capability. NATTEN is optional, so installing Lightstream without the `nat`
 extra continues to support models that do not use neighborhood attention.
-At runtime Lightstream checks for package version `0.17.5`, and its NAT layer
+The NHWC reference model checks for package version `0.17.5`, and its NAT layer
 uses the `NeighborhoodAttention2D` constructor with `rel_pos_bias=True`
 explicitly. The immutable dependency pin is what distinguishes
 the supported Blackwell source from other builds that report the same version.
@@ -78,3 +111,21 @@ a model load, use `convert_nhwc_nat_state_dict`; use
 is the destination. The lower-level `linear_to_pointwise_conv` and
 `pointwise_conv_to_linear` helpers convert modules while preserving parameter
 values, bias presence, dtype, device, training mode, and `requires_grad` flags.
+
+
+## Validation
+
+Run the comparison example in the target environment, choosing tile and input
+sizes that fit the available memory and geometry:
+
+```console
+python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float32 --attention-backend flex --attention-compile module --tile-size 2560 --input-size 3072
+python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float64 --attention-backend flex --attention-compile eager --tile-size 2560 --input-size 3072
+python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float64 --attention-backend natten --tile-size 2560 --input-size 3072
+```
+
+Pico and nano have no pretrained checkpoints; they retain mini's depths and
+receptive field. FP64 eager Flex can materialize dense scores and exhaust GPU
+memory, and the example sizes are not guaranteed to fit. These commands have
+not yet been run for this implementation, so streaming equivalence is not yet
+established.

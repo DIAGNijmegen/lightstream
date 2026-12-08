@@ -1,9 +1,3 @@
-from __future__ import annotations
+from lightstream.models.sshr.factories import streaming_sshr
 
-__all__ = ["StreamingWSS"]
-
-def __getattr__(name: str):
-    if name == "StreamingWSS":
-        from .streamingwss import StreamingWSS
-        return StreamingWSS
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__all__ = ["streaming_sshr"]

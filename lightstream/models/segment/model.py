@@ -26,12 +26,11 @@ class WSS(nn.Module):
         self,
         encoder: str,
         weights: str = "default",
-        remove_last_block: bool = True,
         reducer_accumulator_dtype: torch.dtype | None = None,
     ):
         super(WSS, self).__init__()
         self.backbone, self.channels = make_resnet_backbone(
-            encoder, weights=weights, include_layer4=not remove_last_block
+            encoder, weights=weights, include_layer4=False
         )
 
         self.red1 = LogitAttentionPoolingReducer(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)

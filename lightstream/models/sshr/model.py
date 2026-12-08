@@ -28,7 +28,7 @@ class LocalRectification(nn.Module):
         shallow_channels: int,
         deep_channels: int,
         scale_factor: int,
-        kernel_size: int = 8,
+        kernel_size: int = 2,
     ):
         super(LocalRectification, self).__init__()
 
@@ -117,7 +117,7 @@ class SSHRDecoder(nn.Module):
         encoder_channels: List[int],
         encoder_strides: List[int],
         n_classes: int = 1,
-        kernel_size: int = 8,
+        kernel_size: int = 2,
     ):
         super().__init__()
 
@@ -228,7 +228,6 @@ class SSHR(nn.Module):
             self.reducers.append(block)
 
     def forward(self, x, mask=None):
-        print(x.shape)
         features = self.encoder(x)
         logits = self.decoder(features)
 

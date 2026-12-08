@@ -10,7 +10,6 @@ from lightstream.models.nat import (
     nat_nano,
     nat_pico,
 )
-from lightstream.models.nat.streaming import _VARIANTS, _checkpoint_state
 
 
 @pytest.mark.parametrize(
@@ -48,18 +47,13 @@ def test_synthetic_nhwc_factories_reject_pretrained(factory):
 
 
 @pytest.mark.parametrize(
-    ("variant", "factory", "embed_dim"),
+    ("factory", "embed_dim"),
     [
-        ("nat_nano", nchw_nat_nano, 32),
-        ("nat_pico", nchw_nat_pico, 16),
+        (nchw_nat_nano, 32),
+        (nchw_nat_pico, 16),
     ],
 )
-def test_synthetic_variant_accepts_direct_nchw_state_dict(variant, factory, embed_dim):
-    config = _VARIANTS[variant]
-    assert config["checkpoint"] is None
-    assert config["nchw"] is factory
-    assert config["reference"]["embed_dim"] == embed_dim
-
+def test_synthetic_nchw_factory_accepts_direct_state_dict(factory, embed_dim):
     torch.manual_seed(7)
     source = factory().eval()
     restored = factory().eval()
@@ -72,19 +66,3 @@ def test_synthetic_variant_accepts_direct_nchw_state_dict(variant, factory, embe
         expected = source(inputs)
         actual = restored(inputs)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-
-
-@pytest.mark.parametrize("variant", ["nat_nano", "nat_pico"])
-def test_synthetic_variants_reject_nonexistent_official_checkpoints(variant):
-    message = "synthetic variant with no official checkpoint"
-    with pytest.raises(ValueError, match=message):
-        _checkpoint_state(variant, True)
-    with pytest.raises(ValueError, match=message):
-        _checkpoint_state(variant, f"{variant}_1k")
-
-
-@pytest.mark.parametrize("variant", ["nat_nano", "nat_pico"])
-def test_synthetic_variants_accept_supplied_state_dict(variant):
-    state = {"weight": torch.ones(1)}
-    resolved = _checkpoint_state(variant, state)
-    assert resolved is state

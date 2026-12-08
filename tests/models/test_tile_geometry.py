@@ -1,7 +1,7 @@
 import torch.nn as nn
 
 from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.models.testnet.segment import StreamingTestNet
+from lightstream.models.testnet.segment import testnet_segment as build_testnet_segment
 import pytest
 import torch
 
@@ -41,7 +41,7 @@ class ResNetUpsamplingDecoder(nn.Module):
 
 def test_internal_alignment_includes_pools_and_streaming_convs_for_testnet_segment_model():
     torch.manual_seed(123)
-    model = StreamingTestNet.create_model().eval()
+    model = build_testnet_segment().eval()
     scnn = StreamingCNN(
         model,
         tile_shape=(1, 3, 128, 128),

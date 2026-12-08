@@ -125,8 +125,9 @@ class NCHWNATLayer(nn.Module):
     """A NAT layer with an NCHW public layout and explicit residual merges.
 
     An existing NATTEN attention module may be supplied for model conversion.
-    Otherwise the wrapped production operator is constructed lazily from the
-    explicit NATTEN configuration arguments.
+    Otherwise the selected backend is constructed from the attention arguments.
+    Flex preserves NATTEN parameter names and supports the requested compilation
+    scope through ``attention_compile``.
     """
 
     def __init__(
@@ -144,6 +145,8 @@ class NCHWNATLayer(nn.Module):
         drop: float = 0.0,
         attn_drop: float = 0.0,
         layer_scale: float | None = None,
+        attention_backend: str = "auto",
+        attention_compile: str = "auto",
     ):
         super().__init__()
         if channels is None:
@@ -157,6 +160,8 @@ class NCHWNATLayer(nn.Module):
                 )
             wrapped_attention = NeighborhoodAttention2D(
                 dim=channels,
+                attention_backend=attention_backend,
+                attention_compile=attention_compile,
                 num_heads=num_heads,
                 kernel_size=kernel_size,
                 dilation=dilation,
@@ -233,6 +238,8 @@ class NCHWNATBlock(nn.Module):
         drop: float = 0.0,
         attn_drop: float = 0.0,
         layer_scale: float | None = None,
+        attention_backend: str = "auto",
+        attention_compile: str = "auto",
     ):
         super().__init__()
         if depth < 0:
@@ -254,6 +261,8 @@ class NCHWNATBlock(nn.Module):
                 drop=drop,
                 attn_drop=attn_drop,
                 layer_scale=layer_scale,
+                attention_backend=attention_backend,
+                attention_compile=attention_compile,
             )
             for index in range(depth)
         )
@@ -293,6 +302,8 @@ class NCHWNAT(nn.Module):
         drop_rate: float = 0.0,
         attn_drop_rate: float = 0.0,
         layer_scale: float | None = None,
+        attention_backend: str = "auto",
+        attention_compile: str = "auto",
     ):
         super().__init__()
         stochastic = {
@@ -341,6 +352,8 @@ class NCHWNAT(nn.Module):
                 drop=drop_rate,
                 attn_drop=attn_drop_rate,
                 layer_scale=layer_scale,
+                attention_backend=attention_backend,
+                attention_compile=attention_compile,
             )
             for index, depth in enumerate(depths)
         )

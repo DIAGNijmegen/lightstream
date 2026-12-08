@@ -4,11 +4,12 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
 from pathlib import Path
+from functools import partial
 
 import pandas as pd
 
-from lightstream.modules import ImageNetClassifier
-from lightstream.models.resnet import StreamingResNet
+from lightstream.pl import StreamingClassifier
+from lightstream.models import streaming_resnet18, streaming_resnet34, streaming_resnet50
 from lightning.pytorch import Trainer
 
 class CamelyonDataset(Dataset):
@@ -40,10 +41,22 @@ class CamelyonDataset(Dataset):
         return img, label
 
 def configure_model(encoder="resnet18", tile_size=2560):
-    stream_model = StreamingResNet(encoder, tile_size=tile_size)
-    head = nn.Sequential(nn.AdaptiveAvgPool2d(1) , nn.Flatten(), nn.Linear(512, 2))
+    # Lightning invokes this factory in setup(), after distributed initialization.
+    factories = {
+        "resnet18": (streaming_resnet18, 512),
+        "resnet34": (streaming_resnet34, 512),
+        "resnet50": (streaming_resnet50, 2048),
+    }
+    factory, channels = factories[encoder]
+    engine_factory = partial(factory, tile_size=tile_size, weights="DEFAULT")
+    head = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(channels, 2))
     loss_fn = nn.CrossEntropyLoss()
-    return ImageNetClassifier(stream_model, head, loss_fn, accumulate_grad_batches=1)
+    return StreamingClassifier(
+        engine_factory=engine_factory,
+        head=head,
+        loss_fn=loss_fn,
+        accumulate_grad_batches=1,
+    )
 
 
 if __name__ == "__main__":

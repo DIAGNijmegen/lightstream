@@ -44,6 +44,7 @@ class StreamingConstructor:
         add_keep_modules: Optional[list[nn.Module]] = None,
         before_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
         after_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
+        cache_only: bool = False,
     ):
         """Initialize a streaming model constructor.
 
@@ -87,6 +88,7 @@ class StreamingConstructor:
         self.mean = mean
         self.std = std
         self.tile_cache = tile_cache
+        self.cache_only = cache_only
 
         self.before_streaming_init_callbacks = before_streaming_init_callbacks or []
         self.after_streaming_init_callbacks = after_streaming_init_callbacks or []
@@ -173,6 +175,8 @@ class StreamingConstructor:
         """
 
         # If tile cache is available, it has already been initialized successfully once
+        if self.cache_only and not engine_tile_cache.is_valid(self.tile_cache, self.model):
+            raise ValueError("Invalid tile cache; cache-only preparation cannot measure geometry")
         if engine_tile_cache.is_compatible(self.tile_cache):
             return self.create_streaming_model()
 
@@ -225,6 +229,7 @@ class StreamingConstructor:
             mean=self.mean,
             std=self.std,
             state_dict=self.tile_cache,
+            cache_only=self.cache_only,
         )
 
     def save_parameters(self) -> dict:
