@@ -73,9 +73,7 @@ class ConvTokenizer(nn.Module):
 class ConvDownsampler(nn.Module):
     def __init__(self, dim, norm_layer=nn.LayerNorm):
         super().__init__()
-        self.reduction = nn.Conv2d(
-            dim, 2 * dim, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), bias=False
-        )
+        self.reduction = nn.Conv2d(dim, 2 * dim, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), bias=False)
         self.norm = norm_layer(2 * dim)
 
     def forward(self, x):
@@ -159,12 +157,8 @@ class NATLayer(nn.Module):
         self.layer_scale = False
         if layer_scale is not None and type(layer_scale) in [int, float]:
             self.layer_scale = True
-            self.gamma1 = nn.Parameter(
-                layer_scale * torch.ones(dim), requires_grad=True
-            )
-            self.gamma2 = nn.Parameter(
-                layer_scale * torch.ones(dim), requires_grad=True
-            )
+            self.gamma1 = nn.Parameter(layer_scale * torch.ones(dim), requires_grad=True)
+            self.gamma2 = nn.Parameter(layer_scale * torch.ones(dim), requires_grad=True)
 
     def forward(self, x):
         if not self.layer_scale:
@@ -216,9 +210,7 @@ class NATBlock(nn.Module):
                     qk_scale=qk_scale,
                     drop=drop,
                     attn_drop=attn_drop,
-                    drop_path=(
-                        drop_path[i] if isinstance(drop_path, list) else drop_path
-                    ),
+                    drop_path=(drop_path[i] if isinstance(drop_path, list) else drop_path),
                     norm_layer=norm_layer,
                     layer_scale=layer_scale,
                 )
@@ -226,9 +218,7 @@ class NATBlock(nn.Module):
             ]
         )
 
-        self.downsample = (
-            None if not downsample else ConvDownsampler(dim=dim, norm_layer=norm_layer)
-        )
+        self.downsample = None if not downsample else ConvDownsampler(dim=dim, norm_layer=norm_layer)
 
     def forward(self, x):
         for blk in self.blocks:
@@ -266,9 +256,7 @@ class NAT(nn.Module):
         self.num_features = int(embed_dim * 2 ** (self.num_levels - 1))
         self.mlp_ratio = mlp_ratio
 
-        self.patch_embed = ConvTokenizer(
-            in_chans=in_chans, embed_dim=embed_dim, norm_layer=norm_layer
-        )
+        self.patch_embed = ConvTokenizer(in_chans=in_chans, embed_dim=embed_dim, norm_layer=norm_layer)
 
         self.pos_drop = nn.Dropout(p=drop_rate)
 
@@ -295,11 +283,7 @@ class NAT(nn.Module):
 
         self.norm = norm_layer(self.num_features)
         self.avgpool = nn.AdaptiveAvgPool1d(1)
-        self.head = (
-            nn.Linear(self.num_features, num_classes)
-            if num_classes > 0
-            else nn.Identity()
-        )
+        self.head = nn.Linear(self.num_features, num_classes) if num_classes > 0 else nn.Identity()
 
         self.apply(self._init_weights)
 
