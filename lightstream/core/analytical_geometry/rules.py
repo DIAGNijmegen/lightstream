@@ -1,6 +1,6 @@
 """Spatial interval rules for local operators."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from lightstream.core.geometry import Lost
 
@@ -20,11 +20,94 @@ class Spatial:
     origin: tuple
     lost: Lost
     layout: str = "NCHW"
+    resampled: bool = False
 
 
 def pair(value):
     """Convert a scalar spatial parameter to a height-width pair."""
     return value if isinstance(value, tuple) else (value, value)
+
+
+def neighborhood_attention_geometry(source, kernel_size):
+    """Keep queries whose centered windows fit in the valid tile interior.
+
+    The stride-one, dilation-one operator preserves the feature grid. At an
+    internal tile edge its shifted windows can differ from untiled execution.
+    Adding the window radius on each side excludes those queries and any
+    neighborhoods that touch an invalid input position.
+    """
+    radius_h, radius_w = (size // 2 for size in pair(kernel_size))
+    lost = source.lost
+    return replace(source, lost=Lost(
+        lost.top + radius_h, lost.left + radius_w,
+        lost.bottom + radius_h, lost.right + radius_w,
+    ))
+
+
+def neighborhood_attention_dependency_loss(source, lost, kernel_size):
+    """Bound the input positions reached by a rectangle of retained queries.
+
+    At an edge, shift the whole window into the feature grid. Window starts
+    vary monotonically with the query, so the first and last query suffice.
+    """
+    def window_start(query, extent, kernel):
+        return min(max(0, query - kernel // 2), extent - kernel)
+
+    kernel_h, kernel_w = pair(kernel_size)
+    top = window_start(lost.top, source.height, kernel_h)
+    left = window_start(lost.left, source.width, kernel_w)
+    bottom = source.height - kernel_h - window_start(
+        source.height - lost.bottom - 1, source.height, kernel_h
+    )
+    right = source.width - kernel_w - window_start(
+        source.width - lost.right - 1, source.width, kernel_w
+    )
+    return Lost(top, left, bottom, right)
+
+
+def bilinear_scale(source, module):
+    """Resolve a fixed integer upsample on an input-aligned output lattice."""
+    if (module.mode != "bilinear" or module.align_corners or module.size is not None
+            or module.scale_factor is None):
+        raise ValueError("Analytical upsampling requires bilinear integer scale and align_corners=False")
+    factors = pair(module.scale_factor)
+    if any(factor < 1 or factor != int(factor) for factor in factors):
+        raise ValueError("Analytical upsampling requires positive integer scales")
+    scale = tuple(map(int, factors))
+    if any(stride % factor for stride, factor in zip(source.stride, scale)):
+        raise ValueError("Upsampling must produce integer input-relative output strides")
+    return scale
+
+
+def bilinear_geometry(source, scale):
+    """Find valid queries for the half-pixel map (j + 0.5) / scale - 0.5.
+
+    The logical output grid starts at index zero on the source grid. The
+    half-pixel offset affects which taps a query reads and its valid borders.
+    """
+    h, w = scale
+    lost = source.lost
+    return replace(
+        source, height=source.height * h, width=source.width * w,
+        stride=(source.stride[0] // h, source.stride[1] // w),
+        resampled=source.resampled or scale != (1, 1),
+        lost=Lost(lost.top * h + h // 2, lost.left * w + w // 2,
+                  lost.bottom * h + h // 2, lost.right * w + w // 2),
+    )
+
+
+def bilinear_dependency_loss(source, lost, scale):
+    """Return the input border outside the retained outputs' nonzero taps."""
+    def unused_border(output_lost, factor, extent):
+        # Floor the first query's input coordinate. Reflection gives the
+        # same formula for the far side. Clamp to model edge replication.
+        return min(extent - 1, max(0, (2 * output_lost + 1 - factor) // (2 * factor)))
+
+    h, w = scale
+    return Lost(unused_border(lost.top, h, source.height),
+                unused_border(lost.left, w, source.width),
+                unused_border(lost.bottom, h, source.height),
+                unused_border(lost.right, w, source.width))
 
 
 def conv2d_geometry(source, module):
@@ -101,6 +184,16 @@ def max_pool2d_geometry(source, module):
     )
 
 
+def avg_pool2d_geometry(source, module):
+    """Track complete input windows for floor-mode average pooling."""
+    if module.ceil_mode:
+        raise ValueError("AvgPool ceil_mode is not supported")
+    stride = module.stride if module.stride is not None else module.kernel_size
+    return _propagate_spatial_window(
+        source, module.kernel_size, stride, module.padding, 1, source.channels,
+    )
+
+
 def _propagate_spatial_window(source, kernel, stride, padding, dilation, channels):
     """Find the first and last fully valid windows on each spatial axis.
 
@@ -157,17 +250,20 @@ def _propagate_spatial_window(source, kernel, stride, padding, dilation, channel
         tuple(source.stride[i] * stride[i] for i in range(2)),
         tuple(origins),
         Lost(losses[0][0], losses[1][0], losses[0][1], losses[1][1]),
+        resampled=source.resampled,
     )
 
 
-def add_geometry(a, b):
-    """Compute the geometry of an elementwise sum on a shared grid.
+def merge_geometry(a, b):
+    """Compute the valid region of an elementwise merge on a shared grid.
 
     Parameters
     ----------
     a, b : Spatial
         Operand grids. The operands must agree on shape, channels, sampling
-        stride, and origin. This rule assumes equal shapes without broadcasting.
+        stride, and layout. The rule assumes equal shapes without broadcasting.
+        Resampled branches are aligned by tensor index on the validated tile
+        lattice, even if their input sampling windows have different centers.
 
     Returns
     -------
@@ -186,21 +282,22 @@ def add_geometry(a, b):
     and the shortcut loses one at the top and two at the bottom, their sum
     loses three at the top and two at the bottom.
     """
-    if (a.height, a.width, a.channels, a.stride, a.origin, a.layout) != (
-        b.height, b.width, b.channels, b.stride, b.origin, b.layout
-    ):
-        raise ValueError("Residual inputs have incompatible spatial grids or shapes")
-    return Spatial(
-        a.height,
-        a.width,
-        a.channels,
-        a.stride,
-        a.origin,
-        Lost(
+    same_grid = (a.height, a.width, a.channels, a.stride, a.layout) == (
+        b.height, b.width, b.channels, b.stride, b.layout
+    )
+    resampled = a.resampled or b.resampled
+    if not same_grid or (a.origin != b.origin and not resampled):
+        raise ValueError("Elementwise inputs have incompatible spatial grids or shapes")
+    return replace(
+        a,
+        lost=Lost(
             max(a.lost.top, b.lost.top),
             max(a.lost.left, b.lost.left),
             max(a.lost.bottom, b.lost.bottom),
             max(a.lost.right, b.lost.right),
         ),
-        a.layout,
+        resampled=resampled,
     )
+
+
+add_geometry = merge_geometry

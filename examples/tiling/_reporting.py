@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import inf
 
 import torch
+from lightstream.core.engine.output_helpers import _flatten_output_structure
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class TilePlan:
 class Execution:
     """Detached results and diagnostics from one backend."""
 
-    output: torch.Tensor
+    output: torch.Tensor | tuple | list | dict
     input_gradient: torch.Tensor | None
     parameter_gradients: dict[str, torch.Tensor | None]
     frozen_parameters: int
@@ -55,7 +56,7 @@ class Comparison:
 
     actual: str
     reference: str
-    output: TensorDifference
+    outputs: tuple[TensorDifference, ...]
     input_gradient: TensorDifference
     parameters: tuple[TensorDifference, ...]
     same_replay: bool | None
@@ -63,7 +64,7 @@ class Comparison:
 
     def failed(self, strict):
         """Return whether this comparison should fail the command."""
-        fields = (self.output, self.input_gradient, *self.parameters)
+        fields = (*self.outputs, self.input_gradient, *self.parameters)
         return bool(self.execution_issues) or any(
             field.issue or (strict and field.outside) for field in fields
         )
@@ -134,9 +135,16 @@ def compare_results(actual_name, reference_name, actual, reference, *, atol, rto
         same_replay = (actual.plan.origins == reference.plan.origins
                        and actual.plan.windows == reference.plan.windows)
     names = actual.parameter_gradients.keys() | reference.parameter_gradients.keys()
+    values, actual_spec, paths = _flatten_output_structure(actual.output, include_paths=True)
+    expected, reference_spec = _flatten_output_structure(reference.output)
+    if actual_spec == reference_spec:
+        outputs = tuple(_tensor_difference(path, value, target, atol, rtol)
+                        for path, value, target in zip(paths, values, expected))
+    else:
+        outputs = (TensorDifference("output", "different output structures"),)
     return Comparison(
         actual_name, reference_name,
-        _tensor_difference("output", actual.output, reference.output, atol, rtol),
+        outputs,
         _tensor_difference("input gradient", actual.input_gradient, reference.input_gradient, atol, rtol),
         tuple(_tensor_difference(name, actual.parameter_gradients.get(name),
                                  reference.parameter_gradients.get(name), atol, rtol)
@@ -176,7 +184,10 @@ def report_cache_geometry(caches, *, layer_order, per_layer):
 
 
 def _report_step_calculation(plan, cache, cache_name):
-    """Explain the applied single-output step in each input axis."""
+    """Explain the applied step and show per-head coverage on shared plans."""
+    if len(cache["tile_output_shapes"]) > 1:
+        _report_shared_step_calculation(plan, cache)
+        return
     head_shape = cache["tile_output_shapes"][0]
     head_stride = cache["output_stride_per_output"][0]
     forward_lost = cache["tile_output_lost_all"][0]
@@ -216,12 +227,39 @@ def _report_step_calculation(plan, cache, cache_name):
               f"= {plan.step[axis]} input pixels")
 
 
+def _report_shared_step_calculation(plan, cache):
+    head_bounds = {}
+    for metadata, shape, stride, lost in zip(
+        cache["output_metadata"], cache["tile_output_shapes"],
+        cache["output_stride_per_output"], cache["tile_output_lost_all"],
+    ):
+        height, width = map(int, shape[-2:])
+        h, w = map(int, stride[-2:])
+        path = metadata["path"]
+        bounds = ((height - lost.top - lost.bottom) * h, (width - lost.left - lost.right) * w)
+        head_bounds[path] = bounds
+        print(f"    Head {path} tile {height}×{width} | stride {h}×{w} | tile_output_lost {lost} "
+              f"| forward bound {bounds[0]}×{bounds[1]} input pixels")
+    lost = cache["tile_gradient_lost"]
+    source = "tightest FX forward head" if "analytical_input_dependency_lost" in cache else "legacy input probe"
+    print(f"    tile_gradient_lost: {lost} ({source})")
+    for axis, label in enumerate(("H", "W")):
+        forward, backward = plan.forward_bound[axis], plan.backward_bound[axis]
+        heads = ", ".join(path for path, bounds in head_bounds.items() if bounds[axis] == forward)
+        alignment = plan.alignment[axis]
+        print(f"    {label} tightest forward head(s) {heads}: {forward} | backward bound: {backward}")
+        print(f"    {label} step: max({alignment}, floor(min({forward}, {backward}) / {alignment}) "
+              f"× {alignment}) = {plan.step[axis]} input pixels")
+
+
 def report_tile_plans(results, caches, *, verbose):
     """Display actual tile steps, their bounds, output shapes, and replay counts."""
     print("\nTile plans")
     for name, result in results.items():
         plan = result.plan
-        print(f"  {name} output shape: {tuple(result.output.shape)}")
+        outputs, _, paths = _flatten_output_structure(result.output, include_paths=True)
+        for path, output in zip(paths, outputs):
+            print(f"  {name} {path if path == 'output' else 'output ' + path} shape: {tuple(output.shape)}")
         if plan is None:
             continue
         step = "×".join(map(str, plan.step))
@@ -264,7 +302,8 @@ def report_parity(comparisons, results, *, atol, rtol, verbose, per_layer=False)
         if results[item.actual].plan and results[item.reference].plan:
             replay = {True: "match", False: "differ", None: "unavailable"}[item.same_replay]
             print(f"    Ordered tile origins and output replay windows: {replay}")
-        _report_tensor(item.output)
+        for field in item.outputs:
+            _report_tensor(field)
         _report_tensor(item.input_gradient)
         parameters = item.parameters
         valid = [field for field in parameters if field.issue is None]
@@ -293,7 +332,7 @@ def report_summary(name, comparisons, results, *, strict):
     print(f"\nFinal summary | {name}")
     print(f"  {'Comparison':<34} {'Forward':<19} {'Input gradient':<19} Parameter gradients")
     for item in comparisons:
-        forward = _status((item.output,))
+        forward = _status(item.outputs)
         input_grad = _status((item.input_gradient,))
         parameters = _status(item.parameters)
         print(f"  {item.actual + ' vs ' + item.reference:<34} {forward:<19} "
@@ -306,7 +345,7 @@ def report_summary(name, comparisons, results, *, strict):
         print(f"  Execution error: {issue}")
     failed = any(item.failed(strict and item.actual != "legacy repeat") for item in comparisons)
     outside = any(_status(fields) == "outside tolerance" for item in comparisons
-                  for fields in ((item.output,), (item.input_gradient,), item.parameters))
+                  for fields in (item.outputs, (item.input_gradient,), item.parameters))
     verdict = "passed"
     if failed:
         verdict = "failed"

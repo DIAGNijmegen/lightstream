@@ -63,7 +63,7 @@ def tiled_forward(self, image, result_on_cpu=False, mask=None, validate_input_al
     --------
     StreamingEngine.forward : Public arguments, shapes and return value.
     """
-    if validate_input_alignment:
+    if validate_input_alignment or self.geometry.requires_aligned_input:
         self.validate_input_alignment(image)
     self._forward_state = TiledForwardState()
     self._forward_state.active_source_image = image

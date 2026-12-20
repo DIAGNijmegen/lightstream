@@ -10,6 +10,7 @@ import torch
 
 from lightstream.core.analytical_geometry import graph_cache, trace_geometry
 from lightstream.core.constructor import StreamingConstructor
+from lightstream.core.engine.output_helpers import _flatten_output_structure, _unflatten_output_structure
 
 if __package__:
     from ._measurement import measure
@@ -52,6 +53,8 @@ def add_comparison_arguments(parser):
                         help="fail if a selected comparison exceeds tolerance")
     parser.add_argument("--verbose", action="store_true",
                         help="include per-layer cache fields, tile origins, and more parameter errors")
+    parser.add_argument("--legacy-cache-device", choices=("cpu", "cuda"), default="cpu",
+                        help="device for legacy cache probes (default: %(default)s)")
     parser.add_argument("--legacy-cache-progress", action=argparse.BooleanOptionalAction, default=True,
                         help="show legacy cache preparation and probe progress (default: enabled)")
     parser.add_argument("--per-layer", action="store_true",
@@ -93,6 +96,7 @@ def comparison_options(parser, args, *, weight_probe=None):
     options = dict(
         comparisons=args.compare if args.compare is not None else tuple(COMPARISONS),
         atol=args.atol, rtol=args.rtol, strict=args.strict, verbose=args.verbose, per_layer=args.per_layer,
+        legacy_cache_device=args.legacy_cache_device,
         legacy_cache_progress=args.legacy_cache_progress, repeat_legacy=args.repeat_legacy,
         weight_probe=weight_probe,
     )
@@ -114,9 +118,10 @@ def _measure_execution(label, device):
             torch.cuda.synchronize(device)
 
 
-def _prepare_engines(model, tile_size, backends, keep_modules, channels, *, legacy_cache_progress):
+def _prepare_engines(model, tile_size, backends, keep_modules, channels, *,
+                     legacy_cache_device, legacy_cache_progress):
     engines, caches = {}, {}
-    options = dict(tile_size=tile_size, statistics_on_cpu=True, copy_to_gpu=False,
+    options = dict(tile_size=tile_size, copy_to_gpu=False,
                    normalize_on_gpu=False, add_keep_modules=list(keep_modules))
     analytical = None
     if "analytical" in backends:
@@ -124,16 +129,21 @@ def _prepare_engines(model, tile_size, backends, keep_modules, channels, *, lega
             analytical = graph_cache(trace_geometry(model), tile_size, tile_size, channels,
                                      report=lambda line: print(f"  {line}"))
     if "legacy" in backends:
-        with measure("  Legacy preparation and cache export"):
+        with _measure_execution("Legacy preparation and cache export", torch.device(legacy_cache_device)):
             legacy = StreamingConstructor(
-                copy.deepcopy(model), verbose=legacy_cache_progress, **options
+                copy.deepcopy(model), verbose=legacy_cache_progress,
+                statistics_on_cpu=legacy_cache_device == "cpu", **options
             ).prepare_streaming_model()
             engines["legacy"] = legacy
             caches["legacy"] = legacy.get_tile_cache()
+        if legacy_cache_device == "cuda":
+            legacy.cpu()
+            legacy.device = torch.device("cpu")
     if analytical is not None:
         with measure("  Analytical cache installation"):
             engines["analytical"] = StreamingConstructor(
-                copy.deepcopy(model), tile_cache=analytical, cache_only=True, verbose=False, **options
+                copy.deepcopy(model), tile_cache=analytical, cache_only=True,
+                statistics_on_cpu=True, verbose=False, **options
             ).prepare_streaming_model()
         caches["analytical"] = analytical
     return engines, caches
@@ -143,41 +153,45 @@ def _get_tile_plan(engine, output):
     state = engine._forward_state
     plan = state.plan
     origins = tuple(state.tiles)
-    stride = engine.geometry.output_stride_per_output[0]
-    stride_h, stride_w = map(int, stride[-2:])
+    strides = engine.geometry.output_stride_per_output
+    spacings = [tuple(map(int, stride[-2:])) for stride in strides]
     valid_heights, valid_widths = engine._compute_valid_output_sizes()
+    outputs, _ = _flatten_output_structure(output)
     windows = None
-    if output.ndim == 4 and not state.reducer_head_map:
+    if not state.reducer_head_map and all(value.ndim == 4 for value in outputs):
         windows = []
-        shape = engine.geometry.tile_output_shapes[0]
-        lost = engine.geometry.tile_output_lost_all[0]
         for y, x, sides in origins:
-            row, col = plan.head_output_window(y, x, stride, shape, sides, output.shape)
-            crop = engine._get_tile_lost_for_sides(sides, lost)
-            windows.append((row + int(crop.top), col + int(crop.left),
-                            row + int(shape[-2]) - int(crop.bottom),
-                            col + int(shape[-1]) - int(crop.right), stride_h, stride_w))
+            for value, stride, shape, lost in zip(outputs, strides, engine.geometry.tile_output_shapes,
+                                                   engine.geometry.tile_output_lost_all):
+                row, col = plan.head_output_window(y, x, stride, shape, sides, value.shape)
+                crop = engine._get_tile_lost_for_sides(sides, lost)
+                windows.append((row + int(crop.top), col + int(crop.left),
+                                row + int(shape[-2]) - int(crop.bottom),
+                                col + int(shape[-1]) - int(crop.right), *map(int, stride[-2:])))
     return TilePlan(
-        forward_bound=(valid_heights[0] * stride_h, valid_widths[0] * stride_w),
+        forward_bound=(min(extent * spacing[0] for extent, spacing in zip(valid_heights, spacings)),
+                       min(extent * spacing[1] for extent, spacing in zip(valid_widths, spacings))),
         backward_bound=tuple(map(int, engine._compute_internal_safe_input_step())),
-        alignment=(math.lcm(stride_h, plan.alignment[0]), math.lcm(stride_w, plan.alignment[1])),
+        alignment=tuple(math.lcm(base, *axis) for base, axis in zip(plan.alignment, zip(*spacings))),
         step=(plan.valid_input_height, plan.valid_input_width),
         grid=(plan.n_rows, plan.n_cols), tile_height=plan.tile_height, tile_width=plan.tile_width,
         origins=origins, windows=tuple(windows) if windows is not None else None, replayed=False,
     )
 
 
-def _require_tensor(output):
-    if not isinstance(output, torch.Tensor):
-        raise ValueError("the tiling comparison runner currently requires a single tensor output")
-    return output
+def _map_outputs(output, transform):
+    """Apply a tensor operation while retaining the model's output structure."""
+    values, spec = _flatten_output_structure(output)
+    return _unflatten_output_structure([transform(value) for value in values], spec)[0]
 
 
 def _create_upstream(output, make_upstream):
-    upstream = make_upstream(output.detach())
-    if not isinstance(upstream, torch.Tensor) or upstream.shape != output.shape:
-        raise ValueError("make_upstream must return a tensor with the same shape as the output")
-    return upstream.detach().to(output)
+    values, spec = _flatten_output_structure(output)
+    upstream = make_upstream(_map_outputs(output, torch.Tensor.detach))
+    gradients, grad_spec = _flatten_output_structure(upstream)
+    if grad_spec != spec or any(value.shape != grad.shape for value, grad in zip(values, gradients)):
+        raise ValueError("make_upstream must return the same tensor structure and shapes as the output")
+    return _unflatten_output_structure([grad.detach().to(value) for value, grad in zip(values, gradients)], spec)[0]
 
 
 def _snapshot(output, input_tensor, model, plan=None, issue=None):
@@ -187,7 +201,7 @@ def _snapshot(output, input_tensor, model, plan=None, issue=None):
         name: param.grad.detach().cpu() if param.grad is not None else None
         for name, param in parameters.items() if param.requires_grad
     }
-    return Execution(output.detach().cpu(),
+    return Execution(_map_outputs(output, lambda value: value.detach().cpu()),
                      input_tensor.grad.detach().cpu() if input_tensor.grad is not None else None,
                      parameter_gradients, sum(not param.requires_grad for param in parameters.values()),
                      plan, issue)
@@ -201,27 +215,27 @@ def _record_trace(trace, probe, result):
     return replace(trace, recorded=gradient[probe.index].item() if gradient is not None else None)
 
 
-def _run_untiled(model, image, make_upstream, probe):
+def _run_untiled(model, image, make_upstream, probe, mask=None):
     model = copy.deepcopy(model).to(image.device)
     model.zero_grad(set_to_none=True)
     input_tensor = image.detach().clone().requires_grad_()
     capture = capture_weight_gradient(model, probe) if probe else nullcontext()
     with capture as trace, _measure_execution("Untiled FP64 forward and backward", image.device):
-        output = _require_tensor(model(input_tensor))
+        output = model(input_tensor) if mask is None else model(input_tensor, mask=mask)
         upstream = _create_upstream(output, make_upstream)
-        output.backward(upstream)
+        torch.autograd.backward(_flatten_output_structure(output)[0], _flatten_output_structure(upstream)[0])
     result = _snapshot(output, input_tensor, model)
     return result, upstream, _record_trace(trace, probe, result)
 
 
-def _run_tiled(label, engine, image, upstream, make_upstream, probe):
+def _run_tiled(label, engine, image, upstream, make_upstream, probe, mask=None):
     engine.to(image.device).eval()
     # The streaming engine also has a device field used for tile transfers.
     engine.device = image.device
     engine.zero_grad(set_to_none=True)
     input_tensor = image.detach().clone().requires_grad_()
     with _measure_execution(f"{label} tiled FP64 forward", image.device):
-        output = _require_tensor(engine(input_tensor))
+        output = engine(input_tensor, mask=mask)
     plan = _get_tile_plan(engine, output)
     trace = None
     issues = []
@@ -229,19 +243,20 @@ def _run_tiled(label, engine, image, upstream, make_upstream, probe):
         issues.append("the run did not cover multiple distinct tile origins")
     if upstream is None:
         upstream = _create_upstream(output, make_upstream)
-    if output.shape != upstream.shape:
-        issues.append(f"backward skipped for output shape {tuple(output.shape)} "
-                      f"and shared upstream shape {tuple(upstream.shape)}")
+    values, spec = _flatten_output_structure(output)
+    gradients, grad_spec = _flatten_output_structure(upstream)
+    if spec != grad_spec or any(value.shape != grad.shape for value, grad in zip(values, gradients)):
+        issues.append("backward skipped because output structure or shapes differ from shared upstream gradients")
     else:
         capture = capture_weight_gradient(engine.stream_module, probe, tiled=True) if probe else nullcontext()
         with capture as trace, _measure_execution(f"{label} tiled FP64 backward", image.device):
-            engine.backward(input_tensor, upstream)
+            engine.backward(input_tensor, upstream, mask=mask)
         plan = replace(plan, replayed=True)
     result = _snapshot(output, input_tensor, engine.stream_module, plan, ". ".join(issues) or None)
     return result, upstream, _record_trace(trace, probe, result)
 
 
-def _trace_worst_weight(model, image, upstream, engines, checks, results):
+def _trace_worst_weight(model, image, upstream, engines, checks, results, mask):
     """Rerun the comparison with the worst traceable weight and log its trace."""
     selection = select_weight_probe(model, checks, results)
     if selection is None:
@@ -255,13 +270,13 @@ def _trace_worst_weight(model, image, upstream, engines, checks, results):
     def reuse_upstream(_output):
         return upstream
 
-    _, _, reference_trace = _run_untiled(model, image, reuse_upstream, probe)
+    _, _, reference_trace = _run_untiled(model, image, reuse_upstream, probe, mask)
     traces = {"untiled": reference_trace}
     plans = {}
     for label in (comparison.actual, comparison.reference):
         if label == "untiled":
             continue
-        result, _, trace = _run_tiled(label, engines[label], image, upstream, reuse_upstream, probe)
+        result, _, trace = _run_tiled(label, engines[label], image, upstream, reuse_upstream, probe, mask)
         traces[label] = trace
         plans[label] = result.plan
         engines[label].zero_grad(set_to_none=True)
@@ -272,8 +287,9 @@ def _trace_worst_weight(model, image, upstream, engines, checks, results):
 
 def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARISONS),
                     atol=BASELINE_ATOL, rtol=BASELINE_RTOL, strict=False, verbose=False,
-                    per_layer=False, keep_modules=(), legacy_cache_progress=True, repeat_legacy=False,
-                    weight_probe=None, make_upstream=None):
+                    per_layer=False, keep_modules=(), legacy_cache_device="cpu",
+                    legacy_cache_progress=True, repeat_legacy=False, weight_probe=None,
+                    make_upstream=None, mask=None):
     """Execute and report selected comparisons for one model.
 
     Parameters
@@ -281,10 +297,11 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
     name : str
         Model or case label for the report.
     model : torch.nn.Module
-        Model with one tensor output. Copies run in FP64 eval mode. Configure
+        Model returning tensors or nested tuples, lists, and dictionaries of
+        tensors. Copies run in FP64 eval mode. Configure
         parameter freezing on this model before calling.
     image : torch.Tensor
-        FP64 NCHW input on the desired evaluation device. Cache setup uses CPU.
+        FP64 NCHW input on the desired evaluation device.
     tile_size : int
         Square tile size in input pixels.
     comparisons : iterable of str, optional
@@ -297,6 +314,9 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         Print per-layer cache fields and all named parameter gradient differences.
     keep_modules : iterable of type, optional
         Module classes to pass through as kept modules during streaming setup.
+    legacy_cache_device : {"cpu", "cuda"}, optional
+        Device for legacy cache probes. Defaults to CPU and applies only when
+        a legacy comparison is selected.
     legacy_cache_progress : bool, optional
         Show the legacy constructor's cache preparation and probe messages.
         Enabled by default when legacy execution is selected.
@@ -306,10 +326,11 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         Capture one convolution coefficient against untiled. Automatic mode
         selects a failing coefficient and reruns the affected paths.
     make_upstream : callable or None, optional
-        Map the first detached output to an upstream tensor of the same shape.
-        For a loss-based check, enable gradients on a copy inside this callable.
-        The resulting tensor is reused verbatim across the selected backends.
-        The default samples a standard normal tensor from a local seed of 43.
+        Map the first detached output to upstream tensors with the same
+        structure and shapes. For a loss-based check, enable gradients on a
+        copy inside this callable. The default samples from a local seed of 43.
+    mask : torch.Tensor or None, optional
+        Shared reducer domain mask passed to untiled and tiled execution.
 
     Returns
     -------
@@ -319,6 +340,10 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
     """
     comparisons = tuple(dict.fromkeys(comparisons))
     backends = _validate_options(comparisons, atol, rtol, repeat_legacy, weight_probe)
+    if legacy_cache_device not in ("cpu", "cuda"):
+        raise ValueError("legacy_cache_device must be 'cpu' or 'cuda'")
+    if "legacy" in backends and legacy_cache_device == "cuda" and not torch.cuda.is_available():
+        raise ValueError("--legacy-cache-device cuda requires an available CUDA device")
     if image.ndim != 4 or image.dtype != torch.float64:
         raise ValueError("image must be an FP64 NCHW tensor")
     auto_trace = weight_probe == "auto"
@@ -333,19 +358,26 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         generator = torch.Generator(device=image.device).manual_seed(43)
 
         def make_upstream(output):
-            return torch.randn(output.shape, device=output.device, dtype=output.dtype, generator=generator)
+            return _map_outputs(output, lambda value: torch.randn(
+                value.shape, device=value.device, dtype=value.dtype, generator=generator
+            ))
     else:
         upstream_description = "custom callable"
     print(f"\nConfiguration | {name}")
     height, width = image.shape[-2:]
-    print(f"  Evaluation: {image.device} FP64 | cache: CPU | image {height}×{width} | tile {tile_size}")
+    print(f"  Evaluation: {image.device} FP64 | image {height}×{width} | tile {tile_size}")
     print("  Checks: " + ", ".join(comparisons))
     print(f"  Upstream: {upstream_description}")
 
     print("\nCache setup")
+    if "legacy" in backends:
+        print(f"  Legacy probe device: {legacy_cache_device}")
+    if "analytical" in backends:
+        print("  Analytical geometry: CPU")
     base_model = copy.deepcopy(model).cpu().eval().double()
     engines, caches = _prepare_engines(
         base_model, tile_size, backends, keep_modules, image.shape[1],
+        legacy_cache_device=legacy_cache_device,
         legacy_cache_progress=legacy_cache_progress,
     )
     report_cache_geometry(caches, layer_order=(name for name, _ in base_model.named_modules()),
@@ -356,18 +388,18 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
     upstream = None
     if "untiled" in backends:
         results["untiled"], upstream, traces["untiled"] = _run_untiled(
-            base_model, image, make_upstream, explicit_probe
+            base_model, image, make_upstream, explicit_probe, mask
         )
     if not auto_trace:
         del base_model
     for label in tuple(engines):
         engine = engines[label] if auto_trace else engines.pop(label)
         results[label], upstream, traces[label] = _run_tiled(
-            label, engine, image, upstream, make_upstream, explicit_probe
+            label, engine, image, upstream, make_upstream, explicit_probe, mask
         )
         if repeat_legacy and label == "legacy":
             results["legacy repeat"], _, _ = _run_tiled(
-                "legacy repeat", engine, image, upstream, make_upstream, None
+                "legacy repeat", engine, image, upstream, make_upstream, None, mask
             )
         if auto_trace:
             engine.zero_grad(set_to_none=True)
@@ -384,7 +416,7 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
     ]
     report_parity(checks, results, atol=atol, rtol=rtol, verbose=verbose, per_layer=per_layer)
     if auto_trace:
-        _trace_worst_weight(base_model, image, upstream, engines, checks[:len(comparisons)], results)
+        _trace_worst_weight(base_model, image, upstream, engines, checks[:len(comparisons)], results, mask)
     elif explicit_probe:
         report_weight_traces(explicit_probe, {name: trace for name, trace in traces.items() if trace},
                              {name: result.plan for name, result in results.items() if result.plan})

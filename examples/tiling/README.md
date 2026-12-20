@@ -6,9 +6,18 @@ Run these examples from the repository root with Lightstream and its PyTorch dep
 python -m examples.tiling.compare_analytical_cnn
 python -m examples.tiling.compare_analytical_resnet --arch 18 --device cpu
 python -m examples.tiling.compare_analytical_convnext --arch atto --device cpu
+python -m examples.tiling.compare_analytical_nat --arch pico --attention-backend natten --strict
+python -m examples.tiling.compare_analytical_segment --strict
+python -m examples.tiling.compare_analytical_sshr --device cuda --legacy-cache-device cuda --strict
 ```
 
 The CNN command runs a single convolution and a small CNN. The ResNet command runs through layer4. ResNet BatchNorm uses running statistics, and its affine parameters are frozen. The ConvNeXt command runs the selected backbone's stem and four stages, with frozen normalization affine parameters and layer scale initialized to one.
+
+The NAT command runs the NCHW tokenizer, all four stages, and final channel normalization with randomly initialized weights. It defaults to NATTEN and CUDA for evaluation and legacy probing. Flex and NATTEN share one analytical rule for dilation-one shifted neighborhoods. Choose `--attention-backend flex` to compare using eager FP64 Flex; it can materialize dense attention scores, so full backbones at these tile sizes may require substantially more GPU memory. See the [NAT backend requirements](../../docs/models/nat.md#supported-dependency-and-api).
+
+The Segment command uses a randomly initialized ResNet18 encoder through layer3 and compares the three bilinearly upsampled maps and their fused map. It freezes BatchNorm affine weights and uses running statistics. Select `--outputs reduced` to compare the four existing terminal attention pooling outputs and their combined backward pass. Add `--mask` to apply the same synthetic spatial mask across all selected paths. The multi-output tile report lists each spatial head's forward bound and which head limits the shared step.
+
+The SSHR command compares four native-resolution branches at strides 4, 8, 16, and 32, plus the input-resolution fused map. Use `--outputs reduced` for the five terminal means and add `--mask` to test mask resizing at each output stride. It uses a randomly initialized ResNet18 with frozen BatchNorm affine parameters. The example initializes the rectification and context scales to `0.125` to exercise both branches during parity checks.
 
 ## CLI reference
 
@@ -17,7 +26,11 @@ The CNN command runs a single convolution and a small CNN. The ResNet command ru
 | `-h`, `--help` | All | Off | Show the command's options and exit. |
 | `--arch {18,34,50}` | ResNet | `18` | Select the backbone. |
 | `--arch VARIANT` | ConvNeXt | `atto` | Select the backbone. Use `--help` for the variants available in your installed timm. |
-| `--device {cpu,cuda}` | ResNet, ConvNeXt | `cpu` | Select the forward and backward device. CUDA requires an available device. Cache generation always runs on CPU. The CNN command runs on CPU. |
+| `--arch {pico,nano,mini,tiny,small,base}` | NAT | `pico` | Select the NCHW NAT backbone. |
+| `--attention-backend {natten,flex,auto}` | NAT | `natten` | Select the neighborhood attention backend. Auto prefers compatible NATTEN and otherwise selects Flex. |
+| `--device {cpu,cuda}` | ResNet, ConvNeXt, NAT, Segment, SSHR | `cpu`, or `cuda` for NAT | Select the forward and backward evaluation device. CUDA requires an available device. The CNN command evaluates on CPU. |
+| `--outputs {maps,reduced}` | Segment, SSHR | `maps` | Compare the spatial maps or the terminal pooled predictions. |
+| `--mask` | Segment, SSHR | Off | Apply a synthetic spatial mask in reduced mode. |
 | `--tile-size PIXELS` | All | [By example](#default-dimensions) | Set the side length of each square input tile. |
 | `--image-height PIXELS`, `--image-width PIXELS` | All | [By example](#default-dimensions) | Set the two input dimensions independently. Both must be at least the tile size, and at least one must be larger. |
 | `--compare PAIR` | All | [All three pairs](#select-a-comparison) | Select a comparison. Repeat to select more than one. |
@@ -25,11 +38,12 @@ The CNN command runs a single convolution and a small CNN. The ResNet command ru
 | `--rtol VALUE` | All | `1e-10` | Set the relative part of the per-element tolerance. |
 | `--strict` | All | Off | Exit nonzero when a selected comparison exceeds tolerance. In report mode, numerical failures are reported and structural errors still fail. |
 | `--verbose` | All | Off | Include per-layer cache fields, full tile origins, and up to ten ranked parameter errors plus the worst tolerance violation if needed. |
+| `--legacy-cache-device {cpu,cuda}` | All | `cpu`, or `cuda` for NAT | Select the legacy probe device independently of evaluation. Applies when a legacy comparison is selected. Analytical geometry stays on CPU. |
 | `--legacy-cache-progress`, `--no-legacy-cache-progress` | All | On when legacy is selected | Show or hide the legacy constructor's cache preparation and probe messages. Use `python -u` if output is buffered. |
 | `--per-layer` | All | Off | Include per-layer cache fields and every named parameter gradient comparison. Combine with `--verbose` to see full tile origins. |
 | `--repeat-legacy` | All | Off | Run legacy a second time with the same weights, input, and upstream gradient. Requires a selected comparison involving legacy. Numerical differences in the repeat are diagnostic even in strict mode. |
 | `--diagnose-cuda` | ResNet | Off | Enable the legacy repeat when `--device cuda` is selected. |
-| `--trace-weight [auto\|LAYER:OUT,IN,ROW,COL]` | ResNet, ConvNeXt | Off | Trace a convolution coefficient. Bare `--trace-weight` selects `auto`. An explicit selector uses zero-based indices. Both forms require a selected comparison involving untiled. |
+| `--trace-weight [auto\|LAYER:OUT,IN,ROW,COL]` | ResNet, ConvNeXt, NAT | Off | Trace a convolution coefficient. Bare `--trace-weight` selects `auto`. An explicit selector uses zero-based indices. Both forms require a selected comparison involving untiled. |
 
 ### Default dimensions
 
@@ -38,6 +52,9 @@ The CNN command runs a single convolution and a small CNN. The ResNet command ru
 | CNN | 128 | 368 × 368 | Tile size must be even and at least 32. Both image dimensions must be even. |
 | ResNet | 2560 | 3200 × 3200 | Tile size must be positive. Tile and image dimensions must be multiples of 32. |
 | ConvNeXt | 3200 | 3200 × 3328 | Tile size must be positive. Tile and image dimensions must be multiples of 32. |
+| NAT | 2560 | 3072 × 3104 | Tile size must be positive. Tile and image dimensions must be multiples of 32. Larger variants may need larger tiles. |
+| Segment | 768 | 1440 × 1520 | Tile size must be positive. Tile and image dimensions must be multiples of 16. |
+| SSHR | 3072 | 4608 × 4608 | Tile size must be positive. Tile and image dimensions must be multiples of 256 for the ResNet18 rectification path. |
 
 ## Select a comparison
 
@@ -100,7 +117,7 @@ python -m examples.tiling.compare_analytical_resnet --arch 50 --compare analytic
 
 ## Add a model example
 
-`_comparison.py` provides the Python interface for examples in this folder. Supply a model with a single tensor output and a FP64 NCHW image on the evaluation device. Configure frozen parameters before calling. The runner makes its own FP64 eval copies and uses the same reporting code for every model.
+`_comparison.py` provides the Python interface for examples in this folder. Supply a model with a tensor or nested tensor outputs and an FP64 NCHW image on the evaluation device. Configure frozen parameters before calling. The runner makes its own FP64 eval copies, samples one upstream per output, and reuses the full gradient structure across comparisons. Pass `mask` for a model whose terminal reducers accept a shared spatial mask.
 
 ```python
 import torch
@@ -126,6 +143,8 @@ if not ok:
 
 Use `add_comparison_arguments` and `comparison_options` to reuse the CLI switches in a new entry point. The runner reports directly to the terminal and returns the exit verdict. By default it samples a standard normal upstream tensor using a local seed of `43`. You can pass `make_upstream(output)` to compute a different upstream tensor once, for example from a task loss. When computing a loss derivative, call `requires_grad_()` on a detached copy of the output inside that callback.
 
-For an optional coefficient trace, pass a `WeightProbe` from `_probes.py` with the module path and OIHW weight index. The layer must run once per tile and preserve its spatial grid. The probe handles stride-one convolutions, including grouped and depthwise convolutions, with numeric zero padding and a batch of one. Models with unsupported streaming operators or multiple output tensors may need changes to the engine or runner. These helpers are internal to the examples.
+Pass `legacy_cache_device="cuda"` to run the legacy probes on CUDA. The evaluation device still comes from the input image. Cache RSS measurements show host memory.
+
+For an optional coefficient trace, pass a `WeightProbe` from `_probes.py` with the module path and OIHW weight index. The layer must run once per tile and preserve its spatial grid. The probe handles stride-one convolutions, including grouped and depthwise convolutions, with numeric zero padding and a batch of one. The analytical bilinear rule supports fixed integer scales with `align_corners=False` on an integer output lattice. It requires the input tile and image to preserve the coarse-grid alignment at snapped edges. These helpers are internal to the examples.
 
 See the [tiling systems tutorial](../../docs/tiling_systems.md) for what the cache fields mean and how tile replay reconstructs gradients.

@@ -103,13 +103,13 @@ def _slice_reducer_mask(
     return sliced
 
 
-def _flatten_output_structure(output, include_paths=False, _path=""):
+def _flatten_output_structure(output, include_paths=False, _path="", *, leaf_type=torch.Tensor):
     """Flatten tensors while optionally retaining stable structure paths.
 
     Dictionary keys are kept in the existing sorted order and sequence indices
     use bracket notation, so enabling paths never changes flattening order.
     """
-    if isinstance(output, torch.Tensor):
+    if isinstance(output, leaf_type):
         result = ([output], ("tensor", None))
         return (*result, [_path or "output"]) if include_paths else result
     if isinstance(output, tuple):
@@ -118,7 +118,7 @@ def _flatten_output_structure(output, include_paths=False, _path=""):
         paths = []
         for index, x in enumerate(output):
             child = _flatten_output_structure(
-                x, include_paths=include_paths, _path=f"{_path}[{index}]"
+                x, include_paths=include_paths, _path=f"{_path}[{index}]", leaf_type=leaf_type
             )
             child_flat, child_spec = child[:2]
             flat.extend(child_flat)
@@ -133,7 +133,7 @@ def _flatten_output_structure(output, include_paths=False, _path=""):
         paths = []
         for index, x in enumerate(output):
             child = _flatten_output_structure(
-                x, include_paths=include_paths, _path=f"{_path}[{index}]"
+                x, include_paths=include_paths, _path=f"{_path}[{index}]", leaf_type=leaf_type
             )
             child_flat, child_spec = child[:2]
             flat.extend(child_flat)
@@ -149,7 +149,7 @@ def _flatten_output_structure(output, include_paths=False, _path=""):
         for key in sorted(output.keys()):
             child_path = str(key) if not _path else f"{_path}.{key}"
             child = _flatten_output_structure(
-                output[key], include_paths=include_paths, _path=child_path
+                output[key], include_paths=include_paths, _path=child_path, leaf_type=leaf_type
             )
             child_flat, child_spec = child[:2]
             flat.extend(child_flat)

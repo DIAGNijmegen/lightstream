@@ -83,6 +83,8 @@ def get_tile_cache(engine):
     named_stats["tile_output_shapes"] = engine.geometry.tile_output_shapes  # type:ignore
     named_stats["output_stride_per_output"] = engine.geometry.output_stride_per_output  # type:ignore
     named_stats["required_input_alignment"] = engine.required_input_alignment
+    if engine.geometry.requires_aligned_input:
+        named_stats["requires_aligned_input"] = True
     named_stats["output_metadata"] = [dict(entry) for entry in engine.geometry.output_metadata]
     named_stats["output_size_transforms_per_output"] = engine.geometry.output_size_transforms_per_output
     named_stats["output_spec"] = engine.geometry.output_spec
@@ -111,6 +113,7 @@ def load_tile_cache(engine, state):
     engine.geometry.tile_output_shapes = state.get("tile_output_shapes", [engine.geometry.tile_output_shape])
     engine.geometry.output_stride_per_output = state.get("output_stride_per_output", [engine.geometry.output_stride])
     engine.geometry.output_size_transforms_per_output = state.get("output_size_transforms_per_output")
+    engine.geometry.requires_aligned_input = state.get("requires_aligned_input", False)
     engine.geometry.base_output_stride = engine.geometry.output_stride_per_output[0].clone()
     for stride in engine.geometry.output_stride_per_output[1:]:
         engine.geometry.base_output_stride[1] = min(int(engine.geometry.base_output_stride[1]), int(stride[1]))

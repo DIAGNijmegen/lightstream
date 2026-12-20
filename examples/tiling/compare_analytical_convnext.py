@@ -65,9 +65,10 @@ def main():
         parser.error("image dimensions must be multiples of 32 and at least the tile size")
     if (height, width) == (args.tile_size, args.tile_size):
         parser.error("at least one image dimension must exceed the tile size")
-    if args.device == "cuda":
+    if args.device == "cuda" or args.legacy_cache_device == "cuda":
         # Linear layers use cuBLAS and need a workspace setting in deterministic mode.
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    if args.device == "cuda":
         if not torch.cuda.is_available():
             parser.error("--device cuda requires an available CUDA device")
     options = comparison_options(parser, args, weight_probe=parse_weight_probe(parser, args.trace_weight))

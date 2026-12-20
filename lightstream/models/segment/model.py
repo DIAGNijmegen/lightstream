@@ -7,36 +7,20 @@ from torch import Tensor
 import torch.nn as nn
 
 from lightstream.models.segment.resnet import make_resnet_backbone
-from lightstream.core.reducers import (
-    NGWPReducer,
-    SizeFocalReducer,
-    SigmoidAttentionPoolingReducer,
-    LogitAttentionPoolingReducer,
-    AttentionGeMReducer
-)
-from torchinfo import summary
+from lightstream.core.reducers import LogitAttentionPoolingReducer
 
-
-
-
-class WSS(nn.Module):
-    "Streaming application of SWIN MIL: https://github.com/Nexuslkl/Swin_MIL"
+class WSSSpatial(nn.Module):
+    """Return three input-resolution segmentation maps and their fused map."""
 
     def __init__(
         self,
         encoder: str,
-        weights: str = "default",
-        reducer_accumulator_dtype: torch.dtype | None = None,
+        weights: str | None = "default",
     ):
-        super(WSS, self).__init__()
+        super().__init__()
         self.backbone, self.channels = make_resnet_backbone(
             encoder, weights=weights, include_layer4=False
         )
-
-        self.red1 = LogitAttentionPoolingReducer(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)
-        self.red2 = LogitAttentionPoolingReducer(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)
-        self.red3 = LogitAttentionPoolingReducer(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)
-        self.red4 = LogitAttentionPoolingReducer(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)
 
         self.sigmoid = nn.Sigmoid()
         self.decoder1 = nn.Sequential(
@@ -55,7 +39,7 @@ class WSS(nn.Module):
 
         self.w = [0.3, 0.4, 0.3]
 
-    def forward(self, x, mask: torch.Tensor | None = None):
+    def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         x1, x2, x3 = self.backbone(x)
 
         m1 = self.decoder1(x1)
@@ -63,7 +47,23 @@ class WSS(nn.Module):
         m3 = self.decoder3(x3)
 
         m = 0.3 * m1 + 0.4 * m2 + 0.3 * m3
+        return m1, m2, m3, m
 
+
+class WSS(WSSSpatial):
+    """Apply terminal attention pooling to the four spatial segmentation maps."""
+
+    def __init__(self, encoder: str, weights: str | None = "default",
+                 reducer_accumulator_dtype: torch.dtype | None = None):
+        super().__init__(encoder, weights)
+        options = dict(accumulator_dtype=reducer_accumulator_dtype, mask_resize=True, stopgrad_attention=True)
+        self.red1 = LogitAttentionPoolingReducer(**options)
+        self.red2 = LogitAttentionPoolingReducer(**options)
+        self.red3 = LogitAttentionPoolingReducer(**options)
+        self.red4 = LogitAttentionPoolingReducer(**options)
+
+    def forward(self, x: Tensor, mask: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        m1, m2, m3, m = super().forward(x)
         return (
             self.red1(m1, mask=mask),
             self.red2(m2, mask=mask),
@@ -73,6 +73,8 @@ class WSS(nn.Module):
 
 
 if __name__ == "__main__":
+    from torchinfo import summary
+
     print(" is cuda available? ", torch.cuda.is_available())
     img = torch.rand((1, 3, 480, 480)).to("cuda")
     network = WSS("resnet18")

@@ -7,11 +7,9 @@ from torch import nn
 
 from lightstream.core.engine.tile_cache import CACHE_VERSION
 from lightstream.core.geometry import Lost
-from .graph import InvalidTileError, _ADD_OPERATORS, _POINTWISE_MODULES
-from .rules import pair
-
-
-_WINDOW_MODULES = (nn.Conv2d, nn.MaxPool2d)
+from lightstream.core.layers import NeighborhoodAttention2D
+from .graph import InvalidTileError, UnalignedUpsampleTile, _is_spatial_merge, _POINTWISE_MODULES, _WINDOW_MODULES
+from .rules import bilinear_dependency_loss, neighborhood_attention_dependency_loss, pair
 
 
 def _dependency_loss(source, output, lost, module):
@@ -21,7 +19,7 @@ def _dependency_loss(source, output, lost, module):
     borders = ((lost.top, lost.bottom), (lost.left, lost.right))
     stride = pair(module.stride or module.kernel_size)
     padding = pair(module.padding)
-    dilation = pair(module.dilation)
+    dilation = pair(getattr(module, "dilation", 1))
     kernel = pair(module.kernel_size)
     result = []
     for axis in range(2):
@@ -90,16 +88,17 @@ def sequential_cache(trace, height, width, channels=3):
 
 
 def graph_cache(trace, height, width, channels=3, *, report=print):
-    """Build a standalone cache for one spatial input and one spatial output.
+    """Build a standalone cache for one image and structured spatial heads.
 
-    The reverse walk supports convolution, max pooling, pointwise modules and
-    spatially aligned elementwise addition. Bounds describe possible gradient
-    dependencies. Replay owns the head outputs and accumulates their gradients.
+    The reverse walk supports convolution, pooling, neighborhood attention,
+    pointwise modules and spatially aligned elementwise merges. Bounds
+    describe possible gradient dependencies. Replay owns the head outputs and
+    accumulates their gradients.
 
     Parameters
     ----------
     trace : GeometryTrace
-        FX trace for a single spatial output.
+        FX trace with spatial outputs or terminal additive reducers.
     height, width : int
         Requested input tile dimensions.
     channels : int, optional
@@ -126,22 +125,26 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
         return _reported_square_cache(trace, height, channels, report)
 
     nodes = list(trace.graph.graph.nodes)
-    inputs = [node for node in nodes if node.op == "placeholder"]
-    if len(inputs) != 1:
-        raise ValueError("Backward geometry requires one spatial input")
-    output_node = nodes[-1].args[0]
-    if not isinstance(output_node, torch.fx.Node):
-        raise ValueError("Backward geometry requires one spatial output")
-    _, values, graph_output, transforms = trace._evaluate_nodes(height, width, channels)
-    output = values[graph_output]
-    losses = {output_node: output.lost}
+    _, values, transforms = trace._evaluate_nodes(height, width, channels)
+    outputs = [values[node] for node in trace.heads]
+    head_losses = [output.lost for output in outputs]
+    for group in trace.head_groups:
+        if len(group) > 1:
+            common = Lost(*(max(getattr(head_losses[index], side) for index in group)
+                            for side in ("top", "left", "bottom", "right")))
+            for index in group:
+                head_losses[index] = common
+    losses = {}
+    for node, lost in zip(trace.heads, head_losses):
+        _merge_dependency(losses, node, lost)
     stats = {}
     alignment = [1, 1]
+    uses_upsampling = False
     for node in reversed(nodes):
         if node not in losses or node.op == "placeholder":
             continue
         lost = losses[node]
-        if node.op == "call_function" and node.target in _ADD_OPERATORS:
+        if _is_spatial_merge(trace.graph, node, values):
             for operand in node.args[:2]:
                 _merge_dependency(losses, operand, lost)
             continue
@@ -159,16 +162,36 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
         source_node = node.args[0]
         if isinstance(module, _WINDOW_MODULES):
             source, value = values[source_node], values[node]
-            stride = pair(module.stride or module.kernel_size)
-            input_lost = _dependency_loss(source, value, lost, module)
-            stats[node.target] = {
+            is_upsample = isinstance(module, nn.Upsample)
+            stride = (1, 1) if is_upsample else pair(module.stride or module.kernel_size)
+            entry = {
                 "lost": value.lost,
                 "output_shape": (1, value.channels, value.height, value.width),
-                "output_stride": torch.tensor([1, *source.stride]),
+                "output_stride": torch.tensor([1, *(value.stride if is_upsample else source.stride)]),
                 "stride": torch.tensor([1, *stride]),
                 "grad_lost": lost,
-                "backward_valid_lost": input_lost,
             }
+            if isinstance(module, NeighborhoodAttention2D):
+                input_lost = neighborhood_attention_dependency_loss(source, lost, module.kernel_size)
+                entry["directional_spatial_support"] = module.directional_spatial_support
+            elif is_upsample:
+                uses_upsampling = True
+                scale = transforms[node][-1]["scale_factor"]
+                input_lost = bilinear_dependency_loss(source, lost, scale)
+                entry.update(
+                    scale_factor_hw=scale,
+                    pre_upsample_output_stride=torch.tensor([1, *source.stride]),
+                    post_upsample_output_stride=entry["output_stride"],
+                    upsample_forward_output_lost=value.lost,
+                )
+                # Bilinear replay accumulates partial input contributions.
+                # Its dependency envelope is not a completeness constraint.
+                for axis, step in enumerate(source.stride):
+                    alignment[axis] = math.lcm(alignment[axis], step)
+            else:
+                input_lost = _dependency_loss(source, value, lost, module)
+            entry["backward_valid_lost"] = input_lost
+            stats[node.target] = entry
             for axis, step in enumerate(value.stride):
                 alignment[axis] = math.lcm(alignment[axis], step)
         elif isinstance(module, (*_POINTWISE_MODULES, nn.Linear)):
@@ -177,35 +200,42 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
             raise ValueError(f"Unsupported backward node {node.name}: {type(module).__name__}")
         _merge_dependency(losses, source_node, input_lost)
 
-    # The replay step must fit within the valid head span after alignment.
-    safe_h = (output.height - output.lost.top - output.lost.bottom) * output.stride[0]
-    safe_w = (output.width - output.lost.left - output.lost.right) * output.stride[1]
-    if safe_h < alignment[0] or safe_w < alignment[1]:
-        raise InvalidTileError(
-            f"FX node {output_node.name} ({output_node.target}) has no aligned replay step. "
-            f"Height: ({output.height} − {int(output.lost.top)} − {int(output.lost.bottom)}) "
-            f"× {output.stride[0]} = {safe_h} input pixels, needs at least {alignment[0]}. "
-            f"Width: ({output.width} − {int(output.lost.left)} − {int(output.lost.right)}) "
-            f"× {output.stride[1]} = {safe_w} input pixels, needs at least {alignment[1]}."
-        )
+    if uses_upsampling and (height % alignment[0] or width % alignment[1]):
+        raise UnalignedUpsampleTile(trace.heads[0], height, width, tuple(alignment))
+    bounds = []
+    for node, output, lost in zip(trace.heads, outputs, head_losses):
+        safe_h = (output.height - lost.top - lost.bottom) * output.stride[0]
+        safe_w = (output.width - lost.left - lost.right) * output.stride[1]
+        if safe_h < alignment[0] or safe_w < alignment[1]:
+            raise InvalidTileError(
+                f"FX node {node.name} ({node.target}) has no aligned replay step. "
+                f"Height: ({output.height} − {int(lost.top)} − {int(lost.bottom)}) "
+                f"× {output.stride[0]} = {safe_h} input pixels, needs at least {alignment[0]}. "
+                f"Width: ({output.width} − {int(lost.left)} − {int(lost.right)}) "
+                f"× {output.stride[1]} = {safe_w} input pixels, needs at least {alignment[1]}."
+            )
+        bounds.append((safe_h, safe_w))
+    safe_h, safe_w = map(min, zip(*bounds))
     gradient_lost = Lost(0, 0, max(0, height - safe_h), max(0, width - safe_w))
-    shape = torch.Size((1, output.channels, output.height, output.width))
-    stride = torch.tensor([1, *output.stride])
+    shapes = [torch.Size((1, output.channels, output.height, output.width)) for output in outputs]
+    strides = [torch.tensor([1, *output.stride]) for output in outputs]
     return {
         "engine_cache_version": CACHE_VERSION,
-        "analytical_input_dependency_lost": losses[inputs[0]],
+        "analytical_input_dependency_lost": losses[trace.input],
         "net_stats": stats,
-        "output_stride": stride,
-        "output_stride_per_output": [stride],
-        "tile_output_shape": shape,
-        "tile_output_shapes": [shape],
-        "tile_output_lost": output.lost,
-        "tile_output_lost_all": [output.lost],
+        "output_stride": strides[0],
+        "output_stride_per_output": strides,
+        "tile_output_shape": shapes[0],
+        "tile_output_shapes": shapes,
+        "tile_output_lost": head_losses[0],
+        "tile_output_lost_all": head_losses,
         "tile_gradient_lost": gradient_lost,
         "required_input_alignment": tuple(alignment),
-        "output_metadata": [{"path": "output", "stride": output.stride, "shape": tuple(shape)}],
-        "output_size_transforms_per_output": [transforms],
-        "output_spec": ("tensor", None),
+        **({"requires_aligned_input": True} if uses_upsampling else {}),
+        "output_metadata": [{"path": path, "stride": output.stride, "shape": tuple(shape)}
+                            for path, output, shape in zip(trace.paths, outputs, shapes)],
+        "output_size_transforms_per_output": [transforms[node] for node in trace.heads],
+        "output_spec": trace.output_spec,
     }
 
 
@@ -215,7 +245,7 @@ def minimum_square_tile(trace, initial_size, channels=3):
     Parameters
     ----------
     trace : GeometryTrace
-        FX trace for a single spatial output.
+        FX trace with spatial outputs or terminal additive reducers.
     initial_size : int
         Positive square tile size used to start the search for a valid bound.
     channels : int, optional
@@ -239,6 +269,10 @@ def minimum_square_tile(trace, initial_size, channels=3):
     while True:
         try:
             upper_cache = graph_cache(trace, upper, upper, channels, report=None)
+        except UnalignedUpsampleTile as exc:
+            multiple = math.lcm(*exc.alignment)
+            upper = ((upper + multiple - 1) // multiple) * multiple
+            continue
         except InvalidTileError:
             upper *= 2
             continue
@@ -260,21 +294,24 @@ def _reported_square_cache(trace, size, channels, report):
     """Report the minimum aligned square tile and validate the requested size."""
     minimum, minimum_cache, blocker = minimum_square_tile(trace, size, channels)
     align_h, align_w = minimum_cache["required_input_alignment"]
-    shape = minimum_cache["tile_output_shape"]
-    stride = minimum_cache["output_stride"]
-    lost = minimum_cache["tile_output_lost"]
     report(f"Requested analytical tile: {size}×{size} input pixels")
     report(f"Minimum valid analytical tile: {minimum}×{minimum} input pixels "
            f"(alignment {align_h}×{align_w})")
     report("  Forward bound = (output tile extent − leading loss − trailing loss) × output stride.")
     report("  Subtract the losses to count usable output positions, then convert to input pixels.")
-    for axis, side, before, after in ((-2, "H", lost.top, lost.bottom),
-                                    (-1, "W", lost.left, lost.right)):
-        extent, spacing = int(shape[axis]), int(stride[axis])
-        before, after = int(before), int(after)
-        report(f"  {side} forward bound at the minimum: "
-               f"({extent} − {before} − {after}) × {spacing} "
-               f"= {(extent - before - after) * spacing} input pixels")
+    multiple_heads = len(minimum_cache["tile_output_shapes"]) > 1
+    for metadata, shape, stride, lost in zip(
+        minimum_cache["output_metadata"], minimum_cache["tile_output_shapes"],
+        minimum_cache["output_stride_per_output"], minimum_cache["tile_output_lost_all"],
+    ):
+        prefix = f"Head {metadata['path']} " if multiple_heads else ""
+        for axis, side, before, after in ((-2, "H", lost.top, lost.bottom),
+                                         (-1, "W", lost.left, lost.right)):
+            extent, spacing = int(shape[axis]), int(stride[axis])
+            before, after = int(before), int(after)
+            report(f"  {prefix}{side} forward bound at the minimum: "
+                   f"({extent} − {before} − {after}) × {spacing} = "
+                   f"{(extent - before - after) * spacing} input pixels")
     if blocker is not None:
         previous = minimum - math.lcm(align_h, align_w)
         report(f"  At {previous}×{previous}, the next smaller aligned tile: {blocker}")

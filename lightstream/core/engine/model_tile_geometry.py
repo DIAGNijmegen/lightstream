@@ -30,6 +30,7 @@ class ModelTileGeometry:
     output_stride_per_output: list[torch.Tensor] | None = None
     output_metadata: tuple[Mapping[str, object], ...] = ()
     required_input_alignment: tuple[int, int] = (1, 1)
+    requires_aligned_input: bool = False
     output_size_transforms_per_output: list[list[dict[str, object]]] | None = None
     output_spec: tuple | None = None
     module_stats: dict[nn.Module, dict[str, object]] = field(default_factory=dict)

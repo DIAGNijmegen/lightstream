@@ -7,6 +7,22 @@ between neighboring tile origins in full input pixels.
 
 from ._shared import (B_DIM, C_DIM, H_DIM, Lost, MappingProxyType, NeighborhoodAttention2D, StreamingConv2d, StreamingMerge, StreamingUpsample2d, W_DIM, _is_spatial_preserving_pointwise_module, _triple, logger, math, np, torch)
 
+
+def _grid_changing_transforms(transforms):
+    """Drop windows that preserve both the feature extent and sampling grid."""
+    if transforms is None:
+        return None
+    changing = []
+    for transform in transforms:
+        kernel = transform["kernel_size"]
+        dilation = transform["dilation"]
+        padding = transform["padding"]
+        centered = all(2 * p == d * (k - 1) for k, d, p in zip(kernel, dilation, padding))
+        if transform["stride"] != (1, 1) or not centered:
+            changing.append(transform)
+    return changing
+
+
 class TileGeometryMeasurementMixin:
     """Provide the engine's setup probe and image-independent tiling geometry.
 
@@ -327,6 +343,11 @@ class TileGeometryMeasurementMixin:
 
             height, width = int(image.shape[H_DIM]), int(image.shape[W_DIM])
             for transform in transforms:
+                if "scale_factor" in transform:
+                    scale_h, scale_w = transform["scale_factor"]
+                    height *= scale_h
+                    width *= scale_w
+                    continue
                 kernel_h, kernel_w = transform["kernel_size"]
                 dilation_h, dilation_w = transform["dilation"]
                 padding_h, padding_w = transform["padding"]
@@ -816,6 +837,8 @@ class TileGeometryMeasurementMixin:
         else:
             module_stats = self.geometry.module_stats[module]
 
+            merge_transforms = None
+            merge_resampling = (1, 1)
             if is_merge:
                 if inpt[0].shape[-2:] != inpt[1].shape[-2:]:
                     raise ValueError(
@@ -823,6 +846,16 @@ class TileGeometryMeasurementMixin:
                         f"got {tuple(inpt[0].shape[-2:])} and {tuple(inpt[1].shape[-2:])}"
                     )
                 input_stats = [self._prev_stats(value) for value in inpt]
+                input_transforms = [
+                    stats.get("output_size_transforms") if stats is not None else []
+                    for stats in input_stats
+                ]
+                left_grid, right_grid = map(_grid_changing_transforms, input_transforms)
+                if left_grid == right_grid:
+                    merge_transforms = input_transforms[0]
+                input_alignments = [stats.get("resampling_alignment", (1, 1)) if stats else (1, 1)
+                                    for stats in input_stats]
+                merge_resampling = tuple(math.lcm(*axis) for axis in zip(*input_alignments))
                 coordinates = []
                 for stats in input_stats:
                     if stats is None:
@@ -835,11 +868,23 @@ class TileGeometryMeasurementMixin:
                                 stats["lost"],
                             )
                         )
-                if coordinates[0] != coordinates[1]:
+                # Aligned paths can have different valid borders, for example
+                # a neighborhood-attention branch and its identity shortcut.
+                same_stride = coordinates[0][0] == coordinates[1][0]
+                same_probe_grid = coordinates[0] == coordinates[1] or merge_transforms is not None
+                aligned_resampling = merge_resampling != (1, 1) and all(
+                    self.tile_shape[axis] % spacing == 0
+                    for axis, spacing in zip((H_DIM, W_DIM), merge_resampling)
+                )
+                if not same_stride or not (same_probe_grid or aligned_resampling):
                     raise ValueError(
                         "StreamingMerge inputs must have compatible spatial coordinates; "
                         f"got {coordinates[0]} and {coordinates[1]}"
                     )
+                if not same_probe_grid:
+                    # Matched shape and stride identify the same tensor index
+                    # grid when full and tiled inputs share the coarse phase.
+                    self.geometry.requires_aligned_input = True
 
             p_stats = self._prev_stats(output)
             if p_stats:
@@ -865,8 +910,20 @@ class TileGeometryMeasurementMixin:
             else:
                 output_stride = prev_output_stride
 
+            resampling = p_stats.get("resampling_alignment", (1, 1)) if p_stats else (1, 1)
+            if is_merge:
+                resampling = merge_resampling
+            elif (is_upsample and module.size is None and module.mode == "bilinear" and not module.align_corners
+                  and all(scale >= 1 and scale == int(scale) for scale in (scale_h, scale_w))):
+                resampling = tuple(math.lcm(previous, int(spacing))
+                                   for previous, spacing in zip(resampling, pre_upsample_output_stride[-2:]))
+            if resampling != (1, 1):
+                module_stats["resampling_alignment"] = resampling
+
             previous_transforms = p_stats.get("output_size_transforms") if p_stats else []
-            if previous_transforms is None or is_upsample:
+            if is_merge:
+                module_stats["output_size_transforms"] = merge_transforms
+            elif previous_transforms is None or is_upsample:
                 # The legacy delta calculation remains the safe fallback for
                 # paths containing transforms that cannot be represented by a
                 # convolution size formula.

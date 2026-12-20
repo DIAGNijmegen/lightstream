@@ -7,15 +7,27 @@ from math import prod
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.fx import symbolic_trace
+from torch.fx import GraphModule, Node, Tracer
 
 from lightstream.core.geometry import Lost
-from .rules import Spatial, add_geometry, conv2d_geometry, max_pool2d_geometry, pair
+from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
+from lightstream.core.engine.output_helpers import _flatten_output_structure
+from lightstream.core.reducers import AdditiveReducer
+from .rules import (Spatial, avg_pool2d_geometry, bilinear_geometry, bilinear_scale, conv2d_geometry,
+                    max_pool2d_geometry, merge_geometry, neighborhood_attention_geometry, pair)
 
 
 _ADD_OPERATORS = (operator.add, torch.add, operator.iadd)
 _MUL_OPERATORS = (operator.mul, torch.mul)
-_POINTWISE_MODULES = (nn.ReLU, nn.Identity, nn.BatchNorm2d, nn.GELU, nn.Dropout, nn.LayerNorm)
+_POINTWISE_FUNCTIONS = (F.gelu, torch.sigmoid, torch.logit)
+_POINTWISE_METHODS = ("sigmoid", "logit")
+_POINTWISE_MODULES = (
+    nn.ReLU, nn.Identity, nn.BatchNorm2d, nn.GELU, nn.Dropout, nn.LayerNorm, nn.Sigmoid, ChannelLayerNorm,
+)
+_WINDOW_RULES = {nn.Conv2d: conv2d_geometry, nn.MaxPool2d: max_pool2d_geometry,
+                 nn.AvgPool2d: avg_pool2d_geometry}
+_LOCAL_WINDOWS = tuple(_WINDOW_RULES)
+_WINDOW_MODULES = (*_LOCAL_WINDOWS, NeighborhoodAttention2D, nn.Upsample)
 
 
 def _require_nchw(value, node):
@@ -59,9 +71,57 @@ class InvalidTileError(ValueError):
     """Identify the first graph node without a valid spatial interior."""
 
 
+class UnalignedUpsampleTile(InvalidTileError):
+    """Report a tile size that changes the sampling phase at an image edge."""
+
+    def __init__(self, node, height, width, alignment):
+        self.alignment = alignment
+        super().__init__(
+            f"FX node {node.name} ({node.target}) requires input tile {height}×{width} "
+            f"to align to its pre-upsample stride {alignment[0]}×{alignment[1]}"
+        )
+
+
+class _GeometryTracer(Tracer):
+    """Keep spatial module contracts visible in FX."""
+
+    def is_leaf_module(self, module, module_qualified_name):
+        if isinstance(module, (NeighborhoodAttention2D, ChannelLayerNorm, StreamingMerge, AdditiveReducer)):
+            return True
+        return super().is_leaf_module(module, module_qualified_name)
+
+
+def _is_addition(graph, node):
+    if node.op == "call_function":
+        return node.target in _ADD_OPERATORS
+    if node.op == "call_module":
+        module = graph.get_submodule(node.target)
+        return isinstance(module, StreamingMerge) and module.mode == "add"
+    return False
+
+
+def _is_multiplication(graph, node):
+    if node.op == "call_function":
+        return node.target in _MUL_OPERATORS
+    if node.op == "call_method":
+        return node.target == "mul"
+    if node.op == "call_module":
+        module = graph.get_submodule(node.target)
+        return isinstance(module, StreamingMerge) and module.mode == "multiply"
+    return False
+
+
+def _is_spatial_merge(graph, node, values):
+    return (
+        (_is_addition(graph, node) or _is_multiplication(graph, node))
+        and len(node.args) == 2 and all(arg in values for arg in node.args)
+    )
+
+
 def trace_geometry(model):
     """Capture a model graph for repeated integer-only geometry evaluations."""
-    return GeometryTrace(symbolic_trace(model))
+    tracer = _GeometryTracer()
+    return GeometryTrace(GraphModule(model, tracer.trace(model)))
 
 
 class GeometryTrace:
@@ -69,11 +129,49 @@ class GeometryTrace:
 
     def __init__(self, graph):
         self.graph = graph
+        output = next(node for node in graph.graph.nodes if node.op == "output")
+        public_outputs, self.output_spec, paths = _flatten_output_structure(
+            output.args[0], include_paths=True, leaf_type=Node
+        )
+        self.reducers = {
+            node for node in graph.graph.nodes if node.op == "call_module"
+            and isinstance(graph.get_submodule(node.target), AdditiveReducer)
+        }
+        inputs = [node for node in graph.graph.nodes if node.op == "placeholder" and node.target != "mask"]
+        if len(inputs) != 1:
+            raise ValueError("Analytical geometry requires one spatial image input")
+        self.input = inputs[0]
+        self.heads = []
+        self.paths = []
+        self.head_groups = []
+        for node, path in zip(public_outputs, paths):
+            payload = node.args if node in self.reducers else (node,)
+            if not payload or any(not isinstance(operand, Node) for operand in payload):
+                raise ValueError(f"{path}: expected spatial tensor inputs")
+            self.head_groups.append(range(len(self.heads), len(self.heads) + len(payload)))
+            self.heads.extend(payload)
+            self.paths.extend(
+                [path] if len(payload) == 1 else [f"{path}[{index}]" for index in range(len(payload))]
+            )
+        if not self.heads:
+            raise ValueError("Analytical geometry requires at least one output tensor")
+        for node in self.reducers:
+            if public_outputs.count(node) != 1 or any(user is not output for user in node.users):
+                raise ValueError(f"{node.name}: analytical reducers must be distinct terminal outputs")
+            mask = node.kwargs.get("mask")
+            if mask is not None and (not isinstance(mask, Node) or mask.op != "placeholder" or mask.target != "mask"):
+                raise ValueError(f"{node.name}: pass the reducer mask via the model's mask input")
+        if len({node.target for node in self.reducers}) != len(self.reducers):
+            raise ValueError("Each analytical reducer instance must belong to one public output")
 
     def evaluate(self, height, width, channels=3):
         """Return module geometry, output geometry, and output size transforms."""
-        modules, values, output_node, chain = self._evaluate_nodes(height, width, channels)
-        return modules, values[output_node], chain
+        modules, values, transforms = self._evaluate_nodes(height, width, channels)
+        outputs = tuple(values[node] for node in self.heads)
+        chains = tuple(transforms[node] for node in self.heads)
+        if self.output_spec[0] == "tensor" and len(outputs) == 1:
+            return modules, outputs[0], chains[0]
+        return modules, outputs, chains
 
     def _evaluate_nodes(self, height, width, channels):
         """Return the geometry for every call site, including reused pointwise nodes."""
@@ -83,6 +181,11 @@ class GeometryTrace:
         transforms = {}
         for node in self.graph.graph.nodes:
             if node.op == "placeholder":
+                if node is not self.input:
+                    if any(user not in self.reducers or user.kwargs.get("mask") is not node
+                           for user in node.users):
+                        raise ValueError(f"{node.name}: masks are supported only at terminal reducers")
+                    continue
                 value = Spatial(height, width, channels, (1, 1), (0, 0), Lost(0, 0, 0, 0))
                 chain = []
             elif node.op == "get_attr":
@@ -96,13 +199,41 @@ class GeometryTrace:
             elif node.op == "call_method" and node.target in ("reshape", "view") and node.args[0] in constants:
                 constants[node] = _constant_reshape(constants[node.args[0]], node.args[1:], node)
                 continue
+            elif node.op == "call_function" and node.target is operator.getitem and node.args[0] in constants:
+                shape = constants[node.args[0]]
+                index = node.args[1]
+                if type(index) is not int or not shape or not -shape[0] <= index < shape[0]:
+                    raise ValueError(f"{node.name}: expected a valid static integer index")
+                constants[node] = shape[1:]
+                continue
+            elif _is_spatial_merge(self.graph, node, values):
+                value = merge_geometry(values[node.args[0]], values[node.args[1]])
+                # Both branches share a grid, so either branch describes its output size.
+                chain = transforms[node.args[0]]
+            elif _is_addition(self.graph, node):
+                left, right = node.args[:2]
+                source, scalar = (left, right) if left in values else (right, left)
+                if type(scalar) is not int or scalar != 0 or source not in values:
+                    raise ValueError(f"{node.name}: addition requires two spatial grids or a zero summation seed")
+                value, chain = values[source], transforms[source]
             elif node.op == "call_module":
                 module = self.graph.get_submodule(node.target)
+                if node in self.reducers:
+                    source = values[node.args[0]]
+                    _require_nchw(source, node)
+                    for operand in node.args[1:]:
+                        other = values[operand]
+                        aligned = (other.height, other.width, other.stride, other.layout) == (
+                            source.height, source.width, source.stride, source.layout
+                        )
+                        if not aligned or (other.origin != source.origin and not (other.resampled or source.resampled)):
+                            raise ValueError(f"{node.name}: reducer inputs must share an NCHW grid")
+                    continue
                 source = values[node.args[0]]
                 chain = transforms[node.args[0]]
-                if isinstance(module, (nn.Conv2d, nn.MaxPool2d)):
+                if isinstance(module, _LOCAL_WINDOWS):
                     _require_nchw(source, node)
-                    rule = conv2d_geometry if isinstance(module, nn.Conv2d) else max_pool2d_geometry
+                    rule = next(rule for kind, rule in _WINDOW_RULES.items() if isinstance(module, kind))
                     value = rule(source, module)
                     chain = [
                         *chain,
@@ -113,6 +244,18 @@ class GeometryTrace:
                             "dilation": pair(getattr(module, "dilation", 1)),
                         },
                     ]
+                elif isinstance(module, NeighborhoodAttention2D):
+                    _require_nchw(source, node)
+                    if pair(module.dilation) != (1, 1):
+                        raise ValueError(f"{node.name}: analytical neighborhood attention requires dilation 1")
+                    value = neighborhood_attention_geometry(source, module.kernel_size)
+                elif isinstance(module, nn.Upsample):
+                    _require_nchw(source, node)
+                    scale = bilinear_scale(source, module)
+                    if height % source.stride[0] or width % source.stride[1]:
+                        raise UnalignedUpsampleTile(node, height, width, source.stride)
+                    value = bilinear_geometry(source, scale)
+                    chain = [*chain, {"scale_factor": scale}]
                 elif isinstance(module, nn.Linear):
                     if source.layout[-1] != "C" or source.channels != module.in_features:
                         raise ValueError(f"{node.name}: Linear requires a matching trailing channel axis")
@@ -124,24 +267,23 @@ class GeometryTrace:
                         raise ValueError(
                             f"{node.target}: BatchNorm requires running statistics in eval mode"
                         )
-                    if isinstance(module, nn.BatchNorm2d):
+                    if isinstance(module, (nn.BatchNorm2d, ChannelLayerNorm)):
                         _require_nchw(source, node)
+                    if isinstance(module, ChannelLayerNorm) and module.num_channels != source.channels:
+                        raise ValueError(f"{node.name}: ChannelLayerNorm requires matching channels")
                     if isinstance(module, nn.Dropout) and module.training:
                         raise ValueError(f"{node.name}: Dropout must be in eval mode")
                     value = (_channel_norm(source, module.normalized_shape, node)
                              if isinstance(module, nn.LayerNorm) else source)
                 else:
                     raise ValueError(f"Unsupported FX node {node.name}: {type(module).__name__}")
-                if node.target in modules and isinstance(module, (nn.Conv2d, nn.MaxPool2d)):
+                if node.target in modules and isinstance(module, _WINDOW_MODULES):
                     raise ValueError(
                         f"Reused module {node.target} cannot be represented in the current cache"
                     )
                 modules[node.target] = (source, value, module)
-            elif node.op == "call_function" and node.target in _ADD_OPERATORS:
-                value = add_geometry(values[node.args[0]], values[node.args[1]])
-                # Both branches share a grid, so either branch describes its output size.
-                chain = transforms[node.args[0]]
-            elif node.op == "call_function" and node.target is F.gelu:
+            elif ((node.op == "call_function" and node.target in _POINTWISE_FUNCTIONS)
+                  or (node.op == "call_method" and node.target in _POINTWISE_METHODS)):
                 source_node = node.args[0] if node.args else node.kwargs["input"]
                 value = values[source_node]
                 chain = transforms[source_node]
@@ -159,8 +301,7 @@ class GeometryTrace:
                 shape = node.args[1] if len(node.args) > 1 else node.kwargs["normalized_shape"]
                 value = _channel_norm(values[source_node], shape, node)
                 chain = transforms[source_node]
-            elif ((node.op == "call_method" and node.target == "mul")
-                  or (node.op == "call_function" and node.target in _MUL_OPERATORS)):
+            elif _is_multiplication(self.graph, node):
                 left, right = node.args[:2]
                 source_node, scale = (left, right) if left in values else (right, left)
                 shape = () if isinstance(scale, (int, float)) else constants.get(scale)
@@ -169,9 +310,9 @@ class GeometryTrace:
                 value = _feature_scale(values[source_node], shape, node)
                 chain = transforms[source_node]
             elif node.op == "output":
-                value = values[node.args[0]]
-                _require_nchw(value, node)
-                chain = transforms[node.args[0]]
+                for head in self.heads:
+                    _require_nchw(values[head], head)
+                break
             else:
                 raise ValueError(f"Unsupported FX node {node.name}: {node.op} {node.target}")
 
@@ -191,4 +332,4 @@ class GeometryTrace:
                 )
             values[node] = value
             transforms[node] = chain
-        return modules, values, node, chain
+        return modules, values, transforms

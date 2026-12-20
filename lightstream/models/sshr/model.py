@@ -8,7 +8,6 @@ from torch import Tensor
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from typing import List
-from torchinfo import summary
 
 from lightstream.core.reducers import MeanReducer
 from lightstream.models.segment.resnet import make_resnet_backbone
@@ -163,14 +162,14 @@ class FuseHead(nn.Module):
         self.sigmoid = nn.Sigmoid()
         self.apply_sigmoid = apply_sigmoid
 
-    def forward(self, *args, fuse_weights: list[float]):
-        if len(fuse_weights) != len(args):
+    def forward(self, *args, fuse_weights: Tensor | list[float]):
+        if isinstance(fuse_weights, (Tensor, list, tuple)) and len(fuse_weights) != len(args):
             raise ValueError(f"fuse_weights and args must have same length, found {len(fuse_weights), len(args)}")
 
         if self.apply_sigmoid:
             args = [x.sigmoid() for x in args]
 
-        return sum(w * x for w, x in zip(fuse_weights, args))
+        return sum(fuse_weights[index] * value for index, value in enumerate(args))
 
 class Logit(nn.Module):
     """Streaming requires ops like this to be bounded for correct tile statistics calculations"""
@@ -178,16 +177,15 @@ class Logit(nn.Module):
     def forward(self, x):
         return x.logit(eps=1e-6)
 
-class SSHR(nn.Module):
-    "Streaming application of SWIN MIL: https://github.com/Nexuslkl/Swin_MIL"
+class SSHRSpatial(nn.Module):
+    """Produce the four native-resolution SSHR logits and their fused logit."""
 
     def __init__(
         self,
         encoder: str,
-        weights: str = "default",
-        reducer_accumulator_dtype: torch.dtype | None = None,
+        weights: str | None = "default",
     ):
-        super(SSHR, self).__init__()
+        super().__init__()
         fuse_weights_list = [0.1, 0.15, 0.25, 0.5]
         loss_weights_list = [1, 1, 1, 1, 1]
 
@@ -210,7 +208,6 @@ class SSHR(nn.Module):
 
         self.segmentation_head = FuseHead(apply_sigmoid=False)
         self.upsample_blocks = self._init_upsample_blocks(self.feature_strides)
-        self._init_reducers(reducer_accumulator_dtype)
 
     def _init_upsample_blocks(self, scale_factors: list[float]):
         blocks = nn.ModuleList()
@@ -220,6 +217,22 @@ class SSHR(nn.Module):
             blocks.append(block)
         return blocks
 
+    def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        logits = self.decoder(self.encoder(x))
+        probabilities = [self.sigmoid(logit) for logit in logits]
+        upsampled = [block(value) for block, value in zip(self.upsample_blocks, probabilities)]
+        fused = self.segmentation_head(*upsampled, fuse_weights=self.fuse_weights)
+        return (*logits, self.logit(fused))
+
+
+class SSHR(SSHRSpatial):
+    """Apply terminal mean reduction to each of the five SSHR logits."""
+
+    def __init__(self, encoder: str, weights: str | None = "default",
+                 reducer_accumulator_dtype: torch.dtype | None = None):
+        super().__init__(encoder, weights)
+        self._init_reducers(reducer_accumulator_dtype)
+
     def _init_reducers(self, reducer: str = "ngwp"):
         self.reducers = nn.ModuleList()
 
@@ -228,27 +241,12 @@ class SSHR(nn.Module):
             self.reducers.append(block)
 
     def forward(self, x, mask=None):
-        features = self.encoder(x)
-        logits = self.decoder(features)
-
-        # Probability maps at native branch resolution
-        probs = [self.sigmoid(z) for z in logits]
-
-        # Reduce branches at native resolution
-        reduced_outputs = tuple(self.reducers[i](z, mask=mask) for i, z in enumerate(logits))
-
-        # Only enlarge what is needed for spatial fusion
-        probs_up = [self.upsample_blocks[i](p) for i, p in enumerate(probs)]
-
-        p_fused = self.segmentation_head(*probs_up, fuse_weights=self.fuse_weights)
-        logit_fused = self.logit(p_fused)
-        reduced_outputs += (self.reducers[-1](logit_fused, mask=mask),)
-
-        return reduced_outputs
-
+        return tuple(reducer(logit, mask=mask) for reducer, logit in zip(self.reducers, super().forward(x)))
 
 
 if __name__ == "__main__":
+    from torchinfo import summary
+
     print(" is cuda available? ", torch.cuda.is_available())
     img = torch.rand((1, 3, 1024, 1024)).to("cuda")
     network = SSHR("resnet18")
