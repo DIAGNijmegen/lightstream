@@ -19,6 +19,7 @@ class Spatial:
     stride: tuple
     origin: tuple
     lost: Lost
+    layout: str = "NCHW"
 
 
 def pair(value):
@@ -185,8 +186,8 @@ def add_geometry(a, b):
     and the shortcut loses one at the top and two at the bottom, their sum
     loses three at the top and two at the bottom.
     """
-    if (a.height, a.width, a.channels, a.stride, a.origin) != (
-        b.height, b.width, b.channels, b.stride, b.origin
+    if (a.height, a.width, a.channels, a.stride, a.origin, a.layout) != (
+        b.height, b.width, b.channels, b.stride, b.origin, b.layout
     ):
         raise ValueError("Residual inputs have incompatible spatial grids or shapes")
     return Spatial(
@@ -201,4 +202,5 @@ def add_geometry(a, b):
             max(a.lost.bottom, b.lost.bottom),
             max(a.lost.right, b.lost.right),
         ),
+        a.layout,
     )

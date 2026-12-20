@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Compare streaming and ordinary ResNet-50 gradients."
     )
-    add_common_args(parser, 1280, 2560)
+    add_common_args(parser, 2560, 3200)
     args = parser.parse_args()
     device, dtype = setup(args)
     image = torch.rand(
@@ -25,7 +25,7 @@ def main():
     network = streaming_resnet50(
         tile_size=args.tile_size,
         weights=None,
-        model_kwargs={"replace_stride_with_dilation": [False, True, True]},
+        model_kwargs={"replace_stride_with_dilation": [False, False, False]},
         mean=[0, 0, 0],
         std=[1, 1, 1],
         normalize_on_gpu=False,

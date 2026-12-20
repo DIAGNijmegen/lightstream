@@ -27,11 +27,7 @@ nchw_model_urls = {
 }
 
 
-def _load_pretrained_nchw(
-    model: "NCHWNAT",
-    pretrained: bool,
-    checkpoint: str | None,
-) -> "NCHWNAT":
+def _load_pretrained_nchw(model: "NCHWNAT", pretrained: bool, checkpoint: str | None) -> "NCHWNAT":
     """Download and strictly load a hosted, original-keyed NCHW checkpoint."""
 
     if pretrained is False or pretrained is None:
@@ -42,9 +38,7 @@ def _load_pretrained_nchw(
     if checkpoint is None:
         raise ValueError("no pretrained checkpoint exists for this NAT variant")
 
-    downloaded = torch.hub.load_state_dict_from_url(
-        nchw_model_urls[checkpoint], map_location="cpu"
-    )
+    downloaded = torch.hub.load_state_dict_from_url(nchw_model_urls[checkpoint], map_location="cpu")
     if not isinstance(downloaded, Mapping):
         raise ValueError("malformed NCHW checkpoint: expected a state-dict mapping")
     containers = [
@@ -54,8 +48,7 @@ def _load_pretrained_nchw(
     ]
     state_dict = containers[0] if containers else downloaded
     if not state_dict or not all(
-        isinstance(key, str) and isinstance(value, torch.Tensor)
-        for key, value in state_dict.items()
+        isinstance(key, str) and isinstance(value, torch.Tensor) for key, value in state_dict.items()
     ):
         raise ValueError("malformed NCHW checkpoint: no tensor state dictionary found")
     state_dict = dict(state_dict)
@@ -100,20 +93,8 @@ class NCHWConvTokenizer(nn.Module):
     def __init__(self, in_chans: int = 3, embed_dim: int = 96, *, eps: float = 1e-6):
         super().__init__()
         self.proj = nn.Sequential(
-            nn.Conv2d(
-                in_chans,
-                embed_dim // 2,
-                kernel_size=3,
-                stride=2,
-                padding=1,
-            ),
-            nn.Conv2d(
-                embed_dim // 2,
-                embed_dim,
-                kernel_size=3,
-                stride=2,
-                padding=1,
-            ),
+            nn.Conv2d(in_chans, embed_dim // 2, kernel_size=3, stride=2, padding=1),
+            nn.Conv2d(embed_dim // 2, embed_dim, kernel_size=3, stride=2, padding=1),
         )
         self.norm = ChannelLayerNorm(embed_dim, eps=eps)
 
@@ -155,9 +136,7 @@ class NCHWNATLayer(nn.Module):
             hidden_channels = int(channels * mlp_ratio)
         if attention is None:
             if num_heads is None:
-                raise TypeError(
-                    "`num_heads` is required when `attention` is not supplied"
-                )
+                raise TypeError("`num_heads` is required when `attention` is not supplied")
             wrapped_attention = NeighborhoodAttention2D(
                 dim=channels,
                 attention_backend=attention_backend,
@@ -173,9 +152,7 @@ class NCHWNATLayer(nn.Module):
             )
         else:
             if num_heads is not None:
-                raise ValueError(
-                    "`num_heads` cannot be combined with an existing attention module"
-                )
+                raise ValueError("`num_heads` cannot be combined with an existing attention module")
             wrapped_attention = NeighborhoodAttention2D(attention=attention)
 
         self.norm1 = ChannelLayerNorm(channels)
@@ -207,9 +184,7 @@ class ConvDownsampler(nn.Module):
 
     def __init__(self, dim: int):
         super().__init__()
-        self.reduction = nn.Conv2d(
-            dim, 2 * dim, kernel_size=3, stride=2, padding=1, bias=False
-        )
+        self.reduction = nn.Conv2d(dim, 2 * dim, kernel_size=3, stride=2, padding=1, bias=False)
         self.norm = ChannelLayerNorm(2 * dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -335,9 +310,7 @@ class NCHWNAT(nn.Module):
         # checkpoint keys do not need to be remapped.
         # Original NAT uses nn.LayerNorm's 1e-5 default throughout.
         norm_eps = 1e-5
-        self.patch_embed = NCHWConvTokenizer(
-            in_chans=in_chans, embed_dim=embed_dim, eps=norm_eps
-        )
+        self.patch_embed = NCHWConvTokenizer(in_chans=in_chans, embed_dim=embed_dim, eps=norm_eps)
         self.levels = nn.ModuleList(
             NCHWNATBlock(
                 channels=int(embed_dim * 2**index),
