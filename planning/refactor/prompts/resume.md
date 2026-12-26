@@ -19,12 +19,17 @@ or a merged PR alone proves the integrated result.
 
 Report the current SHA, completed work, active owners, discrepancies
 and next eligible tasks with reasons. Resume outstanding reviews and
-verification. Recompute readiness after each integration, dependency
-change or reopening. Continue eligible work without routine confirmation.
+integration checks by inspecting diffs and Git history. Recompute readiness
+after each integration, dependency change or reopening. Continue eligible work without routine confirmation.
 Use planning/refactor/prompts/worker.md for Terra assignments. If Terra
 is unavailable, give me filled briefs and worktree paths for manual launch.
 Verify GitHub updates and checkpoint #373 at milestones and before stopping.
 If live state is inaccessible, preserve work and report the gap. Hold new
 claims until you can verify ownership and prerequisites.
-Stephan owns T49. GPU and performance verification never gate progress.
+Immediately relay the runbook execution policy to active and new workers
+and reviewers. Write tests and review code only. Stephan owns T49 and all
+test execution, collection, builds, compilation, examples and runtime checks.
+Never run neural networks on CPU, especially NATTEN. Avoid indirect CI
+launches. Record unrun checks and owner commands. Reviewed, integrated
+tasks unlock dependents without waiting for manual verification.
 ```

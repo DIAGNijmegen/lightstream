@@ -9,5 +9,5 @@ Read [the specification](../../../planning/refactor/plan.md) §9. Verify signatu
 
 - Show a complete example before explaining internals. Link architecture, worked numbers and API. State coordinates, units, boundary assumptions and lifetime. Explain the difference between public outputs and reducer payloads.
 - Use current Material navigation, MathJax, static diagrams and mkdocstrings. Avoid duplicating generated signatures. Keep tutorials consistent with optional dependencies. Exclude the interactive playground.
-- Run examples with the documented public imports. Cross-check the CNN walkthrough with independent mathematical expectations.
-- From the repository root run python -m mkdocs build --strict with the docs extra installed. Inspect rendered figures, equations, links and generated entries. Report pre-existing failures separately. Building locally confers no publishing permission.
+- Review example imports against the public API without running them. Cross-check the CNN walkthrough with independent mathematical expectations.
+- Stephan owns builds and execution. Provide the owner command `python -m mkdocs build --strict` and review source links, equations and figures statically. Follow the [execution policy](../../../planning/refactor/orchestration.md#execution-policy).

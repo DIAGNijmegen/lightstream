@@ -1,6 +1,9 @@
 name: Test code and app
 on:
   pull_request:
+    # Stephan runs refactor checks manually. Preserve CI for other PR targets.
+    branches-ignore:
+      - refactor
     paths:
       - lightstream/**
       - tests/**

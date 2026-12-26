@@ -11,10 +11,10 @@ The initial publication from [461c308](https://github.com/DIAGNijmegen/lightstre
 | Status | When Sol sets it on a task |
 |---|---|
 | Backlog | Prerequisites or decisions are outstanding. Maintain native blockers separately. |
-| Ready | All direct prerequisites have landed and passed verification. The task is available. |
+| Ready | All direct prerequisites have been reviewed and integrated. The task is available. |
 | In progress | A worker has a recorded claim. |
 | Review | A PR is ready for review. Obtain required human reviews. |
-| Verification | Check the combined change and verify the integrated revision. |
+| Verification | Confirm the reviewed diff landed. Record unrun checks without waiting for owner results. |
 | Done | Record the integration evidence and close the completed issue. T49 requires Stephan’s decision. |
 
 ## Issue index

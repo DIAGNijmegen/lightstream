@@ -23,7 +23,7 @@ Keep [the plan](plan.md) and [the baseline inventory](test-inventory.md) with th
 | [T02](issues/T02.md) | CPU reference helper | First pair |
 | [T07](issues/T07.md) | Explicit registry | Next available slot |
 
-Three tasks have no prerequisite. The remaining 46 have at least one dependency. [T04](issues/T04.md) waits for the CPU reference check before redirecting production callers. Start with two workers and review their first changes before increasing concurrency. The scheduler should treat shared paths and reviewer availability separately from blocker edges.
+Three tasks have no prerequisite. The remaining 46 have at least one dependency. [T04](issues/T04.md) waits for integration of the reference helper before redirecting production callers. Start with two workers and review their first changes before increasing concurrency. The scheduler should treat shared paths and reviewer availability separately from blocker edges.
 
 ## Coverage of the approved plan
 
@@ -40,12 +40,12 @@ Three tasks have no prerequisite. The remaining 46 have at least one dependency.
 ## Suggested review sequence
 
 1. Read [T29](issues/T29.md) for installation, [T22](issues/T22.md) for analytical preparation and [T23](issues/T23.md) for activating it across public and distributed callers.
-2. Check [T40](issues/T40.md) and [T47](issues/T47.md). Cleanup relies on CPU regression coverage. [Stephan’s optional GPU checks](manual-gpu.md) sit outside the dependency graph and never block work or closure.
+2. Check [T40](issues/T40.md) and [T47](issues/T47.md). Cleanup relies on reviewed regression tests. Follow the [execution policy](orchestration.md#execution-policy). [Stephan’s optional GPU checks](manual-gpu.md) sit outside the dependency graph and never block work or closure.
 3. Check [T46](issues/T46.md) for complete docs and [T49](issues/T49.md) for final owner review, independent of GPU testing.
 4. Use the [PR template](../../.github/pull_request_template.md) for review evidence. The [task form](../../.github/ISSUE_TEMPLATE/refactor-task.yml) and [epic form](../../.github/ISSUE_TEMPLATE/refactor-epic.yml) on this branch cover follow-up work.
 
 ## Check the package locally
 
-Run `python planning/refactor/validate.py` from the repository root with Python 3.10+ and PyYAML available. It reads local files only. It checks IDs, hierarchy, dependencies, labels, links, initial readiness and agreement between the manifest and issue cards. This does not run model tests.
+Stephan can run `python planning/refactor/validate.py` from the repository root with Python 3.10+ and PyYAML available. It reads local files only. It checks IDs, hierarchy, dependencies, labels, links, initial readiness and agreement between the manifest and issue cards. This does not run model tests.
 
 Keep local IDs stable. GitHub owns live progress and dependencies. The local validator checks the original graph and cannot tell you what is ready today.

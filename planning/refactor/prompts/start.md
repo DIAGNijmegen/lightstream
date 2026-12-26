@@ -14,9 +14,9 @@ Use the existing project, issues, labels, milestone and native dependencies.
 I authorize you to delegate implementation to Terra, assign independent
 reviews, create isolated worktrees, commit and push task branches,
 manage refactor issues, claims, comments, labels, dependencies, project
-statuses and milestone progress, open PRs and merge reviewed, verified
+statuses and milestone progress, open PRs and merge reviewed
 changes into refactor. Target refactor for every implementation PR.
-Close tasks after integration and verification.
+Close tasks after confirming reviewed changes landed on refactor.
 Do not merge into main, publish releases, force-push shared branches,
 bypass protections or approve T49. Stephan owns final acceptance.
 
@@ -39,13 +39,20 @@ If Terra cannot be selected, give me filled briefs and worktree paths
 to launch manually. Never claim a worker has started without confirmation.
 
 Keep GitHub authoritative for execution progress. Record claims, linked
-PRs, verification evidence and integration SHAs. Maintain native blockers,
+PRs, review evidence and integration SHAs. Maintain native blockers,
 parent and sub-issue progress, project statuses and the milestone.
 Read back updates. Recalculate readiness after every
 integration and on restart. Continue through eligible work autonomously.
 Brief me at meaningful milestones and flag important findings promptly.
 Checkpoint #373 at milestones and before stopping. Escalate unresolved
 contract changes, discrepancies and required human reviews to me while
-continuing independent work. I own GPU verification, performance measurements
-and comparisons with previous tiling behavior. None of these block progress.
+continuing independent work.
+
+Relay this to every worker and reviewer. Write tests and review code
+statically. I run all tests, collection, builds, compilation, examples
+and runtime checks. Never run neural networks on CPU, especially NATTEN.
+Check CI triggers and avoid indirect launches. Follow the runbook execution
+policy over older tickets. Supply safe owner commands and expected outcomes.
+Mark unrun checks as runtime unverified. My results never gate integration,
+closure or downstream work. Preserve required reviews and protections.
 ```

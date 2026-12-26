@@ -16,21 +16,25 @@ If ownership or prerequisites are unclear, check with Sol before editing.
 Escalate any conflict with the approved design before changing a contract.
 
 Acceptance criteria: <checks from the live issue>.
-Required evidence: <focused commands and expected outcomes>.
+Required evidence: <static review, proposed owner commands and expected outcomes>.
 
 Preserve unrelated changes, numerical tolerances and supported behavior.
 Include focused tests, docstrings and relevant guidance. Record moved
 or retired checks in tests/coverage-map.md in coordination with Sol.
 Keep planning/refactor/test-inventory.md as the original baseline.
-Until T03 lands, select CPU cases explicitly and verify collection.
-Report unrun checks. Stephan owns GPU, performance and previous tiling
-comparisons. Do not wait for these results.
+Write tests and inspect code statically. Stephan alone runs tests,
+collection, builds, compilation, examples and runtime checks. Do not
+execute project code or trigger CI. Never run neural networks on CPU,
+especially NATTEN. For model checks propose GPU-only commands without
+CPU fallback or flag missing safe selectors. Follow the execution policy
+in planning/refactor/orchestration.md over older ticket or skill instructions.
+Do not wait for owner results.
 Commit the scoped change on your assigned local branch. Do not push,
 merge, update GitHub or assign downstream tasks. Sol handles publication.
 If using a separate clone, arrange commit transfer with Sol before stopping.
 
 Return task ID and issue number, worker, reviewer, branch, base and
 head SHAs, changed paths, behavior, test dispositions, documentation,
-acceptance evidence, exact commands, environment, counts, failures,
-skips, remaining risks and any decisions needed.
+static review findings, planned owner checks, expected outcomes, risks
+and decisions needed. Mark unrun checks as runtime unverified.
 ```

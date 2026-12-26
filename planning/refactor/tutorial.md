@@ -15,15 +15,15 @@ The start and resume prompts authorize implementation, GitHub updates and review
 
 ## First session
 
-1. Give Sol the start prompt. Check its first report for the current branch SHA, GitHub access, active claims, GPU check requirements and available delegation tools.
+1. Give Sol the start prompt. Check its first report for the current branch SHA, GitHub access, active claims, automatic CI triggers and available delegation tools.
 2. Sol checks the [Ready view](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) against the full project and actual integration evidence. It claims T01 and T02 first if still available. T07 is the next independent candidate.
 3. Sol creates separate worktrees and supplies the task, acceptance criteria, reviewer, test expectations and relevant skills to each worker. If Sol cannot select Terra, use the manual workflow above. Avoid opening two workers in the same checkout.
-4. Terra returns a commit and evidence. Sol reviews the diff, arranges independent review where required, opens or updates the PR against `refactor`, integrates and verifies the result. Sol records the integrated SHA and checks on the issue.
+4. Terra returns a commit, static findings and proposed owner checks. Sol reviews the diff, arranges independent review where required, opens or updates the PR against `refactor`, confirms the reviewed diff landed and records the SHA and pending owner checks.
 5. Inspect the first PRs for readable code, meaningful tests and understandable docs. Ask Sol to keep concurrency low if the review queue grows.
 
 ## What comes after the first three?
 
-These are the initial dependencies. A task becomes a candidate once **all** its direct prerequisites have landed and passed verification. Sol also checks claims, decisions, shared paths and reviewer capacity. Issue numbers and epic order do not determine scheduling.
+These are the initial dependencies. A task becomes a candidate once **all** its direct prerequisites have been reviewed and integrated. Sol also checks claims, decisions, shared paths and reviewer capacity. Issue numbers and epic order do not determine scheduling.
 
 | Integrated work | Newly eligible work, assuming the original graph |
 |---|---|
@@ -56,4 +56,4 @@ Use the [board](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) for pr
 
 Before ending a session, ask Sol to checkpoint [#373](https://github.com/DIAGNijmegen/lightstream/issues/373). On restart, expect Sol to report the integrated SHA, unfinished PRs, active owners, discrepancies and proposed next tasks before dispatch. If the last session stopped abruptly, Sol reconstructs progress from GitHub and available worktrees. Unpushed edits on another machine need recovery there.
 
-Stephan owns T49, GPU runs, performance and previous tiling comparisons. GPU results never gate progress. The existing CI workflow includes a GPU job. Sol must report any required-check conflict and continue independent work without bypassing protections.
+Stephan owns T49 and all execution. Agents write tests and review code statically. Never run neural networks on CPU, especially NATTEN. Pending owner checks never block progress. Follow the [execution policy](orchestration.md#execution-policy), including checking automatic PR workflows. In an active session, send Sol this policy directly and ask it to relay it to all workers.
