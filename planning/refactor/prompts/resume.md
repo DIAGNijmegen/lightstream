@@ -24,6 +24,12 @@ after each integration, dependency change or reopening. Continue eligible work w
 Use planning/refactor/prompts/worker.md for Terra assignments. If Terra
 is unavailable, give me filled briefs and worktree paths for manual launch.
 Verify GitHub updates and checkpoint #373 at milestones and before stopping.
+Reconcile MANUAL_CHECKS.md against changes since the last guide review
+in #373 and all active PRs. Continue the runbook's guide maintenance rule
+before merging each relevant change. Checkpoint the reviewed SHA and gaps.
+Check #373 for missed owner checkpoints in MANUAL_CHECKS.md and unresolved
+defects. Send any missing notice once, then follow the runbook's regression
+and efficient coordination rules. Never wait for pending manual runs.
 If live state is inaccessible, preserve work and report the gap. Hold new
 claims until you can verify ownership and prerequisites.
 Immediately relay the runbook execution policy to active and new workers

@@ -22,6 +22,14 @@ Preserve unrelated changes, numerical tolerances and supported behavior.
 Include focused tests, docstrings and relevant guidance. Record moved
 or retired checks in tests/coverage-map.md in coordination with Sol.
 Keep planning/refactor/test-inventory.md as the original baseline.
+Report the impact on MANUAL_CHECKS.md for new, moved, changed or removed
+tests and changes to setup, device selection, CI or builds. Supply exact
+replacement instructions or explain why no edit is needed. Sol owns the
+shared guide. Edit it directly only when assigned.
+Use focused source excerpts and relevant inventory rows. Leave dependency
+setup and execution to Stephan. For risky changes include the smallest
+check that would expose a regression and describe its failure signature.
+Flag known defects and the downstream behavior they affect promptly.
 Write tests and inspect code statically. Stephan alone runs tests,
 collection, builds, compilation, examples and runtime checks. Do not
 execute project code or trigger CI. Never run neural networks on CPU,
