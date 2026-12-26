@@ -2,7 +2,7 @@
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
-    BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
+    BackwardGeometry, ForwardGeometry, GeometryOperator,
     OperandDependency,
 )
 from lightstream.core.analytical_geometry.operators.spatial.window import (
@@ -40,13 +40,18 @@ class PoolingGeometry(GeometryOperator):
         self.mode = mode
 
     def _input(self, context):
-        values = context.args + tuple(value for _, value in context.kwargs)
-        references = [value for value in values if isinstance(value, Operand)]
-        if len(references) != 1 or len(context.operands) != 1:
+        inputs = [value for name, value in context.kwargs if name == "input"]
+        if (len(context.args) > 1 or any(name != "input" for name, _ in context.kwargs)
+                or len(inputs) > 1 or (context.args and inputs)
+                or (not context.args and not inputs)):
             raise UnsupportedGeometryError(context.target, context.call_id,
-                                           "pooling requires one spatial input",
+                                           "pooling requires exactly one spatial input",
+                                           "supply one positional input or input keyword")
+        binding = context.resolve(context.args[0] if context.args else inputs[0])
+        if binding is None or len(context.operands) != 1:
+            raise UnsupportedGeometryError(context.target, context.call_id,
+                                           "pooling requires exactly one spatial input",
                                            "bind exactly one spatial operand")
-        binding = context.resolve(references[0])
         if binding.grid.layout != "NCHW":
             raise UnsupportedGeometryError(context.target, context.call_id,
                                            "pooling requires NCHW layout",

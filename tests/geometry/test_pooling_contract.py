@@ -87,3 +87,29 @@ def test_empty_interior_reports_grid_and_loss():
     call = replace(call, operands=(replace(binding, grid=source),))
     with pytest.raises(UnsupportedGeometryError, match="pool_1.*2x2.*loss"):
         PoolingGeometry("max").forward(call)
+
+
+def test_positional_and_named_input_have_identical_geometry_and_dependencies():
+    provider = PoolingGeometry("max")
+    positional = context()
+    named = replace(positional, args=(), kwargs=(("input", Operand("x")),))
+    forward = provider.forward(positional)
+    assert provider.forward(named) == forward
+    lost = Lost(1, 0, 0, 1)
+    assert provider.backward(named, forward, lost) == provider.backward(positional, forward, lost)
+
+
+def test_invalid_input_bindings_are_actionable():
+    provider = PoolingGeometry("max")
+    call = context()
+    malformed = (
+        replace(call, args=(), kwargs=()),
+        replace(call, args=(Operand("x"), 1)),
+        replace(call, kwargs=(("other", 1),)),
+        replace(call, kwargs=(("input", Operand("x")),)),
+        replace(call, args=(), kwargs=(("input", Operand("x")), ("input", Operand("x")))),
+        replace(call, args=(1,)),
+    )
+    for invalid in malformed:
+        with pytest.raises(UnsupportedGeometryError, match="pool_1.*spatial input"):
+            provider.forward(invalid)
