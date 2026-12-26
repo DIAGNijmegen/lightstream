@@ -22,7 +22,26 @@ from lightstream.core.analytical_geometry.operators.spatial.attention import Nei
 from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
 from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
 from lightstream.core.analytical_geometry.operators.spatial.pooling import PoolingGeometry
-from lightstream.core.analytical_geometry.operators.structural import MergeGeometry, PermuteGeometry
+from lightstream.core.analytical_geometry.operators.structural import MergeGeometry, PermuteGeometry, reshape_constant
+
+
+class ConstantTransform:
+    """Constant-only shape transform; binder must reject spatial operands."""
+
+    version = 1
+
+    def __init__(self, mode):
+        self.mode = mode
+
+    def evaluate(self, context, shape, arguments, *, spatial=False):
+        """Evaluate a constant shape without reading tensor values."""
+        if spatial:
+            raise ValueError(f"{context.call_id}: constant transform cannot reshape a spatial grid")
+        if self.mode == "reshape":
+            return reshape_constant(context, shape, arguments)
+        if len(arguments) != 1 or type(arguments[0]) is not int or not shape or not -shape[0] <= arguments[0] < shape[0]:
+            raise ValueError(f"{context.call_id}: constant indexing requires a valid integer index")
+        return tuple(shape[1:])
 
 
 class _TerminalReducerGeometry:
@@ -87,6 +106,8 @@ def register_structural(registry):
     registry.register_functions(operator.mul, torch.mul, geometry=MergeGeometry("multiply"))
     registry.register_method("mul", geometry=MergeGeometry("multiply"))
     registry.register_method("permute", geometry=PermuteGeometry())
+    registry.register_methods("reshape", "view", geometry=ConstantTransform("reshape"))
+    registry.register_function(operator.getitem, geometry=ConstantTransform("getitem"))
     registry.register_module(StreamingMerge, geometry=_ModuleMergeGeometry(), leaf=True)
     registry.register_module(AdditiveReducer, geometry=_TerminalReducerGeometry(),
                              leaf=True, include_subclasses=True)

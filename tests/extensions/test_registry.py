@@ -1,6 +1,11 @@
 """Data-only checks for explicit default and extension registries."""
 
 import operator
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import torch
 
 import pytest
 from torch import nn
@@ -65,3 +70,46 @@ def test_import_and_group_registration_do_not_mutate_empty_registry():
     register_pointwise(populated)
     assert untouched.resolve_module(nn.ReLU) is None
     assert populated.resolve_module(nn.ReLU) is not None
+
+
+def test_symbolic_parameter_scale_and_constant_only_negative():
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+
+    class Scale(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.gamma = nn.Parameter(torch.ones(3))
+
+        def forward(self, x):
+            return x.mul(self.gamma.reshape(1, -1, 1, 1))
+
+    rules = default_registry()
+    result = trace_calls(Scale(), rules)
+    reshape = next(call for call in result.calls if call.target == "reshape")
+    context = SimpleNamespace(call_id=reshape.call_id)
+    assert reshape.registration.geometry.evaluate(context, (3,), (1, -1, 1, 1)) == (1, 3, 1, 1)
+    with pytest.raises(ValueError, match="spatial grid"):
+        reshape.registration.geometry.evaluate(context, (3,), (1, -1, 1, 1), spatial=True)
+    indexing = rules.resolve_function(operator.getitem).geometry
+    assert indexing.evaluate(context, (3, 4), (1,)) == (4,)
+    with pytest.raises(ValueError, match="integer index"):
+        indexing.evaluate(context, (3, 4), (slice(None),))
+
+
+def test_import_order_keeps_registries_isolated():
+    script = """
+import importlib, sys
+first, second = sys.argv[1:]
+importlib.import_module(first)
+from lightstream.core.registry import OperatorRegistry
+from torch import nn
+registry = OperatorRegistry()
+registry.register_module(nn.ReLU, geometry=object())
+before = registry.resolve_module(nn.ReLU)
+importlib.import_module(second)
+assert registry.resolve_module(nn.ReLU) is before
+assert OperatorRegistry().resolve_module(nn.ReLU) is None
+"""
+    names = ("lightstream.core.registry", "lightstream.core.defaults")
+    for first, second in (names, names[::-1]):
+        subprocess.run([sys.executable, "-c", script, first, second], check=True)
