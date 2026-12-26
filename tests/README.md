@@ -25,3 +25,5 @@ This selection requires CUDA and real NATTEN, verifies that the backend executes
 ## Additions outside the baseline
 
 T02 added `tests/equivalence/test_reference.py`, covering shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
+
+The specialized layer contract can be checked without a model forward: `python -m pytest -ra tests/layers/test_layer_contract.py`. It checks reference conversion, parameter identity, optional callbacks and registry inference; it does not exercise engine dispatch.
