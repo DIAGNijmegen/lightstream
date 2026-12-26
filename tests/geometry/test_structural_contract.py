@@ -6,6 +6,9 @@ import pytest
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+from lightstream.core.analytical_geometry.operators.pointwise import (
+    PointwiseGeometry, validate_layer_norm,
+)
 from lightstream.core.analytical_geometry.operators.structural import (
     MergeGeometry, PermuteGeometry, reshape_constant,
 )
@@ -96,3 +99,27 @@ def test_static_constant_reshape_and_rejection():
     for dimensions in ((-1, -1), (3, 2), (0, -1), (1.0, 4)):
         with pytest.raises(UnsupportedGeometryError, match="reshape"):
             reshape_constant(context, (4,), dimensions)
+
+
+def test_permuted_grid_composes_with_channel_layer_norm_validator():
+    permutation = PermuteGeometry()
+    permute_call = call((Operand("x"),), configuration=(0, 2, 3, 1))
+    channel_last = permutation.forward(permute_call).output
+    norm = PointwiseGeometry(validate=validate_layer_norm)
+    norm_call = OperatorContext(
+        "layer_norm", "norm_1", (Operand("features"),), (),
+        (SpatialOperand("features", channel_last),), (4,),
+    )
+    result = norm.forward(norm_call)
+    assert result.output == channel_last
+    lost = Lost(2, 3, 4, 5)
+    dependencies = norm.backward(norm_call, result, lost).dependencies
+    assert len(dependencies) == 1
+    assert dependencies[0].binding_id == "features"
+    assert dependencies[0].lost == lost
+    for shape in ((20, 4), (5,)):
+        with pytest.raises(UnsupportedGeometryError, match="norm_1.*channel axis"):
+            norm.forward(replace(norm_call, configuration=shape))
+    channels_first = replace(norm_call, operands=(SpatialOperand("features", grid()),))
+    with pytest.raises(UnsupportedGeometryError, match="norm_1.*channel axis"):
+        norm.forward(channels_first)
