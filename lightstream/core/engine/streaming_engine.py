@@ -225,7 +225,17 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             If the cache version is incompatible.
         """
         if self.analytical_plan is not None:
-            raise ValueError("Prepare the reference model again to validate an analytical cache")
+            from lightstream.core.analytical_geometry.cache import decode_analytical_cache
+
+            bound = decode_analytical_cache(
+                state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
+            )
+            if state["plan"] != self.analytical_cache["plan"]:
+                raise ValueError("Analytical cache geometry differs from the installed plan")
+            cache = deepcopy(state)
+            self.analytical_plan = bound
+            self.analytical_cache = cache
+            return None
         return tile_cache.load_tile_cache(self, state)
 
     def _compute_full_output_sizes(self, image):
