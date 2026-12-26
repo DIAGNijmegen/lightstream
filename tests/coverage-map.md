@@ -66,6 +66,8 @@ T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolat
 
 T36 adds `tests/geometry/test_local_controls.py` and `tests/extensions/test_custom_sizing.py` for independent geometry and user-defined image sizing across tile plans. Existing assertions remain in place.
 
+T22 adds `tests/preparation/test_analytical_setup.py` and `tests/preparation/test_analytical_binding.py` and `tests/preparation/test_analytical_setup_cuda.py` for probe-free setup, rollback, cold and warm plans and separate CUDA metadata comparisons. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
