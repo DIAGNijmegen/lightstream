@@ -13,6 +13,8 @@ from lightstream._tile_cache_store import TileCacheStore
 
 def prepare(model, tile_size, cache_path, supplied_cache, constructor_options):
     """Prepare an engine, broadcasting geometry and collecting peer failures."""
+    if constructor_options.get("registry") is not None:
+        raise ValueError("explicit registry requires the inactive analytical preparation route")
     distributed = (torch.distributed.is_available() and torch.distributed.is_initialized()
                    and torch.distributed.get_world_size() > 1)
     if not distributed:

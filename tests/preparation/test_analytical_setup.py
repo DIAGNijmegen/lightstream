@@ -164,3 +164,50 @@ def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
     assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
     with pytest.raises(ValueError, match="add_keep_modules"):
         _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
+
+
+def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypatch):
+    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.streaming import prepare_streaming
+
+    class CustomProvider(PointwiseGeometry):
+        version = 1
+        def cache_fingerprint(self):
+            return ("private",)
+
+    registry = production_registry()
+    registry.register_module(nn.Identity, geometry=CustomProvider(), leaf=True, replace=True)
+    captured = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        captured.append(trace.calls[0].registration.geometry)
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    constructor = StreamingConstructor(SymbolicOnly(), 4, registry=registry)
+    assert isinstance(constructor._prepare_analytical(), Engine)
+    assert isinstance(captured[0], CustomProvider)
+    with pytest.raises(ValueError, match="explicit registry"):
+        constructor.prepare_streaming_model()
+    with pytest.raises(ValueError, match="explicit registry"):
+        prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry)
+
+
+def test_before_callback_failure_restores_mode_registration_and_hooks():
+    model = SymbolicOnly()
+    child = model.layer
+    handle = child.register_forward_hook(lambda module, args, output: None)
+    original_hooks = child._forward_hooks
+    def change(module):
+        module.eval()
+        module.layer = nn.ReLU()
+        child.register_forward_hook(lambda module, args, output: None)
+        raise RuntimeError("callback failure")
+    with pytest.raises(RuntimeError, match="callback failure"):
+        _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [change]})
+    assert model.training and model.layer is child and child.training
+    assert child._forward_hooks is original_hooks and len(child._forward_hooks) == 1
+    handle.remove()
