@@ -10,7 +10,7 @@ from lightstream.core.engine.preparation import InstallationTransaction
 from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
 
 
-pytestmark = pytest.mark.cpu_safe
+
 
 
 def call(name, target, layer=StreamingLayerScale):
@@ -22,6 +22,7 @@ def trace(*calls):
     return SimpleNamespace(calls=calls, graph=None)
 
 
+@pytest.mark.cpu_safe
 def test_aliases_parameters_optimizer_and_reinstallation():
     model = nn.Module()
     model.nested = nn.Module()
@@ -43,6 +44,7 @@ def test_aliases_parameters_optimizer_and_reinstallation():
     tx.restore()
 
 
+@pytest.mark.cpu_safe
 def test_conflicting_alias_bindings_rejected_before_mutation():
     model = nn.Module()
     model.a = model.b = LayerScale(2)
@@ -54,6 +56,7 @@ def test_conflicting_alias_bindings_rejected_before_mutation():
     assert model.a is model.b is original
 
 
+@pytest.mark.cpu_safe
 def test_second_constructor_failure_preserves_registrations():
     class Failure:
         @classmethod
@@ -70,6 +73,7 @@ def test_second_constructor_failure_preserves_registrations():
     assert model.a is a and model.b is b
 
 
+@pytest.mark.cpu_safe
 def test_synthetic_root_uses_model_identity_even_with_root_child():
     model = LayerScale(2)
     model.root = nn.Identity()
@@ -81,3 +85,77 @@ def test_synthetic_root_uses_model_identity_even_with_root_child():
     assert isinstance(installed, StreamingLayerScale)
     assert tx.restore() is model
     assert isinstance(model.root, nn.Identity)
+
+
+@pytest.mark.cpu_safe
+def test_compatible_repeated_alias_and_identity_noop():
+    class Identity:
+        @classmethod
+        def from_reference(cls, module, geometry):
+            return module
+
+    model = nn.Module()
+    model.a = model.b = nn.Identity()
+    original = model.a
+    binding = object()
+    tx = InstallationTransaction(model, trace(call("a", "a", Identity), call("b", "b", Identity)),
+                                 {"a": binding, "b": binding})
+    tx.install()
+    tx.restore()
+    assert model.a is model.b is original
+
+
+@pytest.mark.cpu_safe
+def test_constructor_failure_recovers_other_module_registration_and_mode():
+    model = nn.Module()
+    model.a, model.b = LayerScale(2), LayerScale(2)
+    a, b = model.a, model.b
+    class Failure:
+        @classmethod
+        def from_reference(cls, module, geometry):
+            model.a = nn.Identity()
+            model.training = False
+            raise RuntimeError("primary")
+    tx = InstallationTransaction(model, trace(call("a", "a"), call("b", "b", Failure)),
+                                 {"a": object(), "b": object()})
+    with pytest.raises(RuntimeError, match="primary"):
+        tx.install()
+    assert model.a is a and model.b is b and model.training
+
+
+@pytest.mark.cpu_safe
+def test_restore_failure_recovers_registrations_and_releases_transaction():
+    class Broken(nn.Module):
+        @classmethod
+        def from_reference(cls, module, geometry):
+            return cls()
+        def to_reference(self):
+            raise RuntimeError("restore failure")
+    model = nn.Module()
+    model.a = LayerScale(2)
+    original = model.a
+    tx = InstallationTransaction(model, trace(call("a", "a", Broken)), {"a": object()})
+    tx.install()
+    with pytest.raises(RuntimeError, match="restore failure"):
+        tx.restore()
+    assert model.a is original
+    with pytest.raises(RuntimeError, match="not installed"):
+        tx.restore()
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("height,width", [(13, 15), (17, 19), (25, 27)])
+def test_cuda_fp64_optimizer_retains_parameter(height, width):
+    model = nn.Module()
+    model.scale = LayerScale((1, 2, 1, 1), 0.5).double().cuda()
+    original = model.scale
+    weight = original.weight
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    tx = InstallationTransaction(model, trace(call("a", "scale")), {"a": object()})
+    tx.install()
+    x = torch.ones(1, 2, height, width, device="cuda", dtype=torch.float64)
+    model.scale(x).sum().backward()
+    optimizer.step()
+    assert model.scale.weight is weight and weight.grad is not None
+    assert tx.restore().scale is original and original.weight is weight

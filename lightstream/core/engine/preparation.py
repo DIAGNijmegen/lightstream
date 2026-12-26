@@ -24,6 +24,30 @@ def _paths(root):
     return result
 
 
+def _snapshot(paths):
+    """Capture module attributes and mutable registration dictionaries."""
+    snapshots = []
+    seen = set()
+    for _, module in paths:
+        if id(module) in seen:
+            continue
+        seen.add(id(module))
+        attrs = module.__dict__.copy()
+        mutable = [(value, value.copy()) for value in attrs.values()
+                   if isinstance(value, (dict, set))]
+        snapshots.append((module, attrs, mutable))
+    return snapshots
+
+
+def _recover(snapshots):
+    """Restore module attributes without replacing existing hook dictionaries."""
+    for module, attrs, mutable in snapshots:
+        for original, contents in mutable:
+            original.clear()
+            original.update(contents)
+        module.__dict__.clear()
+        module.__dict__.update(attrs)
+
 def _parent(root, path):
     parts = path.split(".")
     parent = root
@@ -39,7 +63,9 @@ class InstallationTransaction:
     layer. Shared registrations require the same layer and binding object;
     equality of arbitrary geometry objects is not assumed to be safe. A
     synthetic opaque-root call named ``root`` resolves to the model itself.
-    Callers must use the root returned by each operation.
+    Callers must use the root returned by each operation. Providers must not
+    mutate tensor contents or external state during construction; such effects
+    cannot be rolled back by this registration transaction.
     """
 
     def __init__(self, model, trace, bindings):
@@ -82,11 +108,16 @@ class InstallationTransaction:
             if any(path != other and (not other or path.startswith(other + ".")) for other in selected):
                 raise ValueError(f"Overlapping specialized module paths at {path}")
         replacements = {}
-        for key, (module, layer_type, binding) in requirements.items():
-            replacement = layer_type.from_reference(module, binding)
-            if not isinstance(replacement, nn.Module):
-                raise TypeError("from_reference must return an nn.Module")
-            replacements[key] = replacement
+        snapshots = _snapshot(paths)
+        try:
+            for key, (module, layer_type, binding) in requirements.items():
+                replacement = layer_type.from_reference(module, binding)
+                if not isinstance(replacement, nn.Module):
+                    raise TypeError("from_reference must return an nn.Module")
+                replacements[key] = replacement
+        except BaseException:
+            _recover(snapshots)
+            raise
         changes = []
         try:
             for path, module in paths:
@@ -103,8 +134,10 @@ class InstallationTransaction:
             for parent, name, module in reversed(changes):
                 parent._modules[name] = module
             self.root = self.original
+            _recover(snapshots)
             raise
         self._changes = changes
+        self._snapshots = snapshots
         self._installed = True
         return self.root
 
@@ -118,12 +151,18 @@ class InstallationTransaction:
             replacements[id(replacement)] = (replacement, original)
         if self.root is not self.original:
             replacements[id(self.root)] = (self.root, self.original)
-        for replacement, original in replacements.values():
-            if replacement.to_reference() is not original:
-                raise ValueError("to_reference must restore the original module object")
-        for parent, name, original in reversed(self._changes):
-            parent._modules[name] = original
-        self.root = self.original
-        self._changes = []
-        self._installed = False
+        try:
+            for replacement, original in replacements.values():
+                if replacement is not original and replacement.to_reference() is not original:
+                    raise ValueError("to_reference must restore the original module object")
+        except BaseException:
+            _recover(self._snapshots)
+            raise
+        finally:
+            for parent, name, original in reversed(self._changes):
+                parent._modules[name] = original
+            self.root = self.original
+            self._changes = []
+            self._snapshots = []
+            self._installed = False
         return self.root
