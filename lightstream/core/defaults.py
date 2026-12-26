@@ -12,6 +12,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lightstream.core.registry import OperatorRegistry
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.reducers.base import AdditiveReducer
 from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
 from lightstream.core.analytical_geometry.operators.pointwise import (
@@ -33,14 +34,29 @@ class ConstantTransform:
     def __init__(self, mode):
         self.mode = mode
 
-    def evaluate(self, context, shape, arguments, *, spatial=False):
-        """Evaluate a constant shape without reading tensor values."""
+    def evaluate(self, context, shape, arguments, *, spatial, kwargs=()):
+        """Evaluate a constant shape; the binder must classify the operand.
+
+        Keyword dimensions are rejected until the binder resolves them. This
+        prevents a keyword-only reshape from silently becoming a scalar shape.
+        """
+        if kwargs:
+            raise UnsupportedGeometryError(
+                context.target, context.call_id, "unresolved constant-transform keyword arguments",
+                "resolve size or shape once into positional dimensions before evaluation",
+            )
         if spatial:
-            raise ValueError(f"{context.call_id}: constant transform cannot reshape a spatial grid")
+            raise UnsupportedGeometryError(
+                context.target, context.call_id, "constant transform cannot reshape a spatial grid",
+                "use this transform only on nonspatial constants",
+            )
         if self.mode == "reshape":
             return reshape_constant(context, shape, arguments)
         if len(arguments) != 1 or type(arguments[0]) is not int or not shape or not -shape[0] <= arguments[0] < shape[0]:
-            raise ValueError(f"{context.call_id}: constant indexing requires a valid integer index")
+            raise UnsupportedGeometryError(
+                context.target, context.call_id, "constant indexing requires a valid integer index",
+                "supply one in-range integer index",
+            )
         return tuple(shape[1:])
 
 

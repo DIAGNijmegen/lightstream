@@ -86,14 +86,14 @@ def test_symbolic_parameter_scale_and_constant_only_negative():
     rules = default_registry()
     result = trace_calls(Scale(), rules)
     reshape = next(call for call in result.calls if call.target == "reshape")
-    context = SimpleNamespace(call_id=reshape.call_id)
-    assert reshape.registration.geometry.evaluate(context, (3,), (1, -1, 1, 1)) == (1, 3, 1, 1)
+    context = SimpleNamespace(target="reshape", call_id=reshape.call_id)
+    assert reshape.registration.geometry.evaluate(context, (3,), (1, -1, 1, 1), spatial=False) == (1, 3, 1, 1)
     with pytest.raises(ValueError, match="spatial grid"):
         reshape.registration.geometry.evaluate(context, (3,), (1, -1, 1, 1), spatial=True)
     indexing = rules.resolve_function(operator.getitem).geometry
-    assert indexing.evaluate(context, (3, 4), (1,)) == (4,)
+    assert indexing.evaluate(context, (3, 4), (1,), spatial=False) == (4,)
     with pytest.raises(ValueError, match="integer index"):
-        indexing.evaluate(context, (3, 4), (slice(None),))
+        indexing.evaluate(context, (3, 4), (slice(None),), spatial=False)
 
 
 def test_import_order_keeps_registries_isolated():
@@ -113,3 +113,16 @@ assert OperatorRegistry().resolve_module(nn.ReLU) is None
     names = ("lightstream.core.registry", "lightstream.core.defaults")
     for first, second in (names, names[::-1]):
         subprocess.run([sys.executable, "-c", script, first, second], check=True)
+
+
+def test_constant_reshape_rejects_unbound_keyword_dimensions():
+    provider = default_registry().resolve_method("reshape").geometry
+    context = SimpleNamespace(target="reshape", call_id="reshape_1")
+    for arguments, kwargs in (((), (("size", (1,)),)),
+                              ((1,), (("shape", (1,)),)),
+                              ((), (("size", (1,)), ("size", (1,))))):
+        with pytest.raises(ValueError) as error:
+            provider.evaluate(context, (1,), arguments, spatial=False, kwargs=kwargs)
+        assert all(part in str(error.value) for part in ("reshape", "reshape_1", "Remedy"))
+    with pytest.raises(TypeError):
+        provider.evaluate(context, (1,), (1,))
