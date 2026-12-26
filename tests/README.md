@@ -82,6 +82,8 @@ See [analytical cache identity and reuse](../MANUAL_CHECKS.md#analytical-cache-i
 
 See [atomic cache storage](../MANUAL_CHECKS.md#atomic-cache-storage) for atomic replacement, isolated file handling and recovery of stored data.
 
+See [hand-calculated geometry and external sizing](../MANUAL_CHECKS.md#hand-calculated-geometry-and-external-sizing) for independent geometry and user-defined image sizing across tile plans.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

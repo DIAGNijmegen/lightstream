@@ -1,0 +1,72 @@
+"""External provider sizing survives analytical cache rebinding."""
+
+from dataclasses import replace
+
+import pytest
+from torch import nn
+
+from lightstream.core.analytical_geometry.binding import bind_calls
+from lightstream.core.analytical_geometry.cache import encode_analytical_cache, decode_analytical_cache
+from lightstream.core.analytical_geometry.operators.base import (
+    BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
+)
+from lightstream.core.analytical_geometry.tracer import trace_calls
+from lightstream.core.defaults import default_registry
+from lightstream.core.geometry import Lost
+
+pytestmark = pytest.mark.cpu_safe
+
+
+class External(nn.Module):
+    def forward(self, image):
+        raise AssertionError("opaque module must not execute")
+
+
+class ExtraBorder(GeometryOperator):
+    version = 1
+
+    def __init__(self):
+        self.forbid_output_size = False
+
+    def cache_fingerprint(self):
+        return ("extra-border", 1)
+
+    def forward(self, context):
+        source = context.resolve(context.args[0]).grid
+        lost = source.lost
+        return ForwardGeometry(replace(source, height=source.height + 1,
+                                       width=source.width + 2,
+                                       lost=Lost(lost.top, lost.left,
+                                                 lost.bottom + 1, lost.right + 2)), (1, 2))
+
+    def backward(self, context, forward, output_lost):
+        return BackwardGeometry((OperandDependency(context.operands[0].binding_id,
+            Lost(output_lost.top, output_lost.left,
+                 max(0, output_lost.bottom - 1), max(0, output_lost.right - 2))),))
+
+    def output_size(self, input_sizes, metadata):
+        if self.forbid_output_size:
+            raise AssertionError("stale provider was reused")
+        height, width = input_sizes[0]
+        return height + metadata[0], width + metadata[1]
+
+
+def test_external_size_rule_round_trips_and_rebinds():
+    def trace(provider):
+        registry = default_registry()
+        registry.register_module(External, geometry=provider, leaf=True)
+        return trace_calls(External(), registry)
+
+    def config(call):
+        return ()
+
+    original = ExtraBorder()
+    first = trace(original)
+    cache = encode_analytical_cache(first, bind_calls(first), (4, 5), 3, config)
+    original.forbid_output_size = True
+    second = trace(ExtraBorder())
+    bound = decode_analytical_cache(cache, second, bind_calls(second), (4, 5), 3, config)
+    assert bound.geometry.safe_step == (4, 5)
+    assert bound.geometry.output_grids[0].lost == Lost(0, 0, 1, 2)
+    assert bound.output_sizes((7, 11)) == ((8, 13),)
+    assert bound.output_sizes((13, 5)) == ((14, 7),)
