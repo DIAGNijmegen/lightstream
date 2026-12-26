@@ -38,6 +38,8 @@ T15 adds `tests/geometry/test_attention_contract.py` for valid local queries and
 
 T16 adds `tests/geometry/test_structural_contract.py` for merge alignment, repeated bindings and normalization after permutation. Existing assertions remain in place.
 
+T12 adds `tests/geometry/test_convolution_contract.py` for stride, dilation, dependency borders and doubled origins. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
