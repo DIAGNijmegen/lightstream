@@ -26,7 +26,11 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     tile_cache_path : str or pathlib.Path, optional
         Persistent cache path. No disk cache is used when omitted.
     tile_cache : dict, optional
-        In-memory engine geometry; invalid geometry is recomputed.
+        In-memory analytical geometry; invalid geometry is recomputed unless
+        ``cache_only`` is enabled. Retired measured caches are regenerated in
+        normal mode and rejected in cache-only mode.
+    registry : OperatorRegistry, optional
+        Explicit geometry and streaming-layer registrations.
     **constructor_options
         Options forwarded to :class:`StreamingConstructor`.
 
@@ -49,8 +53,6 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     error = None
     model = None
     try:
-        if registry is not None:
-            raise ValueError("explicit registry requires the inactive analytical preparation route")
         if tile_cache is not None and tile_cache_path is not None:
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         cache_path = Path(tile_cache_path) if tile_cache_path is not None else None
@@ -65,7 +67,7 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
         message = None
         if error is not None:
             rank = torch.distributed.get_rank()
-            message = f"Rank {rank}: {type(error).__name__}: {error}"
+            message = _streaming_setup._rank_error(rank, "construction", error)
         torch.distributed.all_gather_object(errors, message)
         if any(errors):
             failures = "; ".join(item for item in errors if item)
@@ -73,5 +75,5 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     elif error is not None:
         raise error
     engine = _streaming_setup.prepare(
-        model, tile_size, cache_path, tile_cache, constructor_options)
+        model, tile_size, cache_path, tile_cache, constructor_options, registry=registry)
     return engine

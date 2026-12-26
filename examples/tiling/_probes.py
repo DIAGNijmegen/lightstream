@@ -52,12 +52,6 @@ class WeightTrace:
     stride: tuple[int, int] = (1, 1)
 
 
-def add_weight_probe_argument(parser):
-    """Add the optional convolution coefficient selector to a model CLI."""
-    parser.add_argument("--trace-weight", nargs="?", const="auto", metavar="auto|LAYER:OUT,IN,ROW,COL",
-                        help="trace the worst failing supported weight or specify a coefficient")
-
-
 def parse_weight_probe(parser, text):
     """Parse an explicit coefficient or pass through automatic selection."""
     if text is None or text == "auto":

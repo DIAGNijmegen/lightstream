@@ -91,7 +91,7 @@ class StreamingConstructor:
         self.tile_cache = tile_cache
         self.cache_only = cache_only
         self.registry = registry
-        self._analytical_add_keep_modules = add_keep_modules
+        self._analytical_add_keep_modules = []
 
         self.before_streaming_init_callbacks = before_streaming_init_callbacks or []
         self.after_streaming_init_callbacks = after_streaming_init_callbacks or []
@@ -117,11 +117,6 @@ class StreamingConstructor:
         if add_keep_modules is not None:
             self.add_modules_to_keep(add_keep_modules)
 
-        if not self.statistics_on_cpu:
-            # Move to cuda manually if statistics are computed on gpu
-            device = torch.device("cuda")
-            self.model.to(device)
-
 
     def _print_verbose(self, *args: object, **kwargs: object) -> None:
         if self.verbose:
@@ -138,36 +133,21 @@ class StreamingConstructor:
         """
 
         self.keep_modules.extend(module_list)
+        self._analytical_add_keep_modules.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
         """Prepare streaming and restore the caller's model if setup fails."""
-        if self.registry is not None:
-            raise ValueError("explicit registry requires the inactive analytical preparation route")
-        original = [(module, dict(module._modules), dict(module._parameters),
-                     dict(module._buffers), module.training)
-                    for module in self.model.modules()]
-        state = self.save_parameters()
-        gradients = [(parameter, parameter.grad,
-                      None if parameter.grad is None else parameter.grad.detach().clone())
-                     for parameter in self.model.parameters()]
-        try:
-            return self._prepare_streaming_model(state)
-        except BaseException:
-            for module, children, parameters, buffers, training in original:
-                module._modules.clear()
-                module._modules.update(children)
-                module._parameters.clear()
-                module._parameters.update(parameters)
-                module._buffers.clear()
-                module._buffers.update(buffers)
-                module.training = training
-            self.model.load_state_dict(state)
-            for parameter, gradient_ref, gradient_value in gradients:
-                parameter.grad = gradient_ref
-                if gradient_ref is not None:
-                    with torch.no_grad():
-                        gradient_ref.copy_(gradient_value)
-            raise
+        from lightstream._streaming_setup import prepare
+
+        options = {name: getattr(self, name) for name in (
+            "verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
+            "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
+            "before_streaming_init_callbacks", "after_streaming_init_callbacks", "cache_only",
+        )}
+        if self._analytical_add_keep_modules:
+            options["add_keep_modules"] = self._analytical_add_keep_modules
+        return prepare(self.model, self.tile_size, None, self.tile_cache, options,
+                       registry=self.registry)
 
     def _prepare_analytical(self, *, cache_path=None):
         """Use the inactive analytical delegate with constructor options."""
@@ -178,7 +158,7 @@ class StreamingConstructor:
             "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
             "before_streaming_init_callbacks", "after_streaming_init_callbacks",
         )}
-        if self._analytical_add_keep_modules is not None:
+        if self._analytical_add_keep_modules:
             options["add_keep_modules"] = self._analytical_add_keep_modules
         return _prepare_analytical(self.model, self.tile_size, cache_path,
                                    self.tile_cache, registry=self.registry,
@@ -236,21 +216,8 @@ class StreamingConstructor:
         self._print_verbose("")
 
     def create_streaming_model(self) -> nn.Module:
-        return StreamingEngine(
-            self.model,
-            tile_shape=(1, 3, self.tile_size, self.tile_size),
-            deterministic=self.deterministic,
-            saliency=self.saliency,
-            diagnose_saliency_assembly=self.diagnose_saliency_assembly,
-            copy_to_gpu=self.copy_to_gpu,
-            verbose=self.verbose,
-            statistics_on_cpu=self.statistics_on_cpu,
-            normalize_on_gpu=self.normalize_on_gpu,
-            mean=self.mean,
-            std=self.std,
-            state_dict=self.tile_cache,
-            cache_only=self.cache_only,
-        )
+        """Prepare through the analytical route."""
+        return self.prepare_streaming_model()
 
     def save_parameters(self) -> dict:
         """Return a detached snapshot of current model weights."""

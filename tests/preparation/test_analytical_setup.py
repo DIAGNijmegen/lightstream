@@ -162,11 +162,13 @@ def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
-    with pytest.raises(ValueError, match="add_keep_modules"):
-        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
+    class Unregistered(nn.Module):
+        pass
+    with pytest.raises(ValueError, match="Unregistered.*register geometry"):
+        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": [Unregistered]})
 
 
-def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypatch):
+def test_public_and_constructor_private_registry_delegate(monkeypatch):
     from lightstream.core.constructor import StreamingConstructor
     from lightstream.core.defaults import production_registry
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
@@ -190,10 +192,9 @@ def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypat
     constructor = StreamingConstructor(SymbolicOnly(), 4, registry=registry)
     assert isinstance(constructor._prepare_analytical(), Engine)
     assert isinstance(captured[0], CustomProvider)
-    with pytest.raises(ValueError, match="explicit registry"):
-        constructor.prepare_streaming_model()
-    with pytest.raises(ValueError, match="explicit registry"):
-        prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry)
+    assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert isinstance(prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry), Engine)
+    assert all(isinstance(provider, CustomProvider) for provider in captured)
 
 
 def test_before_callback_failure_restores_mode_registration_and_hooks():
@@ -298,3 +299,156 @@ def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail
     assert parameter.grad is gradient
     assert parameter.untyped_storage().data_ptr() == storage
     assert gradient.untyped_storage().data_ptr() == gradient_storage
+
+
+def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
+    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    registry = production_registry()
+    provider = PointwiseGeometry()
+    registry.register_module(nn.Identity, geometry=provider, leaf=False, replace=True)
+    model = SymbolicOnly()
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected device move")
+    monkeypatch.setattr(model, "to", forbidden)
+    captured = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        captured.append(trace.calls[0].registration)
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    constructor = StreamingConstructor(model, 4, registry=registry)
+    constructor.add_modules_to_keep([nn.Identity])
+    assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert captured[0].leaf and captured[0].geometry is provider
+    assert not registry.resolve_module(nn.Identity).leaf
+    with pytest.raises(ValueError, match="CUDA-placed model"):
+        StreamingConstructor(model, 4, statistics_on_cpu=False, registry=registry).prepare_streaming_model()
+
+
+def test_distributed_policy_mismatch_fails_before_preparation(monkeypatch):
+    import torch
+    from lightstream import _streaming_setup
+    distributed = torch.distributed
+    monkeypatch.setattr(distributed, "is_available", lambda: True)
+    monkeypatch.setattr(distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(distributed, "get_rank", lambda: 0)
+    def gather(output, local):
+        descriptor, error = local
+        output[:] = [local, ((True,) + descriptor[1:], error)]
+    monkeypatch.setattr(distributed, "all_gather_object", gather)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("preparation must not start")
+    monkeypatch.setattr(_streaming_setup, "_prepare_analytical", forbidden)
+    with pytest.raises(RuntimeError, match="cache policy/source/tile/path or supplied plan differs"):
+        _streaming_setup.prepare(SymbolicOnly(), 4, None, None, {"cache_only": False})
+
+
+def test_rank_failure_formatter_handles_broken_message():
+    from lightstream._streaming_setup import _rank_error
+    class BrokenError(Exception):
+        def __str__(self):
+            raise RuntimeError("broken message")
+    assert _rank_error(1, "preparation", BrokenError()) == (
+        "Rank 1 preparation: BrokenError: <message unavailable>"
+    )
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
+    import torch
+    from lightstream import _streaming_setup
+    distributed = torch.distributed
+    monkeypatch.setattr(distributed, "is_available", lambda: True)
+    monkeypatch.setattr(distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(distributed, "get_rank", lambda: 0)
+    records = []
+    def gather(output, local):
+        records.append(local)
+        output[:] = [local, local]
+    monkeypatch.setattr(distributed, "all_gather_object", gather)
+    monkeypatch.setattr(distributed, "broadcast_object_list", lambda message, src: None)
+    supplied = {"engine_cache_version": 1, "old_tensor": torch.tensor([2, 3])}
+    original_tensor = supplied["old_tensor"]
+    events = []
+    class Engine:
+        analytical_cache = {"schema": 1}
+        _analytical_cache_generated = True
+        def restore_analytical(self):
+            events.append("restore")
+    def prepare(model, tile, cache_path, cache, **kwargs):
+        assert cache is supplied
+        events.append("prepare")
+        return Engine()
+    monkeypatch.setattr(_streaming_setup, "_prepare_analytical", prepare)
+    if strict:
+        with pytest.raises(RuntimeError, match="retired measured cache.*cache-only"):
+            _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
+        assert events == []
+    else:
+        assert isinstance(_streaming_setup.prepare(SymbolicOnly(), 4, None, supplied,
+                                                   {"cache_only": False}), Engine)
+        assert events == ["prepare"]
+        assert records[0][0][4] == "retired-measured-schema"
+    assert supplied["old_tensor"] is original_tensor
+
+
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_single_rank_rejects_nonboolean_cache_only(value):
+    with pytest.raises(ValueError, match="cache_only must be a bool"):
+        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"cache_only": value})
+
+
+@pytest.mark.parametrize("kind", ["parameter", "buffer", "parameterless"])
+def test_explicit_gpu_preparation_requires_cuda_placement(kind):
+    import torch
+    model = SymbolicOnly()
+    if kind == "parameter":
+        model.register_parameter("extra", nn.Parameter(torch.ones(1)))
+    elif kind == "buffer":
+        model.register_buffer("extra", torch.ones(1))
+    with pytest.raises(ValueError, match="CUDA-placed model"):
+        _prepare_analytical(model, 4, constructor_options={"statistics_on_cpu": False})
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict):
+    import torch
+    from lightstream import _streaming_setup
+    distributed = torch.distributed
+    monkeypatch.setattr(distributed, "is_available", lambda: True)
+    monkeypatch.setattr(distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(distributed, "get_rank", lambda: 0)
+    records = []
+    def gather(output, local):
+        records.append(local)
+        output[:] = [local, local]
+    monkeypatch.setattr(distributed, "all_gather_object", gather)
+    monkeypatch.setattr(distributed, "broadcast_object_list", lambda message, src: None)
+    supplied = {"schema": 1, "plan": []}
+    events = []
+    class Engine:
+        analytical_cache = {"schema": 1}
+        _analytical_cache_generated = True
+        def restore_analytical(self):
+            pass
+    def prepare(model, tile, cache_path, cache, **kwargs):
+        assert cache is supplied
+        events.append("prepare")
+        return Engine()
+    monkeypatch.setattr(_streaming_setup, "_prepare_analytical", prepare)
+    if strict:
+        with pytest.raises(RuntimeError, match="invalid supplied cache in cache-only"):
+            _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
+        assert not events
+    else:
+        _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": False})
+        assert records[0][0][4] == "invalid-supplied-cache" and events == ["prepare"]
+    assert supplied == {"schema": 1, "plan": []}

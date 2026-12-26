@@ -133,7 +133,10 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         # measured constructor also owns cache loading and probe selection.
         engine = cls.__new__(cls)
         engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
+        object.__setattr__(engine, "_analytical_reference", model)
         configure_analytical(engine, trace, bound, cache)
+        from lightstream.core.analytical_geometry.cache import _digest
+        engine._analytical_installed_plan_digest = _digest(cache["plan"])
         return engine
 
     def _initialize_runtime(
@@ -225,7 +228,31 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             If the cache version is incompatible.
         """
         if self.analytical_plan is not None:
-            raise ValueError("Prepare the reference model again to validate an analytical cache")
+            # Reload is restricted to the already-installed plan. The saved
+            # reference trace is used because tracing streaming layers would
+            # describe different operators. Re-prepare after topology changes.
+            from lightstream.core.analytical_geometry.cache import _digest, decode_analytical_cache
+
+            transaction = self._analytical_installation
+            if transaction is not None:
+                if (self.stream_module is not transaction.root or any(
+                        parent._modules.get(name) is not replacement
+                        for parent, name, _, replacement in transaction._changes)):
+                    raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
+            elif self.stream_module is not self._analytical_reference:
+                raise ValueError("Analytical model root changed; restore and re-prepare the model")
+            bound = decode_analytical_cache(
+                state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
+            )
+            if _digest(state["plan"]) != self._analytical_installed_plan_digest:
+                raise ValueError("Analytical cache geometry differs from the installed plan")
+            cache = deepcopy(state)
+            if transaction is None:
+                # install_analytical rolls back partial installation on failure.
+                self.enable()
+            self.analytical_plan = bound
+            self.analytical_cache = cache
+            return None
         return tile_cache.load_tile_cache(self, state)
 
     def _compute_full_output_sizes(self, image):

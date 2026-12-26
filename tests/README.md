@@ -34,6 +34,10 @@ For a failing convolution weight, one replay compares spatial contributions and 
 
 The [diagnostic cases](equivalence/test_diagnostics.py) exercise error ranking, nonfinite values and equal sums with displaced contributions. The [summary cases](equivalence/test_verification_summary.py) check the listener's interpretation of synthetic reports without launching a model or contacting the cluster.
 
+### Public setup controls
+
+[Public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) runs symbolic setup, rollback, defensive cache handling and CLI validation. [Two-rank preparation](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) uses two time-bounded Gloo workers. [Public CUDA output shapes](../MANUAL_CHECKS.md#public-cache-output-on-cuda) separates single-device shapes from dual-device prediction. The marked CUDA prediction requires its own opt-in. No optional attention backend is required. The 377 default cases include eight gated symbolic Gloo cases. Expect 369 runnable by source count before other environment-dependent skips. The four CUDA reference items at T22 remain owner-only except for the separately approved single dispatch in the `preparation` group.
+
 ## Additions outside the baseline
 
 T02 added `tests/equivalence/test_reference.py`, covering shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
@@ -86,6 +90,8 @@ See [hand-calculated geometry and external sizing](../MANUAL_CHECKS.md#hand-calc
 
 See [analytical setup and installation](../MANUAL_CHECKS.md#analytical-setup-and-installation) for probe-free setup, rollback, cold and warm plans and separate CUDA metadata comparisons.
 
+See [public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) for public registry and cache activation, rollback and old comparison diagnostics.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
@@ -98,6 +104,6 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 
 Expect 32 passes. The two data-only planning and geometry files in the guide add 11 default cases. A negative-control failure such as `model must not run` indicates that a guard allowed execution to start. Record the SHA and test ID.
 
-The focused `cuda` marker covers four equivalence checks, two replay precisions, four CUDA preparation controls and one strict NATTEN smoke. See the [preparation against direct cuda outputs](../MANUAL_CHECKS.md#preparation-against-direct-cuda-outputs) for the exact selection. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
+The focused `cuda` marker covers four equivalence checks, two replay precisions, four CUDA preparation controls, two cache prediction shapes, one two-device Gloo prediction and one strict NATTEN smoke. See the [preparation against direct cuda outputs](../MANUAL_CHECKS.md#preparation-against-direct-cuda-outputs) for the exact selection. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
 
 **Runtime unverified — owner-run.**
