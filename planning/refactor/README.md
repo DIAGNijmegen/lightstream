@@ -1,5 +1,7 @@
 # Lightstream refactor handoff
 
+T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. See the [review policy](orchestration.md#review-policy).
+
 **Published on GitHub.** [Tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373) · [Project #79](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) · [Milestone](https://github.com/DIAGNijmegen/lightstream/milestone/1)
 
 Read the [tutorial](tutorial.md), then choose [Start Sol](prompts/start.md), [Resume Sol](prompts/resume.md) or [Terra assignment](prompts/worker.md). These templates grant no authority until the owner sends instructions. The original source baseline is `e17d3c7` and the handoff was published at `461c308`. Assign work from the latest integrated `refactor` revision.

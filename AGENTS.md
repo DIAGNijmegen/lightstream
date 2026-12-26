@@ -4,6 +4,8 @@ Lightstream runs PyTorch models over overlapping tiles. Each final output positi
 
 ## Refactor entry point
 
+T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. Follow the [review policy](planning/refactor/orchestration.md#review-policy) for evidence, escalation and branch protections.
+
 For orchestration, follow the [tutorial](planning/refactor/tutorial.md). On every authorized start or resume, reconcile [tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373), live dependencies, PRs and the current `refactor` revision before dispatch. The [prompts](planning/refactor/prompts/start.md) are templates. Only act on the role and permissions the user actually grants.
 
 Read the [approved specification](planning/refactor/plan.md) and [handoff](planning/refactor/README.md). Use the [test inventory](planning/refactor/test-inventory.md) for existing behavior. The [orchestration guide](planning/refactor/orchestration.md) explains assignment, dependencies and integration. These files alone do not authorize execution or GitHub changes.

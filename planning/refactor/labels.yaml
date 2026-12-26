@@ -19,5 +19,6 @@
 "priority:P0": {"color":"B60205","description":"Unblocks foundational work or protects integration"}
 "priority:P1": {"color":"D93F0B","description":"Required implementation and verification"}
 "priority:P2": {"color":"FBCA04","description":"Follow-up improvement outside the critical path"}
-"needs:human-review": {"color":"E99695","description":"Needs explicit review before completion"}
+"needs:human-review": {"color":"E99695","description":"Reserved for Stephan to approve final refactor acceptance (T49)"}
+"needs:agent-review": {"color":"5319E7","description":"Independent agent review and Sol approval required before integration"}
 "needs:decision": {"color":"B60205","description":"Waiting for a scoped decision from the owner"}
