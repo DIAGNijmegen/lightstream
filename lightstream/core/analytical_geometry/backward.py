@@ -5,7 +5,7 @@ import math
 import torch
 from torch import nn
 
-from lightstream.core.engine.tile_cache import CACHE_VERSION
+from lightstream.core.legacy_tile_schema import LEGACY_TILE_CACHE_VERSION as CACHE_VERSION
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import NeighborhoodAttention2D
 from .graph import InvalidTileError, UnalignedUpsampleTile, _is_spatial_merge, _POINTWISE_MODULES, _WINDOW_MODULES
