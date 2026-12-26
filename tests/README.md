@@ -52,6 +52,8 @@ See [pointwise geometry](../MANUAL_CHECKS.md#pointwise-geometry) for activation 
 
 See [interpolation geometry](../MANUAL_CHECKS.md#interpolation-geometry) for interpolation phase, alignment and shared input dependencies.
 
+See [attention borders](../MANUAL_CHECKS.md#attention-borders) for valid local queries and shifted neighborhoods at true image edges.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
