@@ -69,6 +69,10 @@ def test_shifted_tile_snapshots_and_second_image_clears_state():
     layer.begin_pass(plan, "backward")
     layer.begin_tile(first)
     saved = layer.input_loc
+    first.input_box.x = 7
+    first.input_box.sides = Sides(False, False, False, False)
+    assert (saved.y, saved.x) == (0, 0)
+    assert saved.sides.left and saved.sides.top
     layer.end_tile(first)
     layer.begin_tile(shifted)
     assert (saved.y, saved.x) == (0, 0)
@@ -76,6 +80,9 @@ def test_shifted_tile_snapshots_and_second_image_clears_state():
     assert layer.input_loc.sides.right
     layer.seen_indices.x = 23
     layer.end_tile(shifted)
+    assert layer.input_loc is None
+    layer.begin_pass(plan, "forward")
+    assert (layer.seen_indices.y, layer.seen_indices.x) == (0, 0)
     assert layer.input_loc is None
     layer.end_image(plan)
     layer.begin_image(object())
