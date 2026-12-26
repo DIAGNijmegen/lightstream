@@ -216,3 +216,45 @@ def test_fresh_external_provider_is_rebound_without_propagation():
     missing._modules.pop(nn.Identity)
     with pytest.raises(ValueError, match="Unsupported FX node"):
         trace_calls(nn.Sequential(nn.Identity()), missing)
+
+
+def test_reversed_dependencies_rebind_and_duplicate_or_empty_bounds_fail():
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.cache import _digest
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    class Fork(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.left = nn.Identity()
+            self.right = nn.Identity()
+
+        def forward(self, image):
+            return self.left(image) + self.right(image)
+
+    trace = trace_calls(Fork(), default_registry())
+    calls = bind_calls(trace)
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3)
+    entries = list(cache["plan"][0])
+    record = list(entries[-1])
+    metadata = dict(record[4])
+    dependencies = metadata["operand_dependencies"]
+    assert len(dependencies) == 2
+
+    def edited(operands):
+        changed_metadata = tuple((name, operands if name == "operand_dependencies" else value)
+                                 for name, value in record[4])
+        changed_record = tuple(record[:4] + [changed_metadata])
+        changed_entries = tuple(entries[:-1] + [changed_record])
+        payload = (changed_entries,) + cache["plan"][1:]
+        return dict(cache, plan=payload,
+                    digest=_digest((cache["schema"], cache["fingerprint"], payload)))
+
+    restored = decode_analytical_cache(edited(tuple(reversed(dependencies))), trace, calls, (8, 10), 3)
+    assert restored.output_sizes((11, 13)) == ((11, 13),)
+    with pytest.raises(ValueError, match="operand dependencies"):
+        decode_analytical_cache(edited((dependencies[0], dependencies[0])), trace, calls, (8, 10), 3)
+    oversized = ((dependencies[0][0], (8, 0, 0, 0)), dependencies[1])
+    with pytest.raises(ValueError, match="consumes input grid"):
+        decode_analytical_cache(edited(oversized), trace, calls, (8, 10), 3)

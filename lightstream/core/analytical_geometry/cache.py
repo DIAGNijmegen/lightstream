@@ -185,11 +185,23 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
             loss, operands = fields["dependency_loss"], fields["operand_dependencies"]
             if type(loss) is not tuple or len(loss) != 4 or any(type(x) is not int or x < 0 for x in loss):
                 raise ValueError("invalid call dependency")
-            if type(operands) is not tuple or tuple(item[0] for item in operands if type(item) is tuple and len(item) == 2) != call.input_ids:
+            if type(operands) is not tuple:
                 raise ValueError("invalid operand dependencies")
-            for name, border in operands:
+            seen = set()
+            for item in operands:
+                if type(item) is not tuple or len(item) != 2 or type(item[0]) is not str:
+                    raise ValueError("invalid operand dependencies")
+                name, border = item
+                if name not in call.input_ids or name in seen:
+                    raise ValueError("invalid operand dependencies")
+                seen.add(name)
                 if type(border) is not tuple or len(border) != 4 or any(type(x) is not int or x < 0 for x in border):
                     raise ValueError("invalid operand dependency borders")
+                source = source_grids[call.input_ids.index(name)]
+                if border[0] + border[2] >= source.height or border[1] + border[3] >= source.width:
+                    raise ValueError("operand dependency consumes input grid")
+            if seen != set(call.input_ids):
+                raise ValueError("invalid operand dependencies")
         result = _decode_grid(output)
         grids[call_id] = result
         records.append(CallGeometry(call_id, target, source_grids, result, metadata))
@@ -211,6 +223,7 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
     calls = tuple(calls)
     fresh_calls = bind_calls(trace)
     fingerprint = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
+    _check_data(fingerprint)
     if repr(fingerprint) != repr(analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)):
         raise ValueError("supplied calls do not match trace bindings")
 
