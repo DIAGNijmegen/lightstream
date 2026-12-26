@@ -1,6 +1,8 @@
 # Lightstream refactor handoff
 
-**Local proposal for review.** No GitHub IDs have been allocated. The approved technical plan covers the refactor. The work breakdown and dispatch rules below are proposals. The source baseline is `refactor` at `e17d3c7`. Use the latest integrated revision containing the handoff for assignments.
+**Published on GitHub.** [Tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373) · [Project #79](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) · [Milestone](https://github.com/DIAGNijmegen/lightstream/milestone/1)
+
+Read the [tutorial](tutorial.md), then choose [Start Sol](prompts/start.md), [Resume Sol](prompts/resume.md) or [Terra assignment](prompts/worker.md). These templates grant no authority until the owner sends instructions. The original source baseline is `e17d3c7` and the handoff was published at `461c308`. Assign work from the latest integrated `refactor` revision.
 
 | Review | What to check |
 |---|---|
@@ -9,7 +11,7 @@
 | [Backlog by epic and wave](backlog.md) · [Tracking issue](issues/R00.md) | 10 epics, 49 tasks, 60 issues including the tracker |
 | [Dependency graph](dependencies.yaml) · [Label catalog](labels.yaml) | Parentage, direct blockers, colors and initial labels |
 | [Agent instructions](../../AGENTS.md) · [Orchestration](orchestration.md) | Assignment, review, evidence, escalation and restart |
-| [Publication checklist](publication.md) | Proposed GitHub configuration after separate approval |
+| [GitHub index](publication.md) | Published issue numbers, project views and statuses |
 
 The two approved documents stay at the repository root so their existing links keep working. Their current copies must accompany this handoff in any reviewed commit or distribution. Keep the inventory as the baseline snapshot. The revised test guide will track moves.
 
@@ -40,10 +42,10 @@ Three tasks have no prerequisite. The remaining 46 have at least one dependency.
 1. Read [T29](issues/T29.md) for installation, [T22](issues/T22.md) for analytical preparation and [T23](issues/T23.md) for activating it across public and distributed callers.
 2. Check [T40](issues/T40.md) and [T47](issues/T47.md). Cleanup relies on CPU regression coverage. [Stephan’s optional GPU checks](manual-gpu.md) sit outside the dependency graph and never block work or closure.
 3. Check [T46](issues/T46.md) for complete docs and [T49](issues/T49.md) for final owner review, independent of GPU testing.
-4. Review the [PR template](../../.github/pull_request_template.md), [task form](../../.github/ISSUE_TEMPLATE/refactor-task.yml) and [epic form](../../.github/ISSUE_TEMPLATE/refactor-epic.yml). They are local files only. The PR template affects the entire repository if adopted.
+4. Use the [PR template](../../.github/pull_request_template.md) for review evidence. The [task form](../../.github/ISSUE_TEMPLATE/refactor-task.yml) and [epic form](../../.github/ISSUE_TEMPLATE/refactor-epic.yml) on this branch cover follow-up work.
 
 ## Check the package locally
 
 Run `python planning/refactor/validate.py` from the repository root with Python 3.10+ and PyYAML available. It reads local files only. It checks IDs, hierarchy, dependencies, labels, links, initial readiness and agreement between the manifest and issue cards. This does not run model tests.
 
-To revise the proposal, edit the issue body for scope, update relationships and labels in the manifest, and synchronize cards, backlog and summary counts. Validate again. Local IDs remain stable across edits.
+Keep local IDs stable. GitHub owns live progress and dependencies. The local validator checks the original graph and cannot tell you what is ready today.

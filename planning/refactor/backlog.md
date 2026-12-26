@@ -2,7 +2,7 @@
 
 [Start here](README.md) · [Tracker](issues/R00.md) · [Dependency data](dependencies.yaml)
 
-Ready means there are no initial prerequisites. This is the proposed starting graph. Track actual execution separately.
+Ready means there were no prerequisites at publication. Check the [live queue](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) and [issue index](publication.md). Follow the [runbook](orchestration.md) before assigning work.
 
 ## E01 · Establish the CPU reference and audit existing coverage
 

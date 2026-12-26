@@ -2,13 +2,28 @@
 
 ## Authority and state
 
-The handoff is in local review. There is no assignment or permission to publish, push, merge or implement solely from this document. When authorized, establish the integration revision containing the approved handoff before workers start. A fresh clone must include the specification, inventory, skills and issue definitions.
+The [handoff](publication.md) is published. Operate only with the authority granted for this session. Sol coordinates and writes to GitHub. Terra works on one assigned branch and reports to Sol. Only one coordinator should issue claims at a time.
 
-Before publication use [dependencies.yaml](dependencies.yaml) for planned relationships. After publication GitHub owns live assignment, blockers and status. Retain the manifest as a snapshot and a local-to-remote ID mapping. Read the actual integration revision and live issue before dispatch. A stale local wave is insufficient.
+The specification defines technical requirements. GitHub owns live claims, blockers and status. [dependencies.yaml](dependencies.yaml) and [backlog.md](backlog.md) preserve the starting graph. Follow [Start Sol](prompts/start.md) or [Resume Sol](prompts/resume.md) when invoked by the owner.
+
+## Reconcile on every start and resume
+
+1. Check repository identity, GitHub issue and project permissions, available workers and required CI checks. Fetch `origin/refactor` and record its current SHA. Inspect local status, branches and worktrees without overwriting edits. Report required GPU check conflicts without bypassing protections.
+2. Read [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) and the latest checkpoint. Inspect the entire project including closed issues, current claims, native dependencies, open and merged PRs, checks and review comments. Check for unfinished work even if no checkpoint exists.
+3. Verify completed prerequisites against integrated changes and post-merge evidence. Investigate reversions, mismatched statuses or missing evidence. Resume outstanding reviews and verification. Confirm ownership before reassigning. If GitHub is inaccessible, preserve work and report the gap before making new claims.
+4. Refresh the queue below. Report the SHA, active work, discrepancies and next candidates with reasons. Continue within the session's authorization.
+
+## Refresh the queue
+
+Repeat after each integration, dependency change or reopening. Evaluate all open tasks, including Backlog. Exclude T49, active claims and existing PRs from new assignments. Require **every** direct blocker integrated and verified. Hold tasks with unresolved decisions. Check available paths and reviewers before dispatch. Prioritize P0, then work unlocking other tasks, using task ID to break otherwise equal ties.
+
+Update the [project statuses](publication.md) and read back changes. Preserve active review and verification states. Use native blockers for real dependencies and check for cycles. A worker slot can be filled immediately when a task qualifies. See the [worked example](tutorial.md#what-comes-after-the-first-three).
+
+At meaningful integrations and before stopping, comment on #373 with the integrated SHA, completed IDs and evidence, active workers, branches and PRs, pending decisions, next candidates and remaining risks. Include how to recover any unpushed work. Confirm the comment is visible.
 
 ## Dispatch
 
-1. One coordinator controls claims for the target branch. Start with T01 and T02, then T07 as capacity permits. Wait for T02 before T04 redirects existing callers. Use two or three workers initially. Prefer tasks unlocking dependent work when risk and resource needs are comparable.
+1. On a fresh run, start with T01 and T02, then T07 as capacity permits. Wait for T02 before T04 redirects existing callers. Use two or three workers initially. On resume use the reconciled queue.
 2. Consider open leaf tasks only. Require every direct blocker integrated and verified, no unresolved decision, no active claimant or conflicting PR and a CPU environment appropriate for the task. T49 belongs to Stephan. Parent issues never enter the worker queue.
 3. Check file overlap, including tests, package exports and defaults. T07 and T24 touch registry behavior. T09 and T29 own successive edits to defaults. T43 owns preparation.md and custom_models.md while T44 and T45 edit adjacent pages. T46 integrates navigation. T40 owns CPU layer coverage and optional selectors. T47 owns replacements for any still-live measurement tests when deleting their implementation. Agree on test-file ownership before either edits. Keep the coverage map current in each change, then reconcile in T41. Serialize conflicting edits or split ownership explicitly.
 4. Claim once and reread the assignment before starting. Include task ID, agent identity, integration SHA, branch, expected paths, required evidence and review owner. In offline execution use one coordinator-owned ledger with these fields and the last checkpoint. Dispatch only after recording the claim.
@@ -22,6 +37,8 @@ Before publication use [dependencies.yaml](dependencies.yaml) for planned relati
 - Add source docstrings, tests and relevant guide updates with each change. T42–T46 assemble the full site. Keep the newly introduced CPU checks and examples runnable with the declared dependencies.
 
 ## Worker brief
+
+Use the [Terra template](prompts/worker.md). Record the worker identity in an issue comment when no separate GitHub account exists. Sol pushes the reviewed task branch, links the PR to its issue and targets `refactor`. Keep the issue open through post-merge verification.
 
 > Read AGENTS.md, the assigned task, its parent and linked specification sections. Confirm prerequisites on the supplied revision. Describe the affected contract and one independent check. Implement only assigned scope, including tests and related guidance. Preserve unrelated edits. Return the revision, changed paths, results, skips, remaining risks and any requested decision. Do not mark the issue complete yourself.
 
