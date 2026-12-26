@@ -244,6 +244,14 @@ python -m pytest -ra -v -m cpu_safe tests/layers/test_convolution_installation.p
 
 Expect four metadata passes. Both installed layers should point to the existing shared weight. A new parameter object, changed frozen flag or lost cursor shows an installation regression. Includes half precision object checks without a forward pass.
 
+### Interpolation installation
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers/test_upsampling_contract.py
+```
+
+Expect seven metadata passes. A conflicting scale or missing reverse binding should fail before installation. After the round trip, removing the original hook must affect the restored layer. Configure distinct forward and reverse borders for the replay checks.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -253,7 +261,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 183 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 190 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -296,6 +304,16 @@ python -m pytest -ra -v -m cuda tests/layers/test_convolution_installation.py
 ```
 
 Expect 3 passes and zero skips. For each of three FP64 image sizes both branches must contribute to the same weight. Compare reference and converted gradients before the optimizer step and weights afterwards. These direct controls leave shifted multi-tile replay and autocast behavior open.
+
+### Interpolation installation on CUDA
+
+After the section 3 preflight, Stephan can run this selection outside the fixed groups.
+
+```sh
+python -m pytest -ra -v -m cuda tests/layers/test_upsampling_contract.py
+```
+
+Expect 7 passes and zero skips. Three shifted bilinear sizes should match the native FP64 input gradients across seams. Nearest replay must give zero in the clipped first column and four elsewhere. Standalone nearest forward works with no tile. Missing sides must raise a diagnostic on backward. These controls cover local interpolation and leave whole-model replay open.
 
 ### Replay precision
 

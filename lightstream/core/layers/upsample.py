@@ -56,7 +56,6 @@ class StreamingUpsample2dF(torch.autograd.Function):
     @custom_bwd(device_type="cuda")
     def backward(ctx, grad_output):
         (inpt,) = ctx.saved_tensors
-        sides = ctx.input_loc.sides
         upsample_backward_input_lost = (
             ctx.upsample_backward_input_lost
             if ctx.mode == "bilinear" and ctx.upsample_backward_input_lost is not None
@@ -79,6 +78,9 @@ class StreamingUpsample2dF(torch.autograd.Function):
             grad_in = None
 
         if grad_in is not None and ctx.mode != "bilinear":
+            sides = ctx.input_loc.sides
+            if sides is None:
+                raise RuntimeError("StreamingUpsample2d nearest backward requires begin_tile with boundary sides")
             # Nearest-neighbour interpolation has a one-to-one ownership map
             # (modulo replication), so its incomplete low-resolution border
             # can be removed directly. Bilinear interpolation is deliberately
@@ -107,6 +109,7 @@ upsample2d = StreamingUpsample2dF.apply
 
 
 class StreamingUpsample2d(nn.Module):
+    reference_type = nn.Upsample
     _SUPPORTED_MODES = {"nearest", "bilinear"}
 
     def __init__(
@@ -147,11 +150,85 @@ class StreamingUpsample2d(nn.Module):
         self.upsample_forward_output_lost = None
         self.reset()
 
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install from an Upsample and its call-local forward geometry.
+
+        ``geometry.forward.size_metadata`` stores mode, scale, pre- and post-resample
+        strides in input pixels. Backward losses remain independently supplied.
+        """
+        if not isinstance(module, nn.Upsample):
+            raise TypeError("Expected torch.nn.Upsample")
+        if not all(hasattr(geometry, name) for name in ("forward", "backward_valid_lost", "upsample_backward_input_lost")):
+            raise ValueError("Upsampling requires forward geometry and explicit reverse losses")
+        forward = geometry.forward
+        mode, scale, pre_stride, post_stride = forward.size_metadata
+        reference_scale = module.scale_factor
+        reference_scale = (reference_scale, reference_scale) if isinstance(reference_scale, (int, float)) else reference_scale
+        if reference_scale is None or tuple(reference_scale) != tuple(scale) or module.size is not None:
+            raise ValueError("Interpolation geometry scale must match the reference fixed scale")
+        if mode != module.mode:
+            raise ValueError("Interpolation geometry mode must match the reference")
+        layer = cls.from_torch_upsample(module)
+        layer.scale_factor_hw = scale
+        layer.pre_upsample_output_stride = torch.tensor((1, *pre_stride))
+        layer.output_stride = torch.tensor((1, *post_stride))
+        layer.post_upsample_output_stride = layer.output_stride
+        layer.upsample_forward_output_lost = forward.output.lost
+        layer.backward_valid_lost = geometry.backward_valid_lost
+        layer.upsample_backward_input_lost = geometry.upsample_backward_input_lost if mode == "bilinear" else None
+        layer._parameters = module._parameters.copy()
+        layer._buffers = module._buffers.copy()
+        layer._modules = module._modules.copy()
+        layer._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(layer, name, getattr(module, name))
+        layer._is_full_backward_hook = module._is_full_backward_hook
+        layer.training = module.training
+        # Bypass nn.Module registration: the held native layer is not a child.
+        object.__setattr__(layer, "_reference_module", module)
+        return layer
+
+    def to_reference(self):
+        """Restore the original native object and current interpolation settings."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = self.to_torch_upsample()
+        for name in ("size", "scale_factor", "mode", "align_corners", "recompute_scale_factor"):
+            setattr(module, name, getattr(self, name))
+        module._parameters = self._parameters.copy()
+        module._buffers = self._buffers.copy()
+        module._modules = self._modules.copy()
+        module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(module, name, getattr(self, name))
+        module._is_full_backward_hook = self._is_full_backward_hook
+        module.training = self.training
+        return module
+
+    def begin_pass(self, plan, phase):
+        """Reset traversal state at the beginning of each pass."""
+        self.reset()
+
+    def begin_tile(self, context):
+        """Snapshot input-image coordinates for this tile's delayed backward."""
+        box = context.input_box
+        self.input_loc = Box(box.y, box.height, box.x, box.width, box.sides)
     def reset(self):
         self.seen_indices = Box(0, 0, 0, 0, None)
         self.input_loc = Box(0, 0, 0, 0, None)
 
     def forward(self, inpt: torch.Tensor) -> torch.Tensor:
+        if hasattr(self, "_reference_module") and self.input_loc.sides is None:
+            raise RuntimeError("StreamingUpsample2d requires begin_tile with boundary sides before forward")
         return upsample2d(
             inpt,
             self.size,
