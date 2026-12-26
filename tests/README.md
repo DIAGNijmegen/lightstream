@@ -66,6 +66,8 @@ See [attention conversion](../MANUAL_CHECKS.md#attention-conversion) for project
 
 See [normalization and scaling](../MANUAL_CHECKS.md#normalization-and-scaling) for hook types, normalization children, aliases and placement.
 
+See [registry isolation](../MANUAL_CHECKS.md#registry-isolation) for external registration, isolated defaults and constant operand binding.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
