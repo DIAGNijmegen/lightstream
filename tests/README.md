@@ -72,6 +72,8 @@ See [convolution identity](../MANUAL_CHECKS.md#convolution-identity) for tied we
 
 See [interpolation installation](../MANUAL_CHECKS.md#interpolation-installation) for pre- and post-scale strides, reverse support and hook restoration.
 
+See [forward grid planning](../MANUAL_CHECKS.md#forward-grid-planning) for operand binding, repeated calls and rectangular image sizes.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
