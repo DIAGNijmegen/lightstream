@@ -159,3 +159,48 @@ def test_tile_errors_are_distinct_from_structural_errors():
     with pytest.raises(ValueError, match="negative") as error:
         _valid_grid(replace(grid, lost=Lost(-1, 0, 0, 0)), "bad")
     assert not isinstance(error.value, InvalidTileError)
+
+
+def test_undersized_attention_is_a_tile_error_with_call_diagnostic():
+    from types import SimpleNamespace
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+    from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
+    from lightstream.core.analytical_geometry.rules import Spatial
+
+    grid = Spatial(3, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    context = OperatorContext("attention", "small", (Operand("image"),), (),
+                              (SpatialOperand("image", grid),),
+                              SimpleNamespace(kernel_size=5, dilation=1))
+    with pytest.raises(InvalidTileError, match="small") as error:
+        NeighborhoodAttentionGeometry().forward(context)
+    assert isinstance(error.value, UnsupportedGeometryError)
+
+
+def test_provider_dependency_outside_valid_support_is_contract_error():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class Provider(GeometryOperator):
+        def forward(self, context):
+            grid = context.resolve(context.args[0]).grid
+            return ForwardGeometry(replace(grid, lost=Lost(1, 0, 0, 0)) if context.call_id == "first" else grid)
+
+        def backward(self, context, forward, output_lost):
+            return BackwardGeometry((OperandDependency(context.operands[0].binding_id,
+                                                        Lost(0, 0, 4, 0)),))
+
+    registration = OperatorRegistration("method", "example", Provider())
+    calls = (ForwardCall("first", "example", (Operand("image"),), (), ("image",), None, registration),
+             ForwardCall("bad", "example", (Operand("first"),), (), ("first",), None, registration))
+    geometry = build_forward_plan(calls, "image", (5, 7), 3, ("bad",), ("output",),
+                                  ("tensor",), ((0,),))
+    with pytest.raises(ValueError, match="bad.*misses valid") as error:
+        propagate_backward(bind_forward_plan(geometry, calls), calls)
+    assert not isinstance(error.value, InvalidTileError)

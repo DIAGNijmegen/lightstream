@@ -6,7 +6,7 @@ real image edges. The local rule conservatively loses queries at every edge;
 the planner handles true boundaries when assigning output ownership.
 """
 
-from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
@@ -52,7 +52,7 @@ class NeighborhoodAttentionGeometry(GeometryOperator):
                                            "attention requires positive odd kernel sizes",
                                            "use a positive odd kernel on each axis")
         if source.height < kernel[0] or source.width < kernel[1]:
-            raise UnsupportedGeometryError(context.target, context.call_id,
+            raise UnsupportedTileError(context.target, context.call_id,
                                            "input grid is smaller than the neighborhood",
                                            "increase the tile size")
         return bindings[0], kernel

@@ -401,7 +401,10 @@ def propagate_backward(bound_plan, calls):
                 raise ValueError(f"{call.call_id}: invalid dependency borders for {name}")
             source = entry.inputs[call.input_ids.index(name)]
             if border.top + border.bottom >= source.height or border.left + border.right >= source.width:
-                raise InvalidTileError(f"{call.call_id}: empty dependency envelope for {name}")
+                raise ValueError(f"{call.call_id}: empty dependency envelope for {name}")
+            if (max(border.top, source.lost.top) + max(border.bottom, source.lost.bottom) >= source.height
+                    or max(border.left, source.lost.left) + max(border.right, source.lost.right) >= source.width):
+                raise ValueError(f"{call.call_id}: dependency for {name} misses valid source support")
             seen.add(name)
             snapshot = Lost(border.top, border.left, border.bottom, border.right)
             dependencies.append((name, snapshot))
