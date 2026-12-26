@@ -49,7 +49,7 @@ from hashlib import sha256
 from lightstream.core.geometry import Lost
 from .cache_fingerprint import analytical_fingerprint
 from .forward import bind_forward_plan
-from .model_geometry import CallGeometry, ModelGeometry
+from .model_geometry import CallGeometry, ModelGeometry, _freeze_output_spec
 from .rules import Spatial
 
 ANALYTICAL_SCHEMA = 1
@@ -130,7 +130,7 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     input_grid = _decode_grid(inputs[0])
     if (input_grid.height, input_grid.width, input_grid.channels) != (*tile_size, channels):
         raise ValueError("analytical plan input dimensions mismatch")
-    if paths != tuple(trace.paths) or groups != tuple(trace.head_groups) or spec != tuple(trace.output_spec):
+    if repr(paths) != repr(tuple(trace.paths)) or repr(groups) != repr(tuple(trace.head_groups)) or repr(spec) != repr(_freeze_output_spec(trace.output_spec)):
         raise ValueError("analytical plan output structure mismatch")
     _pair(alignment, "alignment")
     for value, name in ((minimum, "minimum"), (step, "safe step")):
@@ -155,9 +155,10 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     decoded_outputs = tuple(_decode_grid(item) for item in outputs)
     if len(decoded_outputs) != len(trace.heads) or any(name not in grids or _grid_data(grid) != _grid_data(grids[name]) for name, grid in zip(trace.heads, decoded_outputs)):
         raise ValueError("output grids mismatch")
-    if tuple(index for group in groups for index in group) != tuple(range(len(outputs))) or any(not group for group in groups):
+    if (any(type(group) is not tuple or not group or any(type(index) is not int for index in group) for group in groups) or
+            tuple(index for group in groups for index in group) != tuple(range(len(outputs)))):
         raise ValueError("invalid reducer groups")
-    if not transforms or transforms[0] != (trace.image, tuple(trace.heads)):
+    if not transforms or repr(transforms[0]) != repr((trace.image, tuple(trace.heads))):
         raise ValueError("invalid output transform header")
     plan = ModelGeometry(tuple(records), (input_grid,), decoded_outputs, paths, spec, groups,
                          transforms, minimum, alignment, step, dependency)
