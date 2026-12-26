@@ -138,6 +138,21 @@ def default_registry():
     return registry
 
 
+def validate_layer_scale(context, source):
+    """Allow only static scales broadcasting over the channel axis."""
+    if len(source.layout) != 4 or sorted(source.layout) != ["C", "H", "N", "W"]:
+        raise UnsupportedGeometryError(context.target, context.call_id,
+                                       "LayerScale requires a four-axis feature layout",
+                                       "supply a layout containing N, C, H and W once")
+    shape = tuple(context.configuration.weight.shape)
+    limits = tuple(source.channels if axis == "C" else 1 for axis in source.layout)
+    if len(shape) > len(limits) or any(
+            type(size) is not int or size not in (1, limit)
+            for size, limit in zip(reversed(shape), reversed(limits))):
+        raise UnsupportedGeometryError(context.target, context.call_id,
+                                       "LayerScale requires scalar or channel-only broadcasting",
+                                       "match channels and use singleton non-channel dimensions")
+
 def production_registry():
     """Return fresh analytical defaults with explicit installation bindings.
 
@@ -156,7 +171,7 @@ def production_registry():
         (StreamingUpsample2d, InterpolationGeometry(), False),
         (StreamingNeighborhoodAttention2D, NeighborhoodAttentionGeometry(), False),
         (StreamingChannelLayerNorm, PointwiseGeometry(validate_channel_layer_norm), False),
-        (StreamingLayerScale, PointwiseGeometry(), False),
+        (StreamingLayerScale, PointwiseGeometry(validate_layer_scale), False),
         (StreamingMerge, _ModuleMergeGeometry(), False),
         (ReducerAdapter, _TerminalReducerGeometry(), True),
     )
