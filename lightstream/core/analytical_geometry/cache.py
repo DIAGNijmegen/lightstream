@@ -2,10 +2,15 @@
 
 import copy
 import math
+from hashlib import sha256
 
 import torch
 
-from .rules import pair
+from lightstream.core.geometry import Lost
+from .cache_fingerprint import analytical_fingerprint
+from .forward import bind_forward_plan
+from .model_geometry import CallGeometry, ModelGeometry, _freeze_output_spec
+from .rules import Spatial, pair
 
 
 def apply_forward_geometry(measured_cache, result):
@@ -44,14 +49,6 @@ def apply_forward_geometry(measured_cache, result):
 
 # Analytical plans contain only primitive immutable data. The digest detects
 # accidental corruption; it does not authenticate a cache from an adversary.
-from hashlib import sha256
-
-from lightstream.core.geometry import Lost
-from .cache_fingerprint import analytical_fingerprint
-from .forward import bind_forward_plan
-from .model_geometry import CallGeometry, ModelGeometry, _freeze_output_spec
-from .rules import Spatial
-
 ANALYTICAL_SCHEMA = 1
 
 
@@ -75,8 +72,11 @@ def _check_data(value, active=None):
 
 
 def _digest(value):
-    _check_data(value)
-    return sha256(repr(value).encode("utf-8")).hexdigest()
+    try:
+        _check_data(value)
+        return sha256(repr(value).encode("utf-8")).hexdigest()
+    except (RecursionError, UnicodeError, TypeError) as error:
+        raise ValueError("invalid analytical plan data") from error
 
 
 def _grid_data(grid):
@@ -130,13 +130,23 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     input_grid = _decode_grid(inputs[0])
     if (input_grid.height, input_grid.width, input_grid.channels) != (*tile_size, channels):
         raise ValueError("analytical plan input dimensions mismatch")
-    if repr(paths) != repr(tuple(trace.paths)) or repr(groups) != repr(tuple(trace.head_groups)) or repr(spec) != repr(_freeze_output_spec(trace.output_spec)):
+    if (repr(paths) != repr(tuple(trace.paths)) or
+            repr(groups) != repr(tuple(trace.head_groups)) or
+            repr(spec) != repr(_freeze_output_spec(trace.output_spec))):
         raise ValueError("analytical plan output structure mismatch")
+    if (input_grid.stride != (1, 1) or input_grid.origin != (0, 0) or
+            input_grid.lost != Lost(0, 0, 0, 0) or input_grid.layout != "NCHW" or
+            input_grid.resampled):
+        raise ValueError("invalid initial grid")
     _pair(alignment, "alignment")
-    for value, name in ((minimum, "minimum"), (step, "safe step")):
-        if value is not None:
-            _pair(value, name)
-    if dependency is not None and (type(dependency) is not tuple or len(dependency) != 2 or dependency[0] != trace.image or type(dependency[1]) is not tuple or len(dependency[1]) != 4 or any(type(x) is not int or x < 0 for x in dependency[1])):
+    _pair(minimum, "minimum")
+    _pair(step, "safe step")
+    if any(value % unit for value, unit in zip(step, alignment)):
+        raise ValueError("safe step must be a multiple of alignment")
+    if (type(dependency) is not tuple or len(dependency) != 2 or
+            dependency[0] != trace.image or type(dependency[1]) is not tuple or
+            len(dependency[1]) != 4 or
+            any(type(x) is not int or x < 0 for x in dependency[1])):
         raise ValueError("invalid input dependency")
     grids = {trace.image: input_grid}
     records = []
@@ -181,8 +191,11 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
         raise ValueError("invalid or stale analytical cache schema")
     calls = tuple(calls)
     expected = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
-    _check_data(expected)
-    _check_data(cache["fingerprint"])
+    try:
+        _check_data(expected)
+        _check_data(cache["fingerprint"])
+    except RecursionError as error:
+        raise ValueError("invalid analytical fingerprint data") from error
     if repr(cache["fingerprint"]) != repr(expected):
         raise ValueError("analytical cache fingerprint mismatch")
     if type(cache["digest"]) is not str or cache["digest"] != _digest(cache["plan"]):
