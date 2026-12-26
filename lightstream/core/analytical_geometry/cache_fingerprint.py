@@ -9,35 +9,53 @@ from torch.fx import Node
 from .operators.base import Operand
 
 
-def _data(value):
-    """Tag primitive trees unambiguously; reject live or unverifiable data."""
+def _data(value, active=None):
+    """Tag supported primitive trees, rejecting cycles and live objects."""
+    from torch.fx.immutable_collections import immutable_dict, immutable_list
+
     if value is None or type(value) in (bool, int, str):
         return (type(value).__name__, value)
     if type(value) is float and math.isfinite(value):
         return ("float", value)
     if type(value) is Operand:
-        return ("operand", _data(value.binding_id))
+        return ("operand", _data(value.binding_id, active))
     if isinstance(value, Node):
-        return ("node", _data(value.name))
-    if type(value) in (tuple, list):
-        return (type(value).__name__, tuple(_data(item) for item in value))
-    if type(value) is dict and all(type(key) is str for key in value):
-        return ("dict", tuple((key, _data(value[key])) for key in sorted(value)))
+        return ("node", _data(value.name, active))
+    active = set() if active is None else active
+    if type(value) in (tuple, list, dict, immutable_list, immutable_dict, slice):
+        if id(value) in active:
+            raise ValueError("cyclic fingerprint data")
+        active.add(id(value))
+        try:
+            if type(value) is slice:
+                return ("slice", tuple(_data(v, active) for v in (value.start, value.stop, value.step)))
+            if type(value) in (dict, immutable_dict):
+                if any(type(key) is not str for key in value):
+                    raise ValueError("unverifiable fingerprint mapping key")
+                return ("dict", tuple((key, _data(value[key], active)) for key in sorted(value)))
+            tag = "tuple" if type(value) is tuple else "list"
+            return (tag, tuple(_data(item, active) for item in value))
+        finally:
+            active.remove(id(value))
     raise ValueError(f"unverifiable fingerprint data: {type(value).__qualname__}")
 
-
-def _module_data(module):
+def _module_data(module, external=None):
     """Fingerprint known module configuration without inspecting weight values."""
-    from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
+    from lightstream.core.layers import ChannelLayerNorm, LayerScale, NeighborhoodAttention2D, StreamingMerge
     from lightstream.core.reducers.base import AdditiveReducer
 
     supported = (nn.Conv2d, nn.MaxPool2d, nn.AvgPool2d, nn.Upsample, nn.ReLU,
                  nn.Identity, nn.GELU, nn.Sigmoid, nn.BatchNorm2d, nn.Dropout,
                  nn.LayerNorm, nn.Linear, ChannelLayerNorm, NeighborhoodAttention2D,
-                 StreamingMerge)
+                 StreamingMerge, LayerScale)
     if type(module) not in supported and not (isinstance(module, AdditiveReducer)
             and type(module).__module__.startswith("lightstream.core.reducers.")):
-        raise ValueError(f"unverifiable module configuration: {type(module).__qualname__}")
+        hook = getattr(module, "cache_fingerprint", None)
+        if hook is not None and callable(hook):
+            external = hook()
+        if external is None:
+            raise ValueError(f"unverifiable module configuration: {type(module).__qualname__}")
+        return _data((type(module).__module__, type(module).__qualname__, module.training, external))
     names = ("training", "kernel_size", "stride", "padding", "dilation", "padding_mode",
              "out_channels", "in_channels", "groups", "ceil_mode", "return_indices",
              "count_include_pad", "divisor_override", "mode", "size", "scale_factor",
@@ -45,7 +63,8 @@ def _module_data(module):
              "num_channels", "in_features", "out_features", "track_running_stats", "p",
              "inplace", "mask_resize", "mask_resize_mode")
     fields = tuple((name, getattr(module, name)) for name in names if hasattr(module, name))
-    return _data((type(module).__module__, type(module).__qualname__, fields))
+    weight_shape = tuple(module.weight.shape) if type(module) is LayerScale else None
+    return _data((type(module).__module__, type(module).__qualname__, fields, weight_shape))
 
 
 def _provider_data(provider):
@@ -62,7 +81,7 @@ def _provider_data(provider):
     state = []
     for key, value in sorted(vars(provider).items()):
         if callable(value):
-            if getattr(value, "__module__", "") != "lightstream.core.analytical_geometry.operators.pointwise.normalization":
+            if getattr(value, "__module__", "") not in ("lightstream.core.analytical_geometry.operators.pointwise.normalization", "lightstream.core.defaults"):
                 raise ValueError(f"unverifiable provider callable {key}")
             value = (value.__module__, value.__qualname__)
         state.append((key, value))
@@ -94,19 +113,21 @@ def analytical_fingerprint(trace, calls, tile_size, channels, configuration=None
         target = node.target if type(node.target) is str else (
             getattr(node.target, "__module__", ""), getattr(node.target, "__qualname__", ""))
         nodes.append((node.name, node.op, target, node.args, dict(node.kwargs), detail))
+    calls = tuple(calls)
+    external_data = {call.call_id: configuration(call) for call in calls} if configuration else {}
     registrations = []
     for call in trace.calls:
         identity = call.registration.cache_identity
         if type(identity[3]) not in (int, str) or identity[3] == "":
             raise ValueError(f"{call.call_id}: provider version required")
-        module_config = (_module_data(trace.graph.get_submodule(call.target))
+        module_config = (_module_data(trace.graph.get_submodule(call.target), external_data.get(call.call_id))
                          if call.kind == "call_module" else None)
         registrations.append((call.call_id, identity, _provider_data(call.registration.geometry), module_config))
     bound = []
     for call in calls:
         config = call.configuration
         if configuration is not None:
-            config = configuration(call)
+            config = external_data[call.call_id]
         elif isinstance(config, nn.Module):
             config = _module_data(config)
         bound.append((call.call_id, call.target, call.args, call.kwargs, call.input_ids, config))

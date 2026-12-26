@@ -39,3 +39,38 @@ def test_rejects_nonpositive_tile():
     trace = trace_calls(Symbolic(), default_registry())
     with pytest.raises(ValueError, match="positive"):
         analytical_fingerprint(trace, bind_calls(trace), (0, 20), 3)
+
+
+def test_data_tags_containers_and_rejects_cycles():
+    from torch.fx.immutable_collections import immutable_dict, immutable_list
+    from lightstream.core.analytical_geometry.cache_fingerprint import _data
+
+    assert _data(True) != _data(1)
+    assert _data(immutable_list([1, 2])) == _data([1, 2])
+    assert _data(immutable_dict({"a": slice(1, None)})) == _data({"a": slice(1, None)})
+    recursive = []
+    recursive.append(recursive)
+    with pytest.raises(ValueError, match="cyclic"):
+        _data(recursive)
+    with pytest.raises(ValueError, match="unverifiable"):
+        _data(object())
+
+
+def test_training_mode_changes_identity():
+    training = Symbolic()
+    evaluation = Symbolic().eval()
+    assert key(training) != key(evaluation)
+
+
+def test_provider_version_is_required():
+    from dataclasses import replace
+    trace = trace_calls(Symbolic(), default_registry())
+    calls = bind_calls(trace)
+    provider = calls[0].registration.geometry
+    class Unversioned:
+        pass
+    altered = replace(trace.calls[0], registration=replace(trace.calls[0].registration,
+                                                           geometry=Unversioned()))
+    changed = replace(trace, calls=(altered,))
+    with pytest.raises(ValueError, match="version required"):
+        analytical_fingerprint(changed, calls, (16, 20), 3)
