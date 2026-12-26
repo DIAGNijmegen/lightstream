@@ -58,6 +58,8 @@ See [structural geometry](../MANUAL_CHECKS.md#structural-geometry) for merge ali
 
 See [convolution windows](../MANUAL_CHECKS.md#convolution-windows) for stride, dilation, dependency borders and doubled origins.
 
+See [pooling windows](../MANUAL_CHECKS.md#pooling-windows) for default pool stride, dilation and bounded input support.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
