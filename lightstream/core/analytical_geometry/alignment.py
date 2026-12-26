@@ -30,9 +30,12 @@ def replay_alignment(geometry, head_bounds):
         first = grids[group[0]]
         for index in group[1:]:
             other = grids[index]
-            if any((a - b) % (2 * stride) for a, b, stride in
-                   zip(first.origin, other.origin, first.stride)):
+            if (not (first.resampled or other.resampled) and
+                    any((a - b) % (2 * stride) for a, b, stride in
+                        zip(first.origin, other.origin, first.stride))):
                 raise ValueError("reducer payloads have incompatible grid phases")
+            if (first.height, first.width, first.layout) != (other.height, other.width, other.layout):
+                raise ValueError("reducer payloads have incompatible grid shapes or layouts")
             if first.stride != other.stride:
                 raise ValueError("reducer payloads have incompatible stride periods")
     limits = []
@@ -87,8 +90,22 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
     if (type(minimum_tile_size) is not tuple or len(minimum_tile_size) != 2 or
             any(type(value) is not int or value <= 0 for value in minimum_tile_size)):
         raise ValueError("minimum_tile_size must be a positive height-width pair")
-    head_bounds, call_bounds, input_bounds = propagate_backward(bound_plan, calls)
+    from .operators.spatial.interpolation import InterpolationGeometry
+
+    calls = tuple(calls)
     geometry = bound_plan.geometry
+    # Upsampling must see complete source-grid cells at physical tile edges.
+    # Use the same common period as replay, as in the legacy analytical path.
+    if any(isinstance(call.registration.geometry, InterpolationGeometry) and
+           dict(record.metadata)["size_metadata"][1] != (1, 1)
+           for call, record in zip(calls, geometry.calls)):
+        period = list(geometry.required_input_alignment)
+        for grid in geometry.output_grids:
+            period = [lcm(a, b) for a, b in zip(period, grid.stride)]
+        tile = (geometry.input_grids[0].height, geometry.input_grids[0].width)
+        if any(size % unit for size, unit in zip(tile, period)):
+            raise InvalidTileError(f"resampling tile {tile} must be divisible by {tuple(period)}")
+    head_bounds, call_bounds, input_bounds = propagate_backward(bound_plan, calls)
     period, step = replay_alignment(geometry, head_bounds)
     by_id = {call_id: (loss, operands) for call_id, loss, operands in call_bounds}
 
@@ -123,6 +140,8 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
         if (type(pair) is not tuple or len(pair) != 2 or
                 any(type(value) is not int or value <= 0 for value in pair)):
             raise ValueError(f"{name} must be a positive height-width pair")
+    if any(size > limit for size, limit in zip(requested, upper)):
+        raise ValueError(f"requested tile {requested} exceeds search upper bound {upper}")
     upper_bound, upper_calls = factory(upper)
     upper_plan, _ = finalize_plan(upper_bound, upper_calls, upper)
     period = upper_plan.required_input_alignment

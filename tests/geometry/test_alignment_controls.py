@@ -162,3 +162,52 @@ def test_search_propagates_provider_value_errors():
 
     with pytest.raises(ValueError, match="unsupported configuration"):
         minimum_rectangular_tile(evaluate, (3, 3), (2, 2))
+
+
+def test_resampled_group_allows_origin_difference_but_not_stride_difference():
+    first = Spatial(4, 4, 1, (2, 2), (0, 0), Lost(0, 0, 0, 0))
+    second = Spatial(4, 4, 1, (2, 2), (1, 0), Lost(0, 0, 0, 0), resampled=True)
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("a", "b"),
+                               reducer_groups=((0, 1),), required_input_alignment=(2, 2))
+    assert replay_alignment(geometry, (first.lost, second.lost)) == ((2, 2), (8, 8))
+    from dataclasses import replace
+    geometry.output_grids = (first, replace(second, stride=(1, 2)))
+    with pytest.raises(ValueError, match="stride"):
+        replay_alignment(geometry, (first.lost, second.lost))
+
+
+def test_resampling_requires_aligned_physical_extents_and_bounded_request():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+    from lightstream.core.analytical_geometry.operators.structural import MergeGeometry
+    from lightstream.core.registry import OperatorRegistration
+
+    conv = SimpleNamespace(kernel_size=(1, 1), stride=(2, 2), padding=(0, 0),
+                           dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    def rule(name, provider):
+        return OperatorRegistration("method", name, provider)
+    calls = (
+        ForwardCall("down", "conv", (Operand("image"),), (), ("image",), conv,
+                    rule("conv", ConvolutionGeometry())),
+        ForwardCall("up", "up", (Operand("down"),), (), ("down",), ("nearest", 2, None),
+                    rule("up", InterpolationGeometry())),
+        ForwardCall("out", "add", (Operand("image"), Operand("up")), (), ("image", "up"), None,
+                    rule("add", MergeGeometry("add"))),
+    )
+    def factory(size):
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (10, 12), (10, 12))
+    assert plan.minimum_tile_size == (2, 2)
+    with pytest.raises(InvalidTileError):
+        build_bounded_plan(factory, (9, 11), (10, 12))
+    with pytest.raises(ValueError, match="exceeds search upper bound"):
+        build_bounded_plan(factory, (11, 12), (10, 12))
+    with pytest.raises(InvalidTileError):
+        factory((1, 1))
