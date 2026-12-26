@@ -54,6 +54,8 @@ T25 adds `tests/layers/test_convolution_installation.py` for tied weight binding
 
 T26 adds `tests/layers/test_upsampling_contract.py` for pre- and post-scale strides, reverse support and hook restoration. Existing assertions remain in place.
 
+T18 adds `tests/geometry/test_forward_planning_contract.py` and `tests/geometry/test_forward_binding_contract.py` for operand binding, repeated calls and rectangular image sizes. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
