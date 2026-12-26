@@ -158,6 +158,10 @@ class StreamingUpsample2d(nn.Module):
         if not isinstance(module, nn.Upsample):
             raise TypeError("Expected torch.nn.Upsample")
         mode, scale, pre_stride, post_stride = geometry.size_metadata
+        reference_scale = module.scale_factor
+        reference_scale = (reference_scale, reference_scale) if isinstance(reference_scale, (int, float)) else reference_scale
+        if reference_scale is None or tuple(reference_scale) != tuple(scale) or module.size is not None:
+            raise ValueError("Interpolation geometry scale must match the reference fixed scale")
         if mode != module.mode:
             raise ValueError("Interpolation geometry mode must match the reference")
         layer = cls.from_torch_upsample(module)
