@@ -1,6 +1,6 @@
 """Floor-mode pooling geometry built on shared window calculations."""
 
-from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator,
     OperandDependency,
@@ -86,7 +86,7 @@ class PoolingGeometry(GeometryOperator):
         if (output.height <= 0 or output.width <= 0
                 or output.lost.top + output.lost.bottom >= output.height
                 or output.lost.left + output.lost.right >= output.width):
-            raise UnsupportedGeometryError(
+            raise UnsupportedTileError(
                 context.target, context.call_id,
                 f"pooling output grid {output.height}x{output.width} has no valid interior; loss {output.lost}",
                 "increase the tile size or adjust the pooling window and padding",

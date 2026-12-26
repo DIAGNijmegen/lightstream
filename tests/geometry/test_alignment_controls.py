@@ -1,0 +1,226 @@
+"""Hand-derived alignment controls, without model execution."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from lightstream.core.analytical_geometry.alignment import minimum_rectangular_tile, replay_alignment
+from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.geometry import Lost
+
+
+pytestmark = pytest.mark.cpu_safe
+
+
+def test_rectangular_grouped_heads_and_shifted_step():
+    first = Spatial(8, 10, 4, (2, 3), (0, 0), Lost(1, 1, 1, 1))
+    second = Spatial(8, 10, 4, (2, 3), (0, 0), Lost(2, 1, 1, 2))
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("mask[0]", "mask[1]"),
+                               reducer_groups=((0, 1),), required_input_alignment=(4, 3))
+    period, step = replay_alignment(geometry, (first.lost, second.lost))
+    assert period == (4, 3)
+    assert step == (8, 21)
+    # Any shifted final origin snapped to the period retains both grid phases.
+    assert all(value % align == 0 for value, align in zip(step, period))
+
+
+def test_no_replay_step_and_conflicting_group_phase():
+    first = Spatial(3, 5, 1, (2, 2), (0, 0), Lost(1, 1, 1, 1))
+    second = Spatial(3, 5, 1, (2, 2), (1, 0), Lost(1, 1, 1, 1))
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("a", "b"),
+                               reducer_groups=((0, 1),), required_input_alignment=(4, 2))
+    with pytest.raises(ValueError, match="phases"):
+        replay_alignment(geometry, (first.lost, second.lost))
+    geometry.output_grids = (first, first)
+    with pytest.raises(ValueError, match="no positive aligned replay step"):
+        replay_alignment(geometry, (first.lost, first.lost))
+
+
+def test_rectangular_minimum_and_incomparable_candidates():
+    def evaluate(size):
+        return size[0] >= 8 and size[1] >= 12
+    assert minimum_rectangular_tile(evaluate, (12, 18), (4, 3)) == (8, 12)
+
+    def incomparable(size):
+        return size[0] >= 8 or size[1] >= 12
+    with pytest.raises(ValueError, match="incompatible rectangular minima"):
+        minimum_rectangular_tile(incomparable, (8, 12), (4, 3))
+
+def test_finalize_static_strided_plan_preserves_size_and_dependencies():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class StrideRule:
+        version = 1
+
+        def forward(self, context):
+            grid = context.resolve(context.args[0]).grid
+            return ForwardGeometry(replace(grid, height=grid.height // 2, width=grid.width // 3,
+                                           stride=(2, 3)), (2, 3), (2, 3))
+
+        def backward(self, context, forward, output_lost):
+            return BackwardGeometry((OperandDependency("image", Lost(0, 0, 0, 0)),))
+
+        def output_size(self, sizes, metadata):
+            return tuple(value // scale for value, scale in zip(sizes[0], metadata))
+
+    rule = StrideRule()
+    registration = OperatorRegistration("method", "stride", rule)
+    calls = (ForwardCall("out", "stride", (Operand("image"),), (), ("image",),
+                         None, registration),)
+    geometry = build_forward_plan(calls, "image", (8, 12), 1, ("out",), ("output",),
+                                  ("tensor",), ((0,),))
+    finished, input_bounds = finalize_plan(bind_forward_plan(geometry, calls), calls, (2, 3))
+    assert finished.output_size_transforms == geometry.output_size_transforms
+    assert finished.minimum_tile_size == (2, 3)
+    assert finished.required_input_alignment == (2, 3)
+    assert finished.safe_step == (8, 12)
+    metadata = dict(finished.calls[0].metadata)
+    assert metadata["dependency_loss"] == (0, 0, 0, 0)
+    assert metadata["operand_dependencies"] == (("image", (0, 0, 0, 0)),)
+    assert input_bounds == ("image", (0, 0, 0, 0))
+    assert all(offset % period == 0 for offset, period in zip(finished.safe_step, (2, 3)))
+
+
+def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.registry import OperatorRegistration
+
+    config = SimpleNamespace(kernel_size=(3, 5), stride=(1, 1), padding=(1, 2),
+                             dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    rule = ConvolutionGeometry()
+    registration = OperatorRegistration("module", "conv", rule)
+    calls = (ForwardCall("out", "conv", (Operand("image"),), (), ("image",),
+                         config, registration),)
+
+    def factory(size):
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (8, 12), (8, 12))
+    assert plan.minimum_tile_size == (3, 5)
+    assert plan.safe_step == (6, 8)
+    assert plan.input_dependency == ("image", (0, 0, 0, 0))
+    origin = tuple(3 * step for step in plan.safe_step)
+    assert all(value % period == 0 for value, period in zip(origin, plan.required_input_alignment))
+    with pytest.raises(InvalidTileError):
+        build_bounded_plan(factory, (2, 5), (8, 12))
+    with pytest.raises(ValueError, match="supplied minimum"):
+        build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(4, 5))
+    with pytest.raises(ValueError, match="positive height-width pair"):
+        build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(True, 5))
+
+
+def test_odd_strided_tile_search_and_real_shifted_origin():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.engine.image_tile_plan import ImageTilePlan
+    from lightstream.core.geometry import tile_grid
+    from lightstream.core.registry import OperatorRegistration
+
+    config = SimpleNamespace(kernel_size=(1, 1), stride=(2, 2), padding=(0, 0),
+                             dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    registration = OperatorRegistration("module", "conv", ConvolutionGeometry())
+    calls = (ForwardCall("out", "conv", (Operand("image"),), (), ("image",),
+                         config, registration),)
+    candidates = []
+
+    def factory(size):
+        candidates.append(size)
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (9, 11), (9, 11))
+    assert plan.minimum_tile_size == (2, 2)
+    assert plan.safe_step == (10, 12)
+    assert plan.required_input_alignment == (2, 2)
+    assert len(candidates) <= 9 * 11 + 2
+    rows, cols = tile_grid(24, 30, 9, 11, *plan.safe_step)
+    traversal = list(ImageTilePlan(24, 30, 9, 11, *plan.safe_step, rows, cols,
+                                   plan.required_input_alignment))
+    assert [(y, x) for y, x, _ in traversal][-1] == (16, 20)
+    assert all(y % 2 == 0 and x % 2 == 0 for y, x, _ in traversal)
+    assert traversal[-1][2].bottom and traversal[-1][2].right
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    with pytest.raises(InvalidTileError, match=r"input tile \(1, 1\).*period \(2, 2\)"):
+        bound, small_calls = factory((1, 1))
+        finalize_plan(bound, small_calls, (2, 2))
+    bound, small_calls = factory((2, 2))
+    small_plan, _ = finalize_plan(bound, small_calls, (2, 2))
+    small_rows, small_cols = tile_grid(4, 4, 2, 2, *small_plan.safe_step)
+    small_tiles = list(ImageTilePlan(4, 4, 2, 2, *small_plan.safe_step,
+                                     small_rows, small_cols, small_plan.required_input_alignment))
+    assert (small_tiles[-1][0], small_tiles[-1][1]) == (2, 2)
+
+
+def test_search_propagates_provider_value_errors():
+    def evaluate(size):
+        if size == (2, 1):
+            raise ValueError("unsupported configuration")
+        return size == (1, 2)
+
+    with pytest.raises(ValueError, match="unsupported configuration"):
+        minimum_rectangular_tile(evaluate, (3, 3), (2, 2))
+
+
+def test_resampled_group_allows_origin_difference_but_not_stride_difference():
+    first = Spatial(4, 4, 1, (2, 2), (0, 0), Lost(0, 0, 0, 0))
+    second = Spatial(4, 4, 1, (2, 2), (1, 0), Lost(0, 0, 0, 0), resampled=True)
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("a", "b"),
+                               reducer_groups=((0, 1),), required_input_alignment=(2, 2))
+    assert replay_alignment(geometry, (first.lost, second.lost)) == ((2, 2), (8, 8))
+    from dataclasses import replace
+    geometry.output_grids = (first, replace(second, stride=(1, 2)))
+    with pytest.raises(ValueError, match="stride"):
+        replay_alignment(geometry, (first.lost, second.lost))
+
+
+def test_resampling_requires_aligned_physical_extents_and_bounded_request():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+    from lightstream.core.analytical_geometry.operators.structural import MergeGeometry
+    from lightstream.core.registry import OperatorRegistration
+
+    conv = SimpleNamespace(kernel_size=(1, 1), stride=(2, 2), padding=(0, 0),
+                           dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    def rule(name, provider):
+        return OperatorRegistration("method", name, provider)
+    calls = (
+        ForwardCall("down", "conv", (Operand("image"),), (), ("image",), conv,
+                    rule("conv", ConvolutionGeometry())),
+        ForwardCall("up", "up", (Operand("down"),), (), ("down",), ("nearest", 2, None),
+                    rule("up", InterpolationGeometry())),
+        ForwardCall("out", "add", (Operand("image"), Operand("up")), (), ("image", "up"), None,
+                    rule("add", MergeGeometry("add"))),
+    )
+    def factory(size):
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (10, 12), (10, 12))
+    assert plan.minimum_tile_size == (2, 2)
+    with pytest.raises(InvalidTileError):
+        build_bounded_plan(factory, (9, 11), (10, 12))
+    with pytest.raises(ValueError, match="exceeds search upper bound"):
+        build_bounded_plan(factory, (11, 12), (10, 12))
+    with pytest.raises(InvalidTileError):
+        factory((1, 1))

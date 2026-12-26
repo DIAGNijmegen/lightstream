@@ -1,6 +1,6 @@
 """Convolution window geometry, independent of streaming execution."""
 
-from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
@@ -40,9 +40,11 @@ class ConvolutionGeometry(GeometryOperator):
         lost = output.lost
         if (output.height <= lost.top + lost.bottom or
                 output.width <= lost.left + lost.right):
-            self._error(context, f"convolution has an empty valid interior: input "
-                        f"{source.grid.height}x{source.grid.width} invalid {source.grid.lost}; "
-                        f"output {output.height}x{output.width} invalid {lost}")
+            raise UnsupportedTileError(context.target, context.call_id,
+                f"convolution has an empty valid interior: input "
+                f"{source.grid.height}x{source.grid.width} invalid {source.grid.lost}; "
+                f"output {output.height}x{output.width} invalid {lost}",
+                "increase the tile size or adjust the convolution parameters")
         metadata = (kernel, stride, padding, dilation, source.grid.stride)
         return ForwardGeometry(output, metadata, output.stride)
 

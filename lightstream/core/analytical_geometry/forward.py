@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from math import lcm
 
 from lightstream.core.geometry import Lost
+from .errors import InvalidTileError
 from .model_geometry import CallGeometry, ModelGeometry, _require_data, _snapshot_grid
 from .operators.base import Operand, OperatorContext, SpatialOperand
 from .rules import Spatial
@@ -69,12 +70,13 @@ def _valid_grid(grid, call_id):
         raise ValueError(f"{call_id}: invalid grid layout")
     if type(grid.resampled) is not bool:
         raise TypeError(f"{call_id}: resampled must be a boolean")
-    if (grid.height <= 0 or grid.width <= 0 or grid.channels <= 0
-            or grid.lost.top < 0 or grid.lost.bottom < 0
-            or grid.lost.left < 0 or grid.lost.right < 0
+    if (grid.channels <= 0 or grid.lost.top < 0 or grid.lost.bottom < 0
+            or grid.lost.left < 0 or grid.lost.right < 0):
+        raise ValueError(f"{call_id}: invalid channels or negative borders")
+    if (grid.height <= 0 or grid.width <= 0
             or grid.lost.top + grid.lost.bottom >= grid.height
             or grid.lost.left + grid.lost.right >= grid.width):
-        raise ValueError(f"{call_id}: output grid has no valid spatial interior")
+        raise InvalidTileError(f"{call_id}: output grid has no valid spatial interior")
 
 
 def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
@@ -152,11 +154,13 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
             raise ValueError("output heads require NCHW layout")
         for index in group[1:]:
             other = outputs[index]
-            if (other.layout != "NCHW" or
-                    (other.height, other.width, other.stride) !=
-                    (source.height, source.width, source.stride) or
+            if (other.layout != "NCHW" or other.stride != source.stride or
                     (other.origin != source.origin and not (other.resampled or source.resampled))):
                 raise ValueError("reducer payloads require aligned NCHW grids")
+            if (other.height, other.width) != (source.height, source.width):
+                if other.resampled or source.resampled:
+                    raise InvalidTileError(f"{paths[index]}: resampled reducer payload extents differ; choose an aligned tile size")
+                raise ValueError("reducer payloads require matching extents")
     return ModelGeometry(tuple(records), (initial,), outputs, paths, output_spec,
                          groups, ((image_id, heads), *instructions),
                          required_input_alignment=alignment)
