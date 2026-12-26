@@ -125,5 +125,3 @@ def assert_equivalent(reference, actual, *, rtol, atol, tile_shape):
                 f"{path}: mismatch at {coordinate}; max abs={difference.max().item():.6g}, "
                 f"max rel={relative.max().item():.6g}; tile_shape={tile_shape}"
             )
-
-

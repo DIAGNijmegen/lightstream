@@ -78,4 +78,3 @@ def test_relative_tolerance_is_scaled_by_reference():
     actual = Result(torch.tensor([1.11]), None, {})
     with pytest.raises(AssertionError, match="output: mismatch"):
         assert_equivalent(reference, actual, rtol=0.1, atol=0, tile_shape=(1, 1, 1, 1))
-
