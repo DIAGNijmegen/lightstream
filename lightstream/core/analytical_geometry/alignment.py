@@ -84,6 +84,9 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
     """
     from .backward import propagate_backward
 
+    if (type(minimum_tile_size) is not tuple or len(minimum_tile_size) != 2 or
+            any(type(value) is not int or value <= 0 for value in minimum_tile_size)):
+        raise ValueError("minimum_tile_size must be a positive height-width pair")
     head_bounds, call_bounds, input_bounds = propagate_backward(bound_plan, calls)
     geometry = bound_plan.geometry
     period, step = replay_alignment(geometry, head_bounds)
@@ -102,5 +105,47 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
             call = replace(call, metadata=metadata)
         records.append(call)
     finished = replace(geometry, calls=tuple(records), minimum_tile_size=minimum_tile_size,
-                       required_input_alignment=period, safe_step=step)
-    return finished, (input_bounds[0], data(input_bounds[1]))
+                       required_input_alignment=period, safe_step=step,
+                       input_dependency=(input_bounds[0], data(input_bounds[1])))
+    return finished, finished.input_dependency
+
+
+def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
+    """Finalize a requested tile and derive its bounded rectangular minimum.
+
+    ``factory(size)`` returns a bound forward plan and its resolved calls.
+    It must raise InvalidTileError only for invalid tile dimensions; all
+    structural and provider errors propagate. ``upper`` must be valid and
+    bounds the exhaustive candidate search in input pixels. Alignment periods
+    must be invariant across candidates; this is checked explicitly.
+    """
+    for name, pair in (("requested", requested), ("upper", upper)):
+        if (type(pair) is not tuple or len(pair) != 2 or
+                any(type(value) is not int or value <= 0 for value in pair)):
+            raise ValueError(f"{name} must be a positive height-width pair")
+    upper_bound, upper_calls = factory(upper)
+    upper_plan, _ = finalize_plan(upper_bound, upper_calls, upper)
+    period = upper_plan.required_input_alignment
+    if any(value % unit for value, unit in zip(upper, period)):
+        raise ValueError("upper tile must match its alignment period")
+
+    def valid(size):
+        try:
+            bound, calls = factory(size)
+            candidate, _ = finalize_plan(bound, calls, size)
+        except InvalidTileError:
+            return False
+        if candidate.required_input_alignment != period:
+            raise ValueError("candidate alignment period changed with tile size")
+        return True
+
+    minimum = minimum_rectangular_tile(valid, upper, period)
+    if minimum_tile_size is not None and minimum_tile_size != minimum:
+        raise ValueError(f"supplied minimum {minimum_tile_size!r} does not match {minimum}")
+    bound, calls = factory(requested)
+    result, _ = finalize_plan(bound, calls, minimum)
+    if result.required_input_alignment != period:
+        raise ValueError("requested alignment period differs from search period")
+    if any(value % unit for value, unit in zip(requested, period)):
+        raise InvalidTileError(f"requested tile {requested} is not aligned to {period}")
+    return result

@@ -82,3 +82,35 @@ def test_finalize_static_strided_plan_preserves_size_and_dependencies():
     assert metadata["operand_dependencies"] == (("image", (0, 0, 0, 0)),)
     assert input_bounds == ("image", (0, 0, 0, 0))
     assert all(offset % period == 0 for offset, period in zip(finished.safe_step, (2, 3)))
+
+
+def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.registry import OperatorRegistration
+
+    config = SimpleNamespace(kernel_size=(3, 5), stride=(1, 1), padding=(1, 2),
+                             dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    rule = ConvolutionGeometry()
+    registration = OperatorRegistration("module", "conv", rule)
+    calls = (ForwardCall("out", "conv", (Operand("image"),), (), ("image",),
+                         config, registration),)
+
+    def factory(size):
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (8, 12), (8, 12))
+    assert plan.minimum_tile_size == (3, 5)
+    assert plan.safe_step == (6, 8)
+    assert plan.input_dependency == ("image", (0, 0, 0, 0))
+    origin = tuple(3 * step for step in plan.safe_step)
+    assert all(value % period == 0 for value, period in zip(origin, plan.required_input_alignment))
+    with pytest.raises(InvalidTileError):
+        build_bounded_plan(factory, (2, 5), (8, 12))
+    with pytest.raises(ValueError, match="supplied minimum"):
+        build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(4, 5))

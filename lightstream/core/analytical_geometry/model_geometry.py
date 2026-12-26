@@ -87,6 +87,7 @@ class ModelGeometry:
     minimum_tile_size: tuple[int, int] | None = None
     required_input_alignment: tuple[int, int] = (1, 1)
     safe_step: tuple[int, int] | None = None
+    input_dependency: tuple[str, tuple[int, int, int, int]] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "input_grids", tuple(_snapshot_grid(grid) for grid in self.input_grids))
@@ -96,3 +97,4 @@ class ModelGeometry:
             raise ValueError("Geometry call IDs must be unique")
         object.__setattr__(self, "output_spec", _freeze_output_spec(self.output_spec))
         _require_data(self.output_size_transforms)
+        _require_data(self.input_dependency)
