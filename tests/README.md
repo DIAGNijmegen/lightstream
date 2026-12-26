@@ -68,6 +68,8 @@ See [normalization and scaling](../MANUAL_CHECKS.md#normalization-and-scaling) f
 
 See [registry isolation](../MANUAL_CHECKS.md#registry-isolation) for external registration, isolated defaults and constant operand binding.
 
+See [convolution identity](../MANUAL_CHECKS.md#convolution-identity) for tied weight bindings, reduced precision and replay position.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

@@ -50,6 +50,8 @@ T27 adds `tests/layers/test_normalization_contract.py` for hook types, normaliza
 
 T09 adds `tests/extensions/test_registry.py` for external registration, isolated defaults and constant operand binding. Existing assertions remain in place.
 
+T25 adds `tests/layers/test_convolution_installation.py` for tied weight bindings, reduced precision and replay position. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
