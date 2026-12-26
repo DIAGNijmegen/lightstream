@@ -223,3 +223,60 @@ def test_resampled_merge_extent_is_tile_error_but_stride_is_structural():
     with pytest.raises(UnsupportedGeometryError) as error:
         MergeGeometry("add").forward(context(replace(grid, height=2, stride=(2, 1), resampled=True)))
     assert not isinstance(error.value, InvalidTileError)
+
+
+def test_reducer_resampled_extent_and_stride_errors_are_distinct():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.forward import ForwardCall, build_forward_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import ForwardGeometry, GeometryOperator, Operand
+    from lightstream.core.registry import OperatorRegistration
+
+    class GridRule(GeometryOperator):
+        def forward(self, context):
+            grid = context.resolve(context.args[0]).grid
+            return ForwardGeometry(replace(grid, **dict(context.configuration)))
+
+        def backward(self, context, forward, output_lost):
+            raise AssertionError("not used")
+
+    registration = OperatorRegistration("method", "grid", GridRule())
+    def make_call(changes):
+        return ForwardCall("changed", "grid", (Operand("image"),), (), ("image",),
+                           tuple(changes.items()), registration)
+    def build(changes):
+        return build_forward_plan((make_call(changes),), "image", (8, 10), 3,
+                                  ("image", "changed"), ("a", "b"),
+                                  ("tensor",), ((0, 1),))
+    with pytest.raises(InvalidTileError, match="b"):
+        build({"height": 7, "resampled": True})
+    with pytest.raises(ValueError, match="aligned") as error:
+        build({"height": 7, "stride": (2, 1), "resampled": True})
+    assert not isinstance(error.value, InvalidTileError)
+
+
+def test_backward_rejects_stateful_string_dependency_id():
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class StatefulString(str):
+        pass
+
+    class Provider(GeometryOperator):
+        def forward(self, context):
+            return ForwardGeometry(context.resolve(context.args[0]).grid)
+
+        def backward(self, context, forward, output_lost):
+            identifier = StatefulString("image")
+            identifier.provider = self
+            return BackwardGeometry((OperandDependency(identifier, output_lost),))
+
+    call = ForwardCall("bad_id", "provider", (Operand("image"),), (), ("image",), None,
+                       OperatorRegistration("method", "provider", Provider()))
+    geometry = build_forward_plan((call,), "image", (8, 10), 3, ("bad_id",),
+                                  ("output",), ("tensor",), ((0,),))
+    with pytest.raises(ValueError, match="bad_id.*invalid backward operand"):
+        propagate_backward(bind_forward_plan(geometry, (call,)), (call,))
