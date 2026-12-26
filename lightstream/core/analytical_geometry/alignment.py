@@ -7,6 +7,7 @@ coordinates. The caller supplies newly propagated plans for candidate sizes.
 from dataclasses import replace
 from math import lcm
 
+from .backward import propagate_backward
 from .graph import InvalidTileError
 
 
@@ -85,20 +86,14 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
     The returned input dependency is paired with its binding ID; neither it
     nor call metadata contains live modules or executable providers.
     """
-    from .backward import propagate_backward
-
     if (type(minimum_tile_size) is not tuple or len(minimum_tile_size) != 2 or
             any(type(value) is not int or value <= 0 for value in minimum_tile_size)):
         raise ValueError("minimum_tile_size must be a positive height-width pair")
-    from .operators.spatial.interpolation import InterpolationGeometry
-
     calls = tuple(calls)
     geometry = bound_plan.geometry
     # Upsampling must see complete source-grid cells at physical tile edges.
     # Use the same common period as replay, as in the legacy analytical path.
-    if any(isinstance(call.registration.geometry, InterpolationGeometry) and
-           dict(record.metadata)["size_metadata"][1] != (1, 1)
-           for call, record in zip(calls, geometry.calls)):
+    if any(record.output.resampled for record in geometry.calls):
         period = list(geometry.required_input_alignment)
         for grid in geometry.output_grids:
             period = [lcm(a, b) for a, b in zip(period, grid.stride)]
@@ -140,6 +135,10 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
         if (type(pair) is not tuple or len(pair) != 2 or
                 any(type(value) is not int or value <= 0 for value in pair)):
             raise ValueError(f"{name} must be a positive height-width pair")
+    if minimum_tile_size is not None and (
+            type(minimum_tile_size) is not tuple or len(minimum_tile_size) != 2 or
+            any(type(value) is not int or value <= 0 for value in minimum_tile_size)):
+        raise ValueError("minimum_tile_size must be a positive height-width pair")
     if any(size > limit for size, limit in zip(requested, upper)):
         raise ValueError(f"requested tile {requested} exceeds search upper bound {upper}")
     upper_bound, upper_calls = factory(upper)

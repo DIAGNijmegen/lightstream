@@ -117,6 +117,8 @@ def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
         build_bounded_plan(factory, (2, 5), (8, 12))
     with pytest.raises(ValueError, match="supplied minimum"):
         build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(4, 5))
+    with pytest.raises(ValueError, match="positive height-width pair"):
+        build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(True, 5))
 
 
 def test_odd_strided_tile_search_and_real_shifted_origin():
