@@ -540,6 +540,8 @@ python -m mkdocs build --strict --site-dir ../lightstream-check-site
 
 Look for a new wheel and source archive in `../lightstream-check-artifacts` and a successful strict build with `../lightstream-check-site/index.html`. Check command exit codes to avoid mistaking older artifacts for a successful build. Neither command publishes anything. For an optional browser preview run `python -m mkdocs serve` and stop it with Ctrl+C.
 
+Open the tiling guide and follow the CNN walkthrough link. Expect a clean build and readable diagrams. Check the successive widths 30, 28 and 26, the shifted final crop and the sum of input contributions across a seam. On a CUDA allocation only, after the section 3 preflight, run the first Python block in `docs/concepts/cnn_walkthrough.md` followed by the cache block in the same interpreter. Expect FP64 parity on the full image and both gradient paths. A missing CUDA device leaves this comparison open.
+
 ## 6. Send results to Sol
 
 Use `-ra` for skip and failure reasons. Add `--junitxml=../lightstream-results.xml` to an individual pytest invocation to save a report. Use a distinct filename per run. A zero exit code can include skips. Zero tests collected is not a pass.
