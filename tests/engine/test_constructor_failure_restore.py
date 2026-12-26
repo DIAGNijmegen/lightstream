@@ -94,6 +94,7 @@ def test_failed_partial_conversion_restores_original_model(monkeypatch, warm):
     module.train()
     module[1].eval()
     state = snapshot(module)
+    devices = tuple(parameter.device for parameter in module.parameters())
     gradients = []
     for parameter in module.parameters():
         parameter.grad = torch.ones_like(parameter)
@@ -110,8 +111,10 @@ def test_failed_partial_conversion_restores_original_model(monkeypatch, warm):
         _prepare_analytical(module, 4, supplied_cache=cache, constructor_options={"saliency": True})
     assert len(calls) == 2 and module.training and not module[1].training
     assert_restored(module, state)
-    assert all(parameter.grad is grad for parameter, grad in zip(module.parameters(), gradients))
-    assert all(not layer._backward_hooks for layer in module.modules())
+    for parameter, gradient, device in zip(module.parameters(), gradients, devices):
+        assert parameter.grad is gradient and parameter.device == device
+        torch.testing.assert_close(gradient, torch.ones_like(gradient))
+    assert all(not layer._forward_hooks and not layer._backward_hooks for layer in module.modules())
 
 
 def test_repeated_saliency_enable_disable_cleans_hooks():
