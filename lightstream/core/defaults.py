@@ -136,3 +136,47 @@ def default_registry():
     register_spatial(registry)
     register_structural(registry)
     return registry
+
+
+def validate_layer_scale(context, source):
+    """Allow only static scales broadcasting over the channel axis."""
+    if len(source.layout) != 4 or sorted(source.layout) != ["C", "H", "N", "W"]:
+        raise UnsupportedGeometryError(context.target, context.call_id,
+                                       "LayerScale requires a four-axis feature layout",
+                                       "supply a layout containing N, C, H and W once")
+    shape = tuple(context.configuration.weight.shape)
+    limits = tuple(source.channels if axis == "C" else 1 for axis in source.layout)
+    if len(shape) > len(limits) or any(
+            type(size) is not int or size not in (1, limit)
+            for size, limit in zip(reversed(shape), reversed(limits))):
+        raise UnsupportedGeometryError(context.target, context.call_id,
+                                       "LayerScale requires scalar or channel-only broadcasting",
+                                       "match channels and use singleton non-channel dimensions")
+
+def production_registry():
+    """Return fresh analytical defaults with explicit installation bindings.
+
+    This factory does not activate installation. Existing registries remain
+    independent, and opaque module boundaries retain their original geometry.
+    """
+    from lightstream.core.layers import (
+        LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
+        StreamingLayerScale, StreamingNeighborhoodAttention2D, StreamingUpsample2d,
+    )
+    from lightstream.core.reducers.adapter import ReducerAdapter
+
+    registry = default_registry()
+    layers = (
+        (StreamingConv2d, ConvolutionGeometry(), False),
+        (StreamingUpsample2d, InterpolationGeometry(), False),
+        (StreamingNeighborhoodAttention2D, NeighborhoodAttentionGeometry(), False),
+        (StreamingChannelLayerNorm, PointwiseGeometry(validate_channel_layer_norm), False),
+        (StreamingLayerScale, PointwiseGeometry(validate_layer_scale), False),
+        (ReducerAdapter, _TerminalReducerGeometry(), True),
+    )
+    for layer, geometry, subclasses in layers:
+        registry.register_streaming_layer(
+            layer, geometry=geometry, leaf=True, include_subclasses=subclasses,
+            replace=layer.reference_type is not LayerScale,
+        )
+    return registry

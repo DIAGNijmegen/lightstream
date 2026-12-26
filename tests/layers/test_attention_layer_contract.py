@@ -105,3 +105,41 @@ def test_conversion_preserves_mixed_backend_modes_with_shared_alias():
     assert restored.attention is backend and backend.training
     assert not backend.proj.training and not backend.qkv.training
     assert backend.alias is backend.qkv and not backend.alias.training
+
+
+def test_conversion_preserves_root_registrations_and_removable_hooks():
+    backend = BackendStandIn()
+    reference = NeighborhoodAttention2D(attention=backend)
+    reference.attention_backend = "stand-in"
+    reference.register_parameter("extra", nn.Parameter(torch.empty(1)))
+    reference.register_buffer("persistent", torch.empty(1))
+    reference.register_buffer("temporary", torch.empty(1), persistent=False)
+    reference.add_module("auxiliary", nn.Identity().eval())
+    reference.train()
+    reference.auxiliary.eval()
+    backend.proj.eval()
+    handle = reference.register_forward_hook(lambda module, args, output: None)
+    backward_handle = reference.register_full_backward_hook(lambda module, grad_in, grad_out: None)
+    layer = StreamingNeighborhoodAttention2D.from_reference(reference)
+    assert layer.attention is backend and layer.attention_backend == "stand-in"
+    assert layer.extra is reference.extra and layer.persistent is reference.persistent
+    assert layer.temporary is reference.temporary
+    assert "temporary" not in layer.state_dict() and "persistent" in layer.state_dict()
+    assert layer.auxiliary is reference.auxiliary and not layer.auxiliary.training
+    assert not backend.proj.training and backend.qkv is backend.alias
+    assert layer._forward_hooks is reference._forward_hooks
+    assert layer._backward_hooks is reference._backward_hooks
+    handle.remove()
+    backward_handle.remove()
+    assert not layer._forward_hooks and not layer._backward_hooks
+    added = layer.register_forward_hook(lambda module, args, output: None)
+    layer.register_buffer("later", torch.empty(1), persistent=False)
+    restored = layer.to_reference()
+    assert restored is reference and restored.attention is backend
+    assert restored.attention_backend == "stand-in" and restored.training
+    assert restored.extra is layer.extra and restored.persistent is layer.persistent
+    assert restored.later is layer.later and "later" not in restored.state_dict()
+    assert restored.auxiliary is layer.auxiliary and not restored.auxiliary.training
+    assert restored._forward_hooks is layer._forward_hooks
+    added.remove()
+    assert not restored._forward_hooks

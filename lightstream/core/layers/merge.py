@@ -18,6 +18,17 @@ class StreamingMerge(torch.nn.Module):
         self.mode = mode
         self._streaming_statistics_mode = False
 
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Retain an existing merge boundary and its original identity."""
+        if not isinstance(module, cls):
+            raise TypeError("expected a StreamingMerge reference")
+        return module
+
+    def to_reference(self):
+        """Return the unchanged reference boundary."""
+        return self
+
     def forward(self, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         if a.shape[-2:] != b.shape[-2:]:
             raise ValueError(
@@ -33,3 +44,7 @@ class StreamingMerge(torch.nn.Module):
             b_scale = b.detach().abs().amax().clamp_min(1.0)
             return (a / a_scale) * (b / b_scale)
         return a * b
+
+
+# The existing merge already provides the specialized execution boundary.
+StreamingMerge.reference_type = StreamingMerge

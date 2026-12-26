@@ -260,6 +260,14 @@ python -m pytest -ra -v -m cpu_safe tests/geometry/test_forward_planning_contrac
 
 Expect 19 passes and zero skips. For a 2 by 3 stride, a 17 by 23 input produces three 9 by 8 payloads. Rebinding the same data to 24 by 31 should give three 12 by 11 payloads. Repeated work, a fourth mask head or lost borders changing on a sibling branch indicates a planning regression. The symbolic fixture rejects real input. Listener coverage excludes these files.
 
+### Reversible installation
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/preparation/test_transaction_contract.py tests/preparation/test_transaction_registry.py tests/preparation/test_transaction_reducer_groups.py tests/layers/test_attention_layer_contract.py::test_conversion_preserves_root_registrations_and_removable_hooks
+```
+
+Expect 21 passes before any eager model call. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Reusing the same merge twice must keep one module. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -269,7 +277,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 209 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 230 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -322,6 +330,16 @@ python -m pytest -ra -v -m cuda tests/layers/test_upsampling_contract.py
 ```
 
 Expect 7 passes and zero skips. Three shifted bilinear sizes should match the native FP64 input gradients across seams. Nearest replay must give zero in the clipped first column and four elsewhere. Standalone nearest forward works with no tile. Missing sides must raise a diagnostic on backward. These controls cover local interpolation and leave whole-model replay open.
+
+### Transaction controls on CUDA
+
+Stephan can run these direct checks after the section 3 preflight on an available CUDA device.
+
+```sh
+python -m pytest -ra -v -m cuda tests/preparation/test_transaction_contract.py tests/preparation/test_transaction_registry.py
+```
+
+Expect four passes with no skips. Three FP64 optimizer cases use 13 by 15, 17 by 19 and 25 by 27. The update should subtract 0.1 times the image area from 0.5. The reducer case should retain its three arguments in order and expose distinct views for repeated inputs. A detached optimizer or a collapsed payload points to an installation regression. Multi-tile replay remains separate.
 
 ### Replay precision
 

@@ -74,6 +74,8 @@ See [interpolation installation](../MANUAL_CHECKS.md#interpolation-installation)
 
 See [forward grid planning](../MANUAL_CHECKS.md#forward-grid-planning) for operand binding, repeated calls and rectangular image sizes.
 
+See [reversible installation](../MANUAL_CHECKS.md#reversible-installation) for ordered reducer groups, restoration, aliases and install failure recovery.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
