@@ -261,7 +261,7 @@ Remove the six engine mixins. Keep `StreamingEngine` as the public `torch.nn.Mod
 
 ## 8. Rebuild the test suite
 
-Start from the [plain-language inventory](Lightstream_Test_Inventory.md) of 267 test functions across 37 files. For every check record its purpose, expected result, replacement location and reason to keep, replace, merge or retire it. Maintain a reader-facing guide in `tests/README.md` alongside the suite and link it from the MkDocs testing guide. Include the CPU or GPU requirement, how to run each group and what a failure means. Update the guide whenever tests move. Preserve useful regression cases through migration. Replace measurement-specific and implementation-coupled tests once their observable guarantees are covered. Keep scripts for manual exploration in examples.
+Start from the [plain-language inventory](test-inventory.md) of 267 test functions across 37 files. For every check record its purpose, expected result, replacement location and reason to keep, replace, merge or retire it. Maintain a reader-facing guide in `tests/README.md` alongside the suite and link it from the MkDocs testing guide. Include the CPU or GPU requirement, how to run each group and what a failure means. Update the guide whenever tests move. Preserve useful regression cases through migration. Replace measurement-specific and implementation-coupled tests once their observable guarantees are covered. Keep scripts for manual exploration in examples.
 
 | Test area | Evidence of success |
 |---|---|

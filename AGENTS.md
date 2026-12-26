@@ -6,7 +6,7 @@ Lightstream runs PyTorch models over overlapping tiles. Each final output positi
 
 For orchestration, follow the [tutorial](planning/refactor/tutorial.md). On every authorized start or resume, reconcile [tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373), live dependencies, PRs and the current `refactor` revision before dispatch. The [prompts](planning/refactor/prompts/start.md) are templates. Only act on the role and permissions the user actually grants.
 
-Read the [approved specification](Lightstream_Refactor_Plan.md) and [handoff](planning/refactor/README.md). Use the [test inventory](Lightstream_Test_Inventory.md) for existing behavior. The [orchestration guide](planning/refactor/orchestration.md) explains assignment, dependencies and integration. These files alone do not authorize execution or GitHub changes.
+Read the [approved specification](planning/refactor/plan.md) and [handoff](planning/refactor/README.md). Use the [test inventory](planning/refactor/test-inventory.md) for existing behavior. The [orchestration guide](planning/refactor/orchestration.md) explains assignment, dependencies and integration. These files alone do not authorize execution or GitHub changes.
 
 For assigned work, read the parent and acceptance checks. Confirm prerequisites landed on the target branch. Coordinate shared paths with the orchestrator. Surface conflicts with settled interfaces, supported behavior or mathematical assumptions before changing a decision.
 

@@ -38,7 +38,7 @@ If only T01, T02 and T07 are complete, expect **T03 and T04**. They can run conc
 
 ## Using the plan and skills
 
-Read [AGENTS.md](../../AGENTS.md) for shared rules. The [specification](../../Lightstream_Refactor_Plan.md) defines the design. The [decision log](decisions.md) explains settled choices. The [inventory](../../Lightstream_Test_Inventory.md) preserves the original 267 test definitions. There is no need to run a planning skill again to begin a ticket.
+Read [AGENTS.md](../../AGENTS.md) for shared rules. The [specification](plan.md) defines the design. The [decision log](decisions.md) explains settled choices. The [inventory](test-inventory.md) preserves the original 267 test definitions. There is no need to run a planning skill again to begin a ticket.
 
 Sol includes the matching guides in each assignment. If a client supports skill names, ask it to use `$analytical-geometry` and `$testing` for T07, for example. Otherwise tell it to read the linked Markdown files directly.
 

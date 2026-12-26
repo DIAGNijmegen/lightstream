@@ -1,6 +1,6 @@
 # Refactor decision register
 
-The [specification](../../Lightstream_Refactor_Plan.md) controls technical requirements. File names and issue splits are implementation proposals. This index records why the settled choices matter.
+The [specification](plan.md) controls technical requirements. File names and issue splits are implementation proposals. This index records why the settled choices matter.
 
 | ID | Settled decision | Reason |
 |---|---|---|

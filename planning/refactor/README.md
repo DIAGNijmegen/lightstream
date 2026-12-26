@@ -6,14 +6,14 @@ Read the [tutorial](tutorial.md), then choose [Start Sol](prompts/start.md), [Re
 
 | Review | What to check |
 |---|---|
-| [Approved specification](../../Lightstream_Refactor_Plan.md) · [Test inventory](../../Lightstream_Test_Inventory.md) | Technical scope and all 267 starting checks |
+| [Approved specification](plan.md) · [Test inventory](test-inventory.md) | Technical scope and all 267 starting checks |
 | [Architecture](architecture.md) · [Decisions](decisions.md) | Boundaries that agents must preserve |
 | [Backlog by epic and wave](backlog.md) · [Tracking issue](issues/R00.md) | 10 epics, 49 tasks, 60 issues including the tracker |
 | [Dependency graph](dependencies.yaml) · [Label catalog](labels.yaml) | Parentage, direct blockers, colors and initial labels |
 | [Agent instructions](../../AGENTS.md) · [Orchestration](orchestration.md) | Assignment, review, evidence, escalation and restart |
 | [GitHub index](publication.md) | Published issue numbers, project views and statuses |
 
-The two approved documents stay at the repository root so their existing links keep working. Their current copies must accompany this handoff in any reviewed commit or distribution. Keep the inventory as the baseline snapshot. The revised test guide will track moves.
+Keep [the plan](plan.md) and [the baseline inventory](test-inventory.md) with this handoff. Track test moves and replacements in the revised test guide.
 
 ## Where to start after authorization
 

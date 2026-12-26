@@ -5,7 +5,7 @@ description: Use for Lightstream installation, tile planning, lifecycle, replay,
 
 # Lightstream streaming engine
 
-Trace the same boundary tile through both passes. See [the specification](../../../Lightstream_Refactor_Plan.md) §§2 and 7.
+Trace the same boundary tile through both passes. See [the specification](../../../planning/refactor/plan.md) §§2 and 7.
 
 - Inject failure after one replacement. Check original registrations, aliases, hooks, modes, dtype, device and optimizer parameter identity.
 - Bind implemented callbacks once. Image events get the plan, pass events add phase and tile events share one context. A frozen wrapper does not prevent mutation of a retained Box. Save stable coordinates for autograd.

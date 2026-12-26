@@ -5,7 +5,7 @@ description: Use for Lightstream MkDocs pages, geometry walkthroughs, extension 
 
 # Lightstream documentation
 
-Read [the specification](../../../Lightstream_Refactor_Plan.md) §9. Verify signatures on the integration branch.
+Read [the specification](../../../planning/refactor/plan.md) §9. Verify signatures on the integration branch.
 
 - Show a complete example before explaining internals. Link architecture, worked numbers and API. State coordinates, units, boundary assumptions and lifetime. Explain the difference between public outputs and reducer payloads.
 - Use current Material navigation, MathJax, static diagrams and mkdocstrings. Avoid duplicating generated signatures. Keep tutorials consistent with optional dependencies. Exclude the interactive playground.

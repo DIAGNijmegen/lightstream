@@ -5,7 +5,7 @@ description: Use when changing Lightstream FX tracing, spatial operators, regist
 
 # Lightstream analytical geometry
 
-Read [the specification](../../../Lightstream_Refactor_Plan.md) §§4–6. Trace one call with hand-computed expectations before generalizing.
+Read [the specification](../../../planning/refactor/plan.md) §§4–6. Trace one call with hand-computed expectations before generalizing.
 
 - Bind positional and keyword operands, constants, repeated inputs and public paths. A reused module can have distinct call sites. Reject unsupported aliasing before installing a layer.
 - Keep local forward math with backward dependencies. Merge aligned inputs by intersecting validity. Graph traversal unions downstream requirements. Never propagate into scalar constants.

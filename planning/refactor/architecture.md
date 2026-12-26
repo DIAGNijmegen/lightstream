@@ -1,6 +1,6 @@
 # Boundaries for parallel work
 
-See [specification §§2–7](../../Lightstream_Refactor_Plan.md) for contracts. The following map identifies the owner to consult before changing a shared boundary.
+See [specification §§2–7](plan.md) for contracts. The following map identifies the owner to consult before changing a shared boundary.
 
 | Stage | Receives and returns | Responsible work |
 |---|---|---|

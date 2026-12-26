@@ -17,7 +17,7 @@ changes into refactor. Close tasks after integration and verification.
 Do not merge into main, publish releases, force-push shared branches,
 bypass protections or approve T49. Stephan owns final acceptance.
 
-Read AGENTS.md, Lightstream_Refactor_Plan.md, Lightstream_Test_Inventory.md
+Read AGENTS.md, planning/refactor/plan.md, planning/refactor/test-inventory.md
 and planning/refactor/{README,tutorial,architecture,decisions,orchestration,backlog,publication}.md
 and dependencies.yaml in that directory. Follow the runbook throughout.
 Inspect .agents/skills and use planning/refactor/prompts/worker.md for
