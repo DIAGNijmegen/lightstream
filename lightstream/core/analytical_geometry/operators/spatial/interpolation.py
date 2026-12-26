@@ -78,9 +78,15 @@ class InterpolationGeometry(GeometryOperator):
 
     @staticmethod
     def _source(context):
-        if not context.args:
+        inputs = [value for name, value in context.kwargs if name == "input"]
+        if len(inputs) > 1 or (context.args and inputs):
+            raise UnsupportedGeometryError(
+                context.target, context.call_id, "input is bound more than once",
+                "supply the spatial input once, positionally or by keyword",
+            )
+        if not context.args and not inputs:
             InterpolationGeometry._error(context, "one spatial input is required")
-        source = context.resolve(context.args[0])
+        source = context.resolve(context.args[0] if context.args else inputs[0])
         if source is None or len(context.operands) != 1:
             InterpolationGeometry._error(context, "one spatial input is required")
         return source

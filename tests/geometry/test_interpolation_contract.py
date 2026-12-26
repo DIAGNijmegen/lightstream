@@ -74,3 +74,32 @@ def test_rejects_unsupported_configuration_with_call_diagnostic(mode, scale, cor
     assert "resize" in str(error.value)
     assert "resize_1" in str(error.value)
     assert "Remedy" in str(error.value)
+
+
+def test_keyword_input_matches_positional_forward_and_backward():
+    provider = InterpolationGeometry()
+    positional = context()
+    keyword = OperatorContext(positional.target, positional.call_id, (),
+                              (("input", Operand("x")),), positional.operands,
+                              positional.configuration)
+    expected = provider.forward(positional)
+    actual = provider.forward(keyword)
+    assert actual == expected
+    assert provider.backward(keyword, actual, Lost(6, 8, 2, 4)) == provider.backward(
+        positional, expected, Lost(6, 8, 2, 4)
+    )
+
+
+@pytest.mark.parametrize("args,kwargs", [
+    ((Operand("x"),), (("input", Operand("x")),)),
+    ((), (("input", Operand("x")), ("input", Operand("x")))),
+])
+def test_duplicate_input_binding_reports_call_and_remedy(args, kwargs):
+    original = context()
+    duplicate = OperatorContext(original.target, original.call_id, args, kwargs,
+                                original.operands, original.configuration)
+    with pytest.raises(UnsupportedGeometryError) as error:
+        InterpolationGeometry().forward(duplicate)
+    assert "resize_1" in str(error.value)
+    assert "input is bound more than once" in str(error.value)
+    assert "supply the spatial input once" in str(error.value)
