@@ -67,8 +67,7 @@ def _feature_scale(source, shape, node):
     return source
 
 
-class InvalidTileError(ValueError):
-    """Identify the first graph node without a valid spatial interior."""
+from .errors import InvalidTileError
 
 
 class UnalignedUpsampleTile(InvalidTileError):

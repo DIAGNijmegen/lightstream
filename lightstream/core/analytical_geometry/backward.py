@@ -369,6 +369,9 @@ def propagate_backward(bound_plan, calls):
         common = Lost(*(max(getattr(head_bounds[index], side) for index in group)
                         for side in ("top", "left", "bottom", "right")))
         for index in group:
+            grid = geometry.output_grids[index]
+            if common.top + common.bottom >= grid.height or common.left + common.right >= grid.width:
+                raise InvalidTileError(f"{geometry.output_paths[index]}: reducer group has no valid interior")
             head_bounds[index] = Lost(common.top, common.left, common.bottom, common.right)
     losses = {}
     for head, lost in zip(heads, head_bounds):
@@ -398,7 +401,7 @@ def propagate_backward(bound_plan, calls):
                 raise ValueError(f"{call.call_id}: invalid dependency borders for {name}")
             source = entry.inputs[call.input_ids.index(name)]
             if border.top + border.bottom >= source.height or border.left + border.right >= source.width:
-                raise ValueError(f"{call.call_id}: empty dependency envelope for {name}")
+                raise InvalidTileError(f"{call.call_id}: empty dependency envelope for {name}")
             seen.add(name)
             snapshot = Lost(border.top, border.left, border.bottom, border.right)
             dependencies.append((name, snapshot))

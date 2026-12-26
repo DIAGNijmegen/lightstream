@@ -145,3 +145,17 @@ def test_bilinear_and_nearest_dependencies_overlap_differently():
     # Bilinear's half-pixel taps still reach the outer source positions;
     # nearest's retained queries omit one position on each edge.
     assert results == [Lost(0, 0, 0, 0), Lost(1, 1, 1, 1)]
+
+
+def test_tile_errors_are_distinct_from_structural_errors():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.forward import _valid_grid
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.rules import Spatial
+
+    grid = Spatial(4, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    with pytest.raises(InvalidTileError, match="tiny"):
+        _valid_grid(replace(grid, lost=Lost(2, 0, 2, 0)), "tiny")
+    with pytest.raises(ValueError, match="negative") as error:
+        _valid_grid(replace(grid, lost=Lost(-1, 0, 0, 0)), "bad")
+    assert not isinstance(error.value, InvalidTileError)

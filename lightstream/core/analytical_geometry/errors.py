@@ -13,3 +13,11 @@ class UnsupportedGeometryError(ValueError):
             f"Unsupported geometry for {target} at call {call_id}: "
             f"{assumption}. Remedy: {remedy}"
         )
+
+
+class InvalidTileError(ValueError):
+    """A tile has no valid spatial interior or aligned replay step."""
+
+
+class UnsupportedTileError(UnsupportedGeometryError, InvalidTileError):
+    """A supported operator needs a larger tile for this invocation."""
