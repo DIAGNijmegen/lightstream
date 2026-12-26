@@ -5,12 +5,16 @@ from copy import deepcopy
 
 import torch
 
+from lightstream.core.geometry import Box
+from lightstream.core.outputs import _flatten_output_structure
+
+from ._shared import BackwardContext, _is_backward_streaming_module
 from .model_configuration import ModelConfigurationMixin
 from .tile_geometry_measurement import TileGeometryMeasurementMixin
 from .model_outputs import ModelOutputsMixin
 from .tiled_forward import TiledForwardMixin, bind_lifecycle, bind_reducers, clear_tile_references
 from .state import ForwardState, tensor_version, validate_image_shape
-from .tiled_backward import TiledBackwardMixin, tiled_backward
+from .tiled_backward import TiledBackwardMixin, map_gradients, reset_replay_layer
 from .input_saliency import InputSaliencyMixin, initialize_input_saliency
 from . import tile_cache
 from .model_tile_geometry import ModelTileGeometry
@@ -206,11 +210,15 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self._forward_state = ForwardState()
         self._bindings = None
         self._location_layers = ()
+        self._replay_layers = ()
         self._streaming_reducers = []
 
     def _bind_lifecycle(self):
         """Cache the installed traversal for both passes outside the tile loop."""
         self._bindings, self._location_layers = bind_lifecycle(self.stream_module)
+        self._replay_layers = tuple(
+            layer for layer in self.stream_module.modules() if _is_backward_streaming_module(layer)
+        )
 
     def enable(self):
         """Rebind callbacks after switching to specialized layers."""
@@ -228,12 +236,14 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         super().disable()
         self._bindings = None
         self._location_layers = ()
+        self._replay_layers = ()
 
     def restore_analytical(self):
         """Return the original model and drop outgoing installation bindings."""
         self._forward_state.check_available()
         self._bindings = None
         self._location_layers = ()
+        self._replay_layers = ()
         return super().restore_analytical()
 
     def get_tile_cache(self):
@@ -417,6 +427,10 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             state.open_image(self._bindings, plan)
             bind_reducers(state, self._streaming_reducers)
             output = self._assemble_image(state)
+            # Retain exact public extents, including reducers whose output
+            # channels may differ from their first input. Store only shapes.
+            leaves, _ = _flatten_output_structure(output)
+            state.public_shapes = tuple(tuple(leaf.shape) for leaf in leaves)
             state.dense_claimed_boxes.clear()
             self._saved_tensors = {}
         except BaseException as error:
@@ -448,38 +462,112 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         -----
         Adds to model parameter gradients and, when enabled, the CPU
         saliency map. A completed backward releases retained image, mask, and
-        reducer state.
+        reducer state. Invalid recorded inputs leave the delayed image available
+        for correction. Once replay starts, an error discards its one-shot
+        statistics. Discard partial parameter gradients before retrying a step.
+
+        For standalone spatial callers without a recorded pass, the original
+        single-head edge alignment and multi-head grid remain available.
+        Reducer heads require statistics from a preceding forward.
         """
         state = self._forward_state
-        if state.phase == "idle":
-            # Preserve the standalone replay route for unrecorded callers.
-            return tiled_backward(self, image, grad, mask=mask)
-        if state.phase != "pending":
+        if state.phase == "pending":
+            state.validate_replay_inputs(image, mask)
+        elif state.phase == "idle":
+            validate_image_shape(image.shape, self.tile_shape[1])
+            if self._bindings is None:
+                raise RuntimeError("Enable the streaming engine before replay")
+        else:
             raise RuntimeError(f"Cannot replay during {state.phase}")
-        state.validate_replay_inputs(image, mask)
+
         state.phase = "backward"
         try:
-            with state.bindings.pass_(state.plan, "backward"):
-                result = tiled_backward(self, image, grad, mask=mask)
-                if state.replay_index != len(state.tiles):
-                    raise RuntimeError("Backward ended before the recorded traversal finished")
+            context = self._prepare_replay(state, image, grad, mask)
+            self._log_backward_tile_starts(state.tiles)
+            with state.bindings.pass_(state.plan, "backward"), torch.enable_grad():
+                for reducer, payload in state.reducer_states.items():
+                    reducer.bind_run_state(payload)
+                    reducer.start_backward_replay()
+                self._replay_tiles(state, context)
+                if self.debug_reducer_replay:
+                    for idx, reducer in state.reducer_head_map.items():
+                        reducer.validate_backward_replay_consumed(head_idx=idx)
         except BaseException as error:
             self._close_forward_state(error)
             raise
-        finally:
-            clear_tile_references(self._streaming_reducers)
         self._close_forward_state()
-        return result
 
-    def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
-        """Bracket the existing replay algorithm with the recorded tile context."""
-        state = self._forward_state
-        if state.phase != "backward":
-            return super()._run_backward_tile(backward_ctx, input_y, input_x, sides)
-        index = state.replay_index
-        if index >= len(state.tiles) or state.tiles[index] != (input_y, input_x, sides):
-            raise RuntimeError(f"Backward traversal differs from forward at tile {index}")
-        state.replay_index += 1
-        context = state.tile_context(index, input_y, input_x, sides)
-        with state.bindings.tile(context):
-            return super()._run_backward_tile(backward_ctx, input_y, input_x, sides)
+    def _prepare_replay(self, state, image, grad, mask):
+        """Map every public gradient before consuming any reducer statistics."""
+        # Register every reset before the first potentially failing replay
+        # operation. ExitStack runs all of them after end_pass and before
+        # releasing reducer payloads, even if a sibling's reset also fails.
+        for layer in self._replay_layers:
+            state.cleanup.callback(reset_replay_layer, layer)
+        self._validate_reducer_lifecycle_for_backward()
+        indices = self._public_output_indices()
+        if state.plan is None:
+            state.output_heights, state.output_widths = self._compute_full_output_sizes(image)
+            shapes = {
+                idx: (image.shape[0], self.geometry.tile_output_shapes[idx][1],
+                      state.output_heights[idx], state.output_widths[idx])
+                for idx in indices
+            }
+        else:
+            shapes = dict(zip(indices, state.public_shapes))
+        internal_grad_tensors = map_gradients(
+            grad, self.geometry.output_spec, indices, shapes, state.reducer_head_map,
+            len(self.geometry.tile_output_shapes),
+        )
+
+        if self.copy_to_gpu:
+            image = (state.active_reducer_mask_image
+                     if image is state.active_source_image
+                     and tensor_version(image) == state.active_source_image_version
+                     and state.active_reducer_mask_image is not None
+                     else image.to(self.device, non_blocking=True))
+        if mask is not None:
+            if mask is not state.active_reducer_mask or state.active_reducer_mask_image is not image:
+                state.active_reducer_mask = mask
+                state.active_reducer_mask_image = image
+                state.normalized_reducer_mask = None
+                state.prepared_reducer_domain_masks.clear()
+        elif state.active_reducer_mask_image is None:
+            state.active_reducer_mask_image = image
+
+        if state.plan is None:
+            # Standalone spatial replay historically aligns a single head on
+            # the output grid, while multiple heads share the forward step.
+            if len(internal_grad_tensors) == 1:
+                plan, tiles = self._single_head_traversal(
+                    image, internal_grad_tensors, *self.tile_shape[-2:]
+                )
+                state.tiles = tiles
+            else:
+                plan, _, _ = self._plan_image(image)
+                state.tiles.extend(plan)
+            state.open_image(self._bindings, plan)
+        if not state.tiles or not state.tiles[-1][2].right or not state.tiles[-1][2].bottom:
+            raise RuntimeError("Incomplete backward traversal at the bottom-right image edge")
+
+        # Each head owns each query once. Autograd still sums contributions
+        # through all overlapping input halos, including both residual paths.
+        self._backward_head_seen_indices = [Box(0, 0, 0, 0, None) for _ in internal_grad_tensors]
+        return BackwardContext(
+            image=image,
+            grad_tensors=internal_grad_tensors,
+            tile_height=state.plan.tile_height,
+            tile_width=state.plan.tile_width,
+            output_heights=state.output_heights,
+            output_widths=state.output_widths,
+        )
+
+    def _replay_tiles(self, state, context):
+        """Use the exact recorded starts and keep each tile open through autograd."""
+        for index, (y, x, sides) in enumerate(state.tiles):
+            state.replay_index = index + 1
+            with state.bindings.tile(state.tile_context(index, y, x, sides)):
+                try:
+                    self._run_backward_tile(context, y, x, sides)
+                finally:
+                    clear_tile_references(self._streaming_reducers)

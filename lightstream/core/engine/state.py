@@ -42,6 +42,7 @@ class ForwardState(TiledForwardState):
     cleanup: ExitStack = field(default_factory=ExitStack)
     repeat_key: tuple | None = None
     replay_index: int = 0
+    public_shapes: tuple = ()
 
     def close(self, error=None):
         """Close all participants and release even externally observed state."""
@@ -54,8 +55,7 @@ class ForwardState(TiledForwardState):
         except BaseException as cleanup_error:
             if error is None:
                 raise
-            if hasattr(error, "add_note"):
-                error.add_note(f"Image cleanup also failed: {cleanup_error!r}")
+            LifecycleBindings._note_cleanup(error, cleanup_error)
         finally:
             # Release payloads in place so observers of the previous state
             # cannot retain image data through the engine's compatibility view.
@@ -68,6 +68,7 @@ class ForwardState(TiledForwardState):
             self.reducer_input_indices.clear()
             self.bindings = self.plan = self.repeat_key = None
             self.tiles.clear()
+            self.public_shapes = ()
             self.phase = "idle"
 
     def check_available(self):

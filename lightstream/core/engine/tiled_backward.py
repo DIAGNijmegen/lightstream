@@ -3,7 +3,18 @@
 Replay accumulates gradients across overlapping input tiles.
 """
 
-from ._shared import (BackwardContext, Box, H_DIM, Lost, Sides, W_DIM, _is_backward_streaming_module, _new_value_indices, copy, logger, logging, math, torch)
+import copy
+import logging
+import math
+
+import torch
+
+from lightstream.core.geometry import Box, H_DIM, Lost, Sides, W_DIM, _new_value_indices
+from lightstream.core.outputs import _flatten_output_structure
+
+from ._shared import logger
+from .image_tile_plan import ImageTilePlan
+
 
 class TiledBackwardMixin:
     """Prepare and execute backward replay for individual tiles.
@@ -22,6 +33,11 @@ class TiledBackwardMixin:
         tile_width : int
             Input tile width in pixels.
         """
+        _, tiles = self._single_head_traversal(image, grad_tensors, tile_height, tile_width)
+        return tiles
+
+    def _single_head_traversal(self, image, grad_tensors, tile_height, tile_width):
+        """Keep the original output-space edge snap for unrecorded single heads."""
         grad_lost = self.geometry.tile_gradient_lost
         output_height = self.geometry.tile_output_shape[H_DIM]
         output_width = self.geometry.tile_output_shape[W_DIM]
@@ -97,47 +113,12 @@ class TiledBackwardMixin:
                         )
                 tile_iter.append((input_y, input_x, sides))
 
-        return tile_iter
-    def _prepare_backward_tile_iter_multi_head(
-        self,
-        image,
-        n_rows,
-        n_cols,
-        valid_input_height,
-        valid_input_width,
-        tile_height,
-        tile_width,
-    ):
-        """Plan replay tiles covering multiple output heads.
-
-        Parameters
-        ----------
-        image : torch.Tensor
-            Input tensor in NCHW layout.
-        n_rows : int
-            Number of tile rows.
-        n_cols : int
-            Number of tile columns.
-        valid_input_height : int
-            Usable input tile height in pixels.
-        valid_input_width : int
-            Usable input tile width in pixels.
-        tile_height : int
-            Input tile height in pixels.
-        tile_width : int
-            Input tile width in pixels.
-        """
-        return list(
-            self._iter_input_tiles(
-                image=image,
-                n_rows=n_rows,
-                n_cols=n_cols,
-                valid_input_height=valid_input_height,
-                valid_input_width=valid_input_width,
-                tile_height=tile_height,
-                tile_width=tile_width,
-            )
+        plan = ImageTilePlan(
+            int(image.shape[H_DIM]), int(image.shape[W_DIM]), tile_height, tile_width,
+            valid_grad_height, valid_grad_width, n_rows, n_cols, (internal_align_h, internal_align_w),
         )
+        return plan, tile_iter
+
     def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
         """Replay one input tile and accumulate gradients for its output heads.
 
@@ -165,9 +146,8 @@ class TiledBackwardMixin:
         if not self.copy_to_gpu:
             tile = tile.to(self.device, non_blocking=True)
 
-        for mod in self.stream_module.modules():
-            if _is_backward_streaming_module(mod):
-                mod.input_loc = input_loc
+        for layer in self._location_layers:
+            layer.input_loc = input_loc
 
         if self.should_normalize:
             tile = self._normalize_on_gpu(tile)
@@ -229,9 +209,6 @@ class TiledBackwardMixin:
                     self.saliency_coverage_map[destination] = True
                     self.saliency_nonzero_coverage_map[destination] |= gradient.ne(0)
 
-        del tile_output
-        del trimmed_grads
-        del trimmed_outputs
 
     def _build_head_backward_pair(
         self,
@@ -477,134 +454,39 @@ class TiledBackwardMixin:
         return lost
 
 
-def tiled_backward(self, image, grad, mask=None):
-    """Replay tiles to accumulate gradients for the current forward pass.
+def map_gradients(grad, specification, public_indices, shapes, reducer_heads, head_count):
+    """Check all public leaves before binding one-shot state or adding gradients.
 
-    Notes
-    -----
-    Mutates model parameter gradients and, when enabled, the CPU input saliency
-    map. Reducer state retained by forward is rebound for the replay.
-
-    See Also
-    --------
-    StreamingEngine.backward : Public arguments, shapes and return value.
+    Shapes are keyed by internal slot. Hidden positional reducer inputs remain
+    empty here because the adapter pairs their gradients together on each tile.
     """
-    if self._forward_state is not None:
-        for reducer, state in self._forward_state.reducer_states.items():
-            reducer.bind_run_state(state)
-    if self.copy_to_gpu:
-        image = (self._forward_state.active_reducer_mask_image
-                 if image is self._forward_state.active_source_image
-                 and image._version == self._forward_state.active_source_image_version
-                 and self._forward_state.active_reducer_mask_image is not None
-                 else image.to(self.device, non_blocking=True))
-    if mask is not None:
-        if mask is not self._forward_state.active_reducer_mask or self._forward_state.active_reducer_mask_image is not image:
-            self._forward_state.active_reducer_mask = mask
-            self._forward_state.active_reducer_mask_image = image
-            self._forward_state.normalized_reducer_mask = None
-            self._forward_state.prepared_reducer_domain_masks = {}
-    elif self._forward_state.active_reducer_mask_image is None:
-        self._forward_state.active_reducer_mask_image = image
-
-    plan = self._forward_state.plan
-    if plan is not None and (plan.image_height, plan.image_width) == tuple(image.shape[-2:]):
-        tile_height, tile_width = plan.tile_height, plan.tile_width
-        output_heights = self._forward_state.output_heights
-        output_widths = self._forward_state.output_widths
-    else:
-        # Retain the historical fallback for callers without a recorded plan.
-        tile_height, tile_width = self.tile_shape[H_DIM], self.tile_shape[W_DIM]
-        output_heights, output_widths = self._compute_full_output_sizes(image)
-        self._forward_state.output_heights = output_heights
-        self._forward_state.output_widths = output_widths
-
-    grad_tensors, grad_spec = self._flatten_output_structure(grad)
-    if grad_spec != self.geometry.output_spec:
+    grad_tensors, grad_spec = _flatten_output_structure(grad)
+    if grad_spec != specification:
         raise ValueError("Gradient output structure does not match streaming output structure")
 
-    public_indices = self._public_output_indices()
     if len(grad_tensors) != len(public_indices):
         raise ValueError(
             f"Gradient tensor count mismatch: expected={len(public_indices)}, "
             f"actual={len(grad_tensors)}, public_indices={public_indices}"
         )
 
-    internal_grad_tensors = [None] * len(self.geometry.tile_output_shapes)
+    internal_grad_tensors = [None] * head_count
     for public_grad, internal_idx in zip(grad_tensors, public_indices):
+        expected = shapes[internal_idx]
+        if tuple(public_grad.shape) != expected:
+            kind = "Reducer-backed head" if internal_idx in reducer_heads else "Spatial head"
+            raise ValueError(
+                f"{kind} expects gradient of shape {expected} at index {internal_idx}, "
+                f"got {tuple(public_grad.shape)}"
+            )
         internal_grad_tensors[internal_idx] = public_grad
 
-    if plan is not None and self._forward_state.tiles and (plan.image_height, plan.image_width) == tuple(image.shape[-2:]):
-        tile_iter = list(self._forward_state.tiles)
-    elif len(self.geometry.tile_output_shapes) == 1:
-        tile_iter = self._prepare_backward_tile_iter_single_head(
-            image, internal_grad_tensors, tile_height, tile_width
-        )
-    else:
-        valid_heights, valid_widths = self._compute_valid_output_sizes()
-        step_height, step_width = self._compute_valid_input_step(valid_heights, valid_widths)
-        n_rows, n_cols = self._compute_tile_grid(
-            image_height=image.shape[H_DIM], image_width=image.shape[W_DIM],
-            tile_height=tile_height, tile_width=tile_width,
-            valid_input_height=step_height, valid_input_width=step_width,
-        )
-        tile_iter = self._prepare_backward_tile_iter_multi_head(
-            image=image, n_rows=n_rows, n_cols=n_cols,
-            valid_input_height=step_height, valid_input_width=step_width,
-            tile_height=tile_height, tile_width=tile_width,
-        )
+    return internal_grad_tensors
 
-    self._log_backward_tile_starts(tile_iter)
-    self._validate_backward_tile_iter_matches_forward(tile_iter)
 
-    self._validate_reducer_lifecycle_for_backward()
-
-    backward_ctx = BackwardContext(
-        image=image,
-        grad_tensors=internal_grad_tensors,
-        tile_height=tile_height,
-        tile_width=tile_width,
-        output_heights=output_heights,
-        output_widths=output_widths,
-    )
-    # Output ownership is assigned once, at the replay head.  Keeping this
-    # separate from layer-level dependency handling is essential for
-    # shifted final tiles: both operands of a residual see the same owned
-    # queries, while spatial operators may still propagate those queries
-    # through halo locations owned as outputs by another tile.
-    self._backward_head_seen_indices = [
-        Box(0, 0, 0, 0, None) for _ in internal_grad_tensors
-    ]
-
-    # Reducers can own one-shot backward state even when debug assignment
-    # validation is disabled (for example, a single global parameter
-    # surrogate emitted across all replay tiles).
-    for reducer in self._forward_state.reducer_head_map.values():
-        reducer.start_backward_replay()
-
-    last_sides = None
-    for input_y, input_x, sides in tile_iter:
-        last_sides = sides
-        self._run_backward_tile(
-            backward_ctx=backward_ctx,
-            input_y=input_y,
-            input_x=input_x,
-            sides=sides,
-        )
-
-    if self.debug_reducer_replay:
-        for idx, reducer in self._forward_state.reducer_head_map.items():
-            reducer.validate_backward_replay_consumed(head_idx=idx)
-
-    self._saved_tensors = {}
-    del self._backward_head_seen_indices
-
-    for mod in self.stream_module.modules():
-        if _is_backward_streaming_module(mod):
-            mod.input_loc = None
-            mod.reset()
-
-    assert (
-        last_sides is not None and last_sides.right and last_sides.bottom
-    ), "It seems like we could not reconstruct all output"
-    self.release_slide_state()
+def reset_replay_layer(layer):
+    """Drop the tile cursor after the last autograd use, even on failure."""
+    try:
+        layer.input_loc = None
+    finally:
+        layer.reset()
