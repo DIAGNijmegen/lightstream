@@ -56,6 +56,14 @@ See [attention borders](../MANUAL_CHECKS.md#attention-borders) for valid local q
 
 See [structural geometry](../MANUAL_CHECKS.md#structural-geometry) for merge alignment, repeated bindings and normalization after permutation.
 
+See [convolution windows](../MANUAL_CHECKS.md#convolution-windows) for stride, dilation, dependency borders and doubled origins.
+
+See [pooling windows](../MANUAL_CHECKS.md#pooling-windows) for default pool stride, dilation and bounded input support.
+
+See [symbolic call binding](../MANUAL_CHECKS.md#symbolic-call-binding) for opaque roots, shared calls and masked reducer groups.
+
+See [attention conversion](../MANUAL_CHECKS.md#attention-conversion) for projection aliases and per-image query reset.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
