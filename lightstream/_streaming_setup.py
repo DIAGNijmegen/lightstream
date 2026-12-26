@@ -285,12 +285,14 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         if store is not None and generated:
             store.save_analytical(cache)
         return engine
-    except BaseException:
+    except BaseException as error:
         try:
             if engine is not None:
                 engine.restore_analytical()
-        finally:
-            if generated:
+        except BaseException as restore_error:
+            error.add_note(f"Analytical installation cleanup failed: {restore_error}")
+        if generated:
+            try:
                 _recover(snapshots)
                 with torch.no_grad():
                     for value, saved in tensors:
@@ -299,4 +301,6 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                         parameter.grad = reference
                         if reference is not None:
                             reference.copy_(saved)
+            except BaseException as restore_error:
+                error.add_note(f"Preparation state restoration failed: {restore_error}")
         raise
