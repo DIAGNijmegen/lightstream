@@ -156,6 +156,33 @@ def test_cuda_fp64_optimizer_retains_parameter(height, width):
     tx.install()
     x = torch.ones(1, 2, height, width, device="cuda", dtype=torch.float64)
     model.scale(x).sum().backward()
+    gradient = weight.grad
+    torch.testing.assert_close(gradient, torch.full_like(weight, height * width), rtol=1e-9, atol=1e-11)
     optimizer.step()
-    assert model.scale.weight is weight and weight.grad is not None
-    assert tx.restore().scale is original and original.weight is weight
+    torch.testing.assert_close(weight, torch.full_like(weight, 0.5 - 0.1 * height * width), rtol=1e-9, atol=1e-11)
+    assert tx.restore().scale is original and original.weight is weight and original.weight.grad is gradient
+
+
+@pytest.mark.cpu_safe
+def test_restore_recovers_missing_registration():
+    model = nn.Module()
+    model.a = LayerScale(2)
+    original = model.a
+    tx = InstallationTransaction(model, trace(call("a", "a")), {"a": object()})
+    tx.install()
+    del model.a
+    assert tx.restore().a is original
+
+
+@pytest.mark.cpu_safe
+def test_stale_trace_identity_is_rejected_before_mutation():
+    model = nn.Module()
+    model.a = LayerScale(2)
+    graph = nn.Module()
+    graph.a = model.a
+    stale = model.a
+    model.a = LayerScale(2)
+    tx = InstallationTransaction(model, SimpleNamespace(calls=(call("a", "a"),), graph=graph), {"a": object()})
+    with pytest.raises(ValueError, match="Stale traced module identity"):
+        tx.install()
+    assert model.a is not stale

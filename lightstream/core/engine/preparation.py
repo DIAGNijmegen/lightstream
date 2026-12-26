@@ -6,6 +6,10 @@ before any model registration is changed.
 """
 
 from torch import nn
+from torch.fx import Node
+
+from lightstream.core.outputs import _flatten_output_structure
+from lightstream.core.reducers.adapter import ReducerAdapter
 
 
 def _paths(root):
@@ -85,6 +89,14 @@ class InstallationTransaction:
         requirements = {}
         for call in self.trace.calls:
             layer_type = call.registration.streaming_layer
+            if call.kind == "call_module" and self.trace.graph is not None:
+                try:
+                    traced = self.trace.graph.get_submodule(call.target)
+                except AttributeError as error:
+                    raise ValueError(f"Stale traced module path {call.target!r}") from error
+                actual = by_path.get(call.target)
+                if traced is not actual and not (call.target == "root" and traced is self.original):
+                    raise ValueError(f"Stale traced module identity at {call.target!r}")
             if call.kind != "call_module" or layer_type is None:
                 continue
             path = call.target
@@ -128,10 +140,10 @@ class InstallationTransaction:
                     self.root = replacement
                 else:
                     parent, name = _parent(self.original, path)
-                    changes.append((parent, name, module))
+                    changes.append((parent, name, module, replacement))
                     parent._modules[name] = replacement
         except BaseException:
-            for parent, name, module in reversed(changes):
+            for parent, name, module, _ in reversed(changes):
                 parent._modules[name] = module
             self.root = self.original
             _recover(snapshots)
@@ -141,13 +153,36 @@ class InstallationTransaction:
         self._installed = True
         return self.root
 
+    def bindings_for_outputs(self):
+        """Return public output paths, adapters and ordered payload bindings.
+
+        Dense outputs have no adapter. Repeated head identifiers remain
+        repeated; groups refer to the public order, not registration order.
+        """
+        if not self._installed:
+            raise RuntimeError("layers are not installed")
+        output = next(node for node in self.trace.graph.graph.nodes if node.op == "output")
+        leaves, _, public_paths = _flatten_output_structure(output.args[0], include_paths=True, leaf_type=Node)
+        if len(leaves) != len(self.trace.head_groups):
+            raise ValueError("trace output groups do not match public outputs")
+        records = []
+        for leaf, path, group in zip(leaves, public_paths, self.trace.head_groups):
+            adapter = None
+            if leaf.op == "call_module":
+                target = str(leaf.target)
+                candidate = self.root if target == "root" and self.root is not self.original else self.root.get_submodule(target)
+                if isinstance(candidate, ReducerAdapter):
+                    adapter = candidate
+            records.append((path, adapter, tuple(self.trace.heads[index] for index in group),
+                            tuple(self.trace.paths[index] for index in group)))
+        return tuple(records)
+
     def restore(self):
         """Restore original registrations and retain current specialized state."""
         if not self._installed:
             raise RuntimeError("layers are not installed")
         replacements = {}
-        for parent, name, original in self._changes:
-            replacement = parent._modules[name]
+        for parent, name, original, replacement in self._changes:
             replacements[id(replacement)] = (replacement, original)
         if self.root is not self.original:
             replacements[id(self.root)] = (self.root, self.original)
@@ -159,7 +194,7 @@ class InstallationTransaction:
             _recover(self._snapshots)
             raise
         finally:
-            for parent, name, original in reversed(self._changes):
+            for parent, name, original, _ in reversed(self._changes):
                 parent._modules[name] = original
             self.root = self.original
             self._changes = []
