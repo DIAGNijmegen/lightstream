@@ -8,7 +8,18 @@ from lightstream.core.analytical_geometry.operators.base import (
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
-from lightstream.core.analytical_geometry.rules import pair
+
+
+def _parameter_pair(context, name, value, minimum):
+    """Validate two integer spatial values before window arithmetic."""
+    values = (value, value) if type(value) is int else value
+    if (not isinstance(values, (tuple, list)) or len(values) != 2
+            or any(type(item) is not int or item < minimum for item in values)):
+        raise UnsupportedGeometryError(
+            context.target, context.call_id, f"invalid pooling {name}: {value!r}",
+            f"provide an integer or height-width pair with values at least {minimum}",
+        )
+    return tuple(values)
 
 
 class PoolingGeometry(GeometryOperator):
@@ -52,15 +63,29 @@ class PoolingGeometry(GeometryOperator):
             raise UnsupportedGeometryError(context.target, context.call_id,
                                            "max pooling indices are unsupported",
                                            "disable return_indices")
-        return tuple(map(pair, (module.kernel_size,
-                                module.stride if module.stride is not None else module.kernel_size,
-                                module.padding,
-                                module.dilation if self.mode == "max" else 1)))
+        kernel = _parameter_pair(context, "kernel_size", module.kernel_size, 1)
+        stride = _parameter_pair(context, "stride", kernel if module.stride is None else module.stride, 1)
+        padding = _parameter_pair(context, "padding", module.padding, 0)
+        dilation = _parameter_pair(context, "dilation", module.dilation if self.mode == "max" else 1, 1)
+        if any(pad > size // 2 for pad, size in zip(padding, kernel)):
+            raise UnsupportedGeometryError(
+                context.target, context.call_id, "pooling padding exceeds half the kernel size",
+                "reduce padding on each spatial axis",
+            )
+        return kernel, stride, padding, dilation
 
     def forward(self, context):
         source = self._input(context).grid
         kernel, stride, padding, dilation = self._parameters(context)
         output = window_geometry(source, kernel, stride, padding, dilation, source.channels)
+        if (output.height <= 0 or output.width <= 0
+                or output.lost.top + output.lost.bottom >= output.height
+                or output.lost.left + output.lost.right >= output.width):
+            raise UnsupportedGeometryError(
+                context.target, context.call_id,
+                f"pooling output grid {output.height}x{output.width} has no valid interior; loss {output.lost}",
+                "increase the tile size or adjust the pooling window and padding",
+            )
         return ForwardGeometry(output, (kernel, stride, padding, dilation), output.stride)
 
     def backward(self, context, forward, output_lost):

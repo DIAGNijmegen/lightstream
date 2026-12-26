@@ -44,6 +44,7 @@ def test_max_dilation_and_explicit_stride():
     call = context(kernel_size=3, stride=2, padding=1, dilation=2)
     result = provider.forward(call)
     assert (result.output.height, result.output.width) == (4, 5)
+    assert result.output.lost == Lost(1, 1, 1, 1)
     assert provider.output_size(((9, 11),), result.size_metadata) == (4, 5)
     assert provider.backward(call, result, Lost(1, 1, 1, 1)).dependencies[0].lost == Lost(1, 1, 1, 1)
 
@@ -62,3 +63,27 @@ def test_rejects_non_nchw_grid():
     call = replace(call, operands=(replace(binding, grid=replace(binding.grid, layout="NHWC")),))
     with pytest.raises(UnsupportedGeometryError, match="NCHW"):
         PoolingGeometry("average").forward(call)
+
+
+@pytest.mark.parametrize("name", ["kernel_size", "stride", "padding", "dilation"])
+def test_rejects_malformed_window_parameters(name):
+    invalid = [(2,), (2, 3, 4), -1, 1.5, True, (2, False)]
+    if name != "padding":
+        invalid.append(0)
+    for value in invalid:
+        with pytest.raises(UnsupportedGeometryError, match="pool_1.*invalid pooling"):
+            PoolingGeometry("max").forward(context(**{name: value}))
+
+
+def test_padding_cannot_exceed_half_kernel():
+    with pytest.raises(UnsupportedGeometryError, match="pool_1.*padding exceeds"):
+        PoolingGeometry("average").forward(context(kernel_size=3, padding=2))
+
+
+def test_empty_interior_reports_grid_and_loss():
+    call = context(kernel_size=3, stride=1, padding=1)
+    binding = call.operands[0]
+    source = replace(binding.grid, height=2, width=2)
+    call = replace(call, operands=(replace(binding, grid=source),))
+    with pytest.raises(UnsupportedGeometryError, match="pool_1.*2x2.*loss"):
+        PoolingGeometry("max").forward(call)
