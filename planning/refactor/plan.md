@@ -11,7 +11,7 @@ Lightstream should let a reader follow a model from PyTorch to streamed predicti
 - Preserve supported public imports, model factories, Lightning integration, output structures, masks, reducers and existing multi-input and multi-output behavior. Keep the existing examples usable for manual checks.
 - Rebuild the test suite around observable results. Document each test in plain language. Deliver complete MkDocs documentation alongside the refactor.
 - Leave native replacements for specialized layers, independently tiled input images, functional execution rewriting and the interactive playground for future work.
-- Stephan owns setup, all test execution, examples, builds, profiling and historical tiling comparisons. Agents write tests and perform static review. Follow the [owner checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](orchestration.md#owner-checkpoints-and-regression-handling). Pending runs never gate implementation, cleanup, integration or final approval. Do not add benchmark infrastructure, fixed percentage gates or old-versus-new comparison scripts.
+- Except for [authorized Sol listener groups](interactive-gpu.md), Stephan owns setup, test execution, examples, builds, profiling and historical tiling comparisons. Agents write tests and perform static review. Follow the [owner checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](orchestration.md#owner-checkpoints-and-regression-handling). Pending runs never gate implementation, cleanup, integration or final approval. Do not add benchmark infrastructure, fixed percentage gates or old-versus-new comparison scripts.
 
 **Correctness takes priority.** Reject unsupported spatial behavior with the operator, call site, failed assumption and remedy. Never silently measure geometry, guess a rule from tensor shape or reuse an unverified cache.
 
@@ -261,6 +261,8 @@ Remove the six engine mixins. Keep `StreamingEngine` as the public `torch.nn.Mod
 
 ## 8. Rebuild the test suite
 
+Prefer FP64 CUDA for numerical correctness wherever supported. Preserve lower-precision production checks separately. Use [multi-size fixtures and failure diagnostics](../../tests/README.md#fp64-verification) and the [bounded v2 listener policy](interactive-gpu.md). The latter is the sole execution exception to Stephan's manual role, only after an explicit session handoff. Deferred NATTEN comparisons stay outside automated groups.
+
 Start from the [plain-language inventory](test-inventory.md) of 267 test functions across 37 files. For every check record its purpose, expected result, replacement location and reason to keep, replace, merge or retire it. Maintain a reader-facing guide in `tests/README.md` alongside the suite and link it from the MkDocs testing guide. Include the CPU or GPU requirement, how to run each group and what a failure means. Update the guide whenever tests move. Preserve useful regression cases through migration. Replace measurement-specific and implementation-coupled tests once their observable guarantees are covered. Keep scripts for manual exploration in examples.
 
 | Test area | Evidence of success |
@@ -278,7 +280,7 @@ Start from the [plain-language inventory](test-inventory.md) of 267 test functio
 
 Include small CNN, residual, ConvNeXt, segmentation, neighborhood attention, reducer and structured-output cases where supported. Preserve the mixed-stride case with coarse features, upsampled detail and a pooled prediction, with and without a mask. Compare every head, the input gradient and encoder gradients. Test supported compilation and mixed precision separately where required.
 
-**Execution policy.** Target a default suite of CPU-safe non-model checks only. All neural network execution, including reference models, equivalence checks and NATTEN, requires explicit GPU selection with no CPU fallback. Preserve numerical coverage. Document actual selectors and gaps in [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md). Until safe selection is established, avoid unrestricted pytest. Stephan alone runs collection and tests. These instructions supersede earlier ticket examples.
+**Execution policy.** Target a default suite of CPU-safe non-model checks only. All neural network execution, including reference models, equivalence checks and NATTEN, requires explicit GPU selection with no CPU fallback. Preserve numerical coverage. Document actual selectors and gaps in [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md). Until safe selection is established, avoid unrestricted pytest. Only the explicitly authorized [v2 listener](interactive-gpu.md) is exempt from owner-only execution. These instructions supersede earlier ticket examples.
 
 Update `pytest.ini` and `.github/workflows/run_test.yaml` together with file moves. The existing production NATTEN job selects a single file by path. Keep real-backend verification available as a manual option outside required PR checks. When explicitly invoked, diagnose missing prerequisites and empty selections. Keep CPU stand-ins clearly separate. Report skips and unavailable environments honestly.
 

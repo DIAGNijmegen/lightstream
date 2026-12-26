@@ -22,7 +22,9 @@ Open the relevant guides. They work as plain Markdown for other clients.
 
 ## Review expectations
 
-The only execution exception is [interactive GPU verification](planning/refactor/interactive-gpu.md). It overrides the manual-only rules solely for Sol after Stephan explicitly designates a live listener. Only the two approved CUDA FP64 cases may run. No NATTEN, other workers, new allocations or CPU model execution.
+The only execution exception is [interactive GPU verification](planning/refactor/interactive-gpu.md). After a fresh v2 handoff, Sol alone may send one relevant allowlisted group to Stephan's listener. No NATTEN, worker access, new allocations or CPU model execution. Never poll, blindly retry, or widen a selector. A v1 handoff grants no v2 access.
+
+Prefer FP64 CUDA equivalence for every supported network and module. Cover multiple valid tiles, near-tile and irregular images, shifted seams and dimensions at least twice the tile. Use [the numerical guide](tests/README.md#fp64-verification) for bounded diagnosis. Never excuse a mismatch solely because the error is small.
 
 Sol owns [MANUAL_CHECKS.md](MANUAL_CHECKS.md). Workers report changes to owner checks. Follow the [guide maintenance rule](planning/refactor/orchestration.md#keeping-manual-checks-current) before integration.
 
@@ -31,5 +33,5 @@ Follow the [owner checkpoint schedule](MANUAL_CHECKS.md#when-to-check-the-refact
 - Keep supported APIs, specialized autograd, optimizer bindings and examples working. Preserve analytical formulas. No silent measured fallback, benchmark infrastructure or interactive playground.
 - Use four spaces, descriptive names, explicit imports and NumPy-style docstrings. Explain units, ownership and non-obvious constraints.
 - Include focused tests and reader-facing guidance with each change. Track displaced checks. Never relax tolerances or remove a failing test to get a green run.
-- Sol, Terra and reviewers write tests and review source and diffs only. Stephan runs all tests, builds, compilation, examples, benchmarks and runtime checks. Do not collect tests or execute project code. Never run neural networks on CPU, especially NATTEN. Avoid indirect launches through CI. Follow the [execution policy](planning/refactor/orchestration.md#execution-policy) even when older cards or skills request runs.
+- Outside the Sol listener exception above, agents write tests and review source and diffs only. Stephan runs all tests, builds, compilation, examples, benchmarks and runtime checks. Do not collect tests or execute project code. Never run neural networks on CPU, especially NATTEN. Avoid indirect launches through CI. Follow the [execution policy](planning/refactor/orchestration.md#execution-policy) even when older cards or skills request runs.
 - Report changed behavior, paths, static review, proposed owner commands, expected outcomes and risks. Mark unrun checks explicitly. Pending owner verification never blocks implementation, integration or follow-up work.

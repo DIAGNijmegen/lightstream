@@ -4,7 +4,15 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 
 ## Which checks should I run?
 
-For optional Sol-managed FP64 smoke checks, follow [interactive GPU setup](planning/refactor/interactive-gpu.md). This requires your own running allocation and explicit handoff. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+For optional Sol-managed checks follow [interactive GPU setup and limits](planning/refactor/interactive-gpu.md). Restart the listener once for v2 and explicitly hand it to Sol. Check [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) for SHA, group and outcome before repeating any checks. The fixed groups cover small CUDA FP64 fixtures and non-model diagnostics. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+
+For manual multi-size comparisons on a configured GPU, do the section 3 preflight first. Run only if that group is missing or a new revision needs confirmation. These commands exercise the matrix separately from the listener.
+
+```sh
+python -m pytest -ra -m cuda --maxfail=3 tests/equivalence/test_tile_matrix.py
+```
+
+Expect 24 parametrized items covering 30 image and tile combinations across the three families. See [FP64 verification](tests/README.md#fp64-verification). A numerical failure remains open even when the probe suggests reduction order. Report the first failing case, exact revision and short diagnostic using section 6.
 
 | When | Section | Evidence |
 |---|---|---|
