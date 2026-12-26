@@ -42,3 +42,43 @@ def test_rectangular_minimum_and_incomparable_candidates():
         return size[0] >= 8 or size[1] >= 12
     with pytest.raises(ValueError, match="incompatible rectangular minima"):
         minimum_rectangular_tile(incomparable, (8, 12), (4, 3))
+
+def test_finalize_static_strided_plan_preserves_size_and_dependencies():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class StrideRule:
+        version = 1
+
+        def forward(self, context):
+            grid = context.resolve(context.args[0]).grid
+            return ForwardGeometry(replace(grid, height=grid.height // 2, width=grid.width // 3,
+                                           stride=(2, 3)), (2, 3), (2, 3))
+
+        def backward(self, context, forward, output_lost):
+            return BackwardGeometry((OperandDependency("image", Lost(0, 0, 0, 0)),))
+
+        def output_size(self, sizes, metadata):
+            return tuple(value // scale for value, scale in zip(sizes[0], metadata))
+
+    rule = StrideRule()
+    registration = OperatorRegistration("method", "stride", rule)
+    calls = (ForwardCall("out", "stride", (Operand("image"),), (), ("image",),
+                         None, registration),)
+    geometry = build_forward_plan(calls, "image", (8, 12), 1, ("out",), ("output",),
+                                  ("tensor",), ((0,),))
+    finished, input_bounds = finalize_plan(bind_forward_plan(geometry, calls), calls, (2, 3))
+    assert finished.output_size_transforms == geometry.output_size_transforms
+    assert finished.minimum_tile_size == (2, 3)
+    assert finished.required_input_alignment == (2, 3)
+    assert finished.safe_step == (8, 12)
+    metadata = dict(finished.calls[0].metadata)
+    assert metadata["dependency_loss"] == (0, 0, 0, 0)
+    assert metadata["operand_dependencies"] == (("image", (0, 0, 0, 0)),)
+    assert input_bounds == ("image", (0, 0, 0, 0))
+    assert all(offset % period == 0 for offset, period in zip(finished.safe_step, (2, 3)))
