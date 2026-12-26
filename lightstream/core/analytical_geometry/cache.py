@@ -7,8 +7,10 @@ from hashlib import sha256
 import torch
 
 from lightstream.core.geometry import Lost
+from .alignment import build_bounded_plan
+from .binding import bind_calls
 from .cache_fingerprint import analytical_fingerprint
-from .forward import bind_forward_plan
+from .forward import bind_forward_plan, build_forward_plan
 from .model_geometry import CallGeometry, ModelGeometry, _freeze_output_spec
 from .rules import Spatial, pair
 
@@ -141,6 +143,11 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     _pair(alignment, "alignment")
     _pair(minimum, "minimum")
     _pair(step, "safe step")
+    if any(value > limit for value, limit in zip(minimum, tile_size)):
+        raise ValueError("minimum exceeds tile size")
+    if any(value > ((size + unit - 1) // unit) * unit
+           for value, size, unit in zip(step, tile_size, alignment)):
+        raise ValueError("safe step exceeds aligned tile extent")
     if any(value % unit for value, unit in zip(step, alignment)):
         raise ValueError("safe step must be a multiple of alignment")
     if (type(dependency) is not tuple or len(dependency) != 2 or
@@ -148,9 +155,14 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
             len(dependency[1]) != 4 or
             any(type(x) is not int or x < 0 for x in dependency[1])):
         raise ValueError("invalid input dependency")
+    border = dependency[1]
+    if border[0] + border[2] >= tile_size[0] or border[1] + border[3] >= tile_size[1]:
+        raise ValueError("input dependency consumes tile")
     grids = {trace.image: input_grid}
     records = []
-    for entry, call in zip(entries, calls):
+    if len(transforms) != len(calls) + 1:
+        raise ValueError("invalid output transform count")
+    for entry, call, instruction in zip(entries, calls, transforms[1:]):
         if type(entry) is not tuple or len(entry) != 5:
             raise ValueError("invalid call geometry record")
         call_id, target, sources, output, metadata = entry
@@ -159,6 +171,25 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
         source_grids = tuple(_decode_grid(item) for item in sources)
         if len(source_grids) != len(call.input_ids) or any(name not in grids or _grid_data(grid) != _grid_data(grids[name]) for name, grid in zip(call.input_ids, source_grids)):
             raise ValueError(f"{call_id}: call input grids mismatch")
+        if any(type(item) is not tuple or len(item) != 2 or type(item[0]) is not str for item in metadata):
+            raise ValueError("invalid call metadata")
+        fields = dict(metadata)
+        if len(fields) != len(metadata) or set(fields) not in (
+                {"size_metadata", "alignment"},
+                {"size_metadata", "alignment", "dependency_loss", "operand_dependencies"}):
+            raise ValueError("invalid call metadata fields")
+        _pair(fields["alignment"], "call alignment")
+        if type(instruction) is not tuple or len(instruction) != 5 or repr(fields["size_metadata"]) != repr(instruction[4]):
+            raise ValueError("call size metadata mismatch")
+        if "dependency_loss" in fields:
+            loss, operands = fields["dependency_loss"], fields["operand_dependencies"]
+            if type(loss) is not tuple or len(loss) != 4 or any(type(x) is not int or x < 0 for x in loss):
+                raise ValueError("invalid call dependency")
+            if type(operands) is not tuple or tuple(item[0] for item in operands if type(item) is tuple and len(item) == 2) != call.input_ids:
+                raise ValueError("invalid operand dependencies")
+            for name, border in operands:
+                if type(border) is not tuple or len(border) != 4 or any(type(x) is not int or x < 0 for x in border):
+                    raise ValueError("invalid operand dependency borders")
         result = _decode_grid(output)
         grids[call_id] = result
         records.append(CallGeometry(call_id, target, source_grids, result, metadata))
@@ -175,17 +206,28 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     return bind_forward_plan(plan, calls)
 
 
-def encode_analytical_cache(trace, calls, plan, tile_size, channels, configuration=None):
-    """Encode a static plan and a freshly traced, explicit identity."""
+def encode_analytical_cache(trace, calls, tile_size, channels, configuration=None):
+    """Derive and encode a finalized plan from the freshly resolved trace."""
     calls = tuple(calls)
+    fresh_calls = bind_calls(trace)
     fingerprint = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
+    if repr(fingerprint) != repr(analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)):
+        raise ValueError("supplied calls do not match trace bindings")
+
+    def factory(size):
+        geometry = build_forward_plan(fresh_calls, trace.image, size, channels,
+                                      trace.heads, trace.paths, trace.output_spec,
+                                      trace.head_groups)
+        return bind_forward_plan(geometry, fresh_calls), fresh_calls
+
+    plan = build_bounded_plan(factory, tile_size, tile_size)
     payload = _plan_data(plan)
     try:
-        _decode_plan(payload, trace, calls, tile_size, channels)
+        _decode_plan(payload, trace, fresh_calls, tile_size, channels)
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error
     return {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
-            "plan": payload, "digest": _digest(payload)}
+            "plan": payload, "digest": _digest((ANALYTICAL_SCHEMA, fingerprint, payload))}
 
 
 def decode_analytical_cache(cache, trace, calls, tile_size, channels, configuration=None):
@@ -201,7 +243,7 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
         raise ValueError("invalid analytical fingerprint data") from error
     if repr(cache["fingerprint"]) != repr(expected):
         raise ValueError("analytical cache fingerprint mismatch")
-    if type(cache["digest"]) is not str or cache["digest"] != _digest(cache["plan"]):
+    if type(cache["digest"]) is not str or cache["digest"] != _digest((ANALYTICAL_SCHEMA, expected, cache["plan"])):
         raise ValueError("analytical cache plan digest mismatch")
     try:
         return _decode_plan(cache["plan"], trace, calls, tile_size, channels)
