@@ -58,7 +58,16 @@ DIAGNOSTICS = (
 FOCUSED = ("single", "near", "odd", "twice", "shifted")
 SIZES = FOCUSED + ("before", "at", "after")
 FAMILIES = ("conv", "residual", "mean")
+# Separate owner-approved metadata checks. Keep the existing 36-case
+# group unchanged and never accept a file or selector from the sender.
+PREPARATION = (
+    "tests/preparation/test_analytical_setup_cuda.py::test_analytical_setup_matches_independent_cuda_metadata[8-multi_output]",
+    "tests/preparation/test_analytical_setup_cuda.py::test_analytical_setup_matches_independent_cuda_metadata[8-fused_mask]",
+    "tests/preparation/test_analytical_setup_cuda.py::test_analytical_setup_matches_independent_cuda_metadata[12-multi_output]",
+    "tests/preparation/test_analytical_setup_cuda.py::test_analytical_setup_matches_independent_cuda_metadata[12-fused_mask]",
+)
 GROUPS = {
+    "preparation": Group(120, PREPARATION),
     "smoke": Group(30, SMOKE),
     "geometry": Group(120, GEOMETRY + DIAGNOSTICS),
     "layers": Group(120, matrix("conv", SIZES)),
