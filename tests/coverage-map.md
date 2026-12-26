@@ -60,6 +60,8 @@ T29 adds `tests/preparation/test_transaction_contract.py` and `tests/preparation
 
 T19 adds `tests/geometry/test_backward_plan_contract.py` and `tests/geometry/test_alignment_controls.py` for reverse dependencies and replay steps for rectangular grids. Existing assertions remain in place.
 
+T20 adds `tests/preparation/test_cache.py` and `tests/preparation/test_cache_fingerprint.py` for cache identity, rejection and rebinding without running a model. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
