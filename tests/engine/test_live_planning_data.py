@@ -1,6 +1,8 @@
 """Data-only checks for live tile planning; no model probes are required."""
 from types import SimpleNamespace
 
+import pytest
+
 from lightstream.core.engine.image_tile_plan import ImageTilePlan
 from lightstream.core.engine.planning import (
     compute_full_output_sizes,
@@ -9,6 +11,9 @@ from lightstream.core.engine.planning import (
     compute_valid_output_sizes,
 )
 from lightstream.core.geometry import Sides, tile_grid
+
+
+pytestmark = pytest.mark.cpu_safe
 
 
 def test_odd_rectangle_edge_snap_and_single_tile():

@@ -1,5 +1,7 @@
 """Check shared output traversal against native and FX model outputs."""
 
+import pytest
+
 import torch
 from torch import nn
 from torch.fx import Graph, GraphModule
@@ -12,6 +14,9 @@ from lightstream.core.outputs import (
     _unflatten_output_structure,
 )
 from lightstream.core.reducers import MeanReducer
+
+
+pytestmark = pytest.mark.cpu_safe
 
 
 def test_nested_output_round_trip_and_compatibility_aliases():

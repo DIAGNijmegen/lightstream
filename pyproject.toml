@@ -20,6 +20,15 @@ dependencies = [
 "Bug Tracker" = "https://github.com/DIAGNijmegen/lightstream/issues"
 
 [project.optional-dependencies]
+test = [
+    "pytest",
+    "numpy",
+    "PyYAML",
+    "torchvision",
+    "timm",
+    "lightning",
+]
+
 nat = [
     "torch==2.13.0",
     "natten @ git+https://github.com/SHI-Labs/NATTEN.git@0a6a3df544fe478e97bdd77e92fd3ec14cf43cff",

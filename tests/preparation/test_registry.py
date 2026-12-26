@@ -27,6 +27,9 @@ class Child(Base):
     pass
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 def test_exact_inherited_and_ambiguous():
     class Another(nn.Module):
         pass

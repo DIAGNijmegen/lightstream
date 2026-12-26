@@ -1,3 +1,5 @@
+import pytest
+
 from lightstream.core.layers import (
     ChannelLayerNorm,
     LayerScale,
@@ -31,6 +33,9 @@ CONCRETE_LAYER_MODULES = {
     "StreamingMerge": "lightstream.core.layers.merge",
     "StreamingUpsample2d": "lightstream.core.layers.upsample",
 }
+
+
+pytestmark = pytest.mark.cpu_safe
 
 
 def test_layers_package_exports_are_same_objects_as_concrete_modules():
