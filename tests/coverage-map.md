@@ -74,6 +74,8 @@ T23 adds `tests/preparation/test_analytical_setup.py` and `tests/engine/test_con
 
 T32 adds `tests/engine/test_forward_lifecycle.py` for session storage and restoration around forward and delayed replay. Existing assertions remain in place.
 
+T33 adds `tests/engine/test_replay_lifecycle.py` for gradient structure, replay order and cleanup after partial failure. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.

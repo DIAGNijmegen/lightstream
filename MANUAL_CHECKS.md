@@ -141,7 +141,7 @@ Expect 3 passes and no skips. The wrapper should round-trip with the same parame
 python -m pytest -ra -v -m cpu_safe tests/engine/test_output_assembly_data.py tests/reducers/test_reducer_spatial_memory.py::test_prepared_masks_are_shared_by_equivalent_heads
 ```
 
-Expect nine passes. Eight cases use tensors and stand-ins. One case checks mask identity without calling a network. An odd 9 × 13 image should assign each of the 24 replay entries once. The last 2 × 3 head starts at (2, 3). A missing or repeated 23 points to the shifted edge. Equivalent grids should share one prepared mask. Different grids need separate masks. Full reducer gradients and optimizer parity still need a GPU-only test in T33 and T39.
+Expect nine passes. Eight cases use tensors and stand-ins. One case checks mask identity without calling a network. An odd 9 × 13 image should assign each of the 24 replay entries once. The last 2 × 3 head starts at (2, 3). A missing or repeated 23 points to the shifted edge. Equivalent grids should share one prepared mask. Different grids need separate masks. See [backward replay on CUDA](#backward-replay-on-cuda) for mean gradients. T39 covers the wider reducer matrix.
 
 ### Callback order and cleanup
 
@@ -350,6 +350,14 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_forward_lifecycle.py
 
 Expect seven passes and six CUDA cases deselected. These controls use shapes and stand-ins. A rejected replay must preserve all four recorded starts. Closing the image must release reducer data even when head discovery fails. See [forward lifetime on CUDA](#forward-lifetime-on-cuda) for the real model.
 
+### Backward replay controls
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_replay_lifecycle.py
+```
+
+Expect seven passes and fourteen CUDA cases deselected. A hidden reducer input must keep its empty slot. Malformed structures and extents should fail before replay. Check that a failed reset still allows other cleanup callbacks to run.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -359,7 +367,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 384 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 391 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -438,6 +446,16 @@ LIGHTSTREAM_RUN_GLOO=1 python -m pytest -ra -v -m cuda tests/modules/test_stream
 ```
 
 Expect a single pass. Both workers should report output shape (1, 2, 16, 16) and rank zero should publish once. Keep this selector outside the laptop checks.
+
+### Backward replay on CUDA
+
+Run the section 3 preflight in the same GPU allocation first. Stop if CUDA is unavailable.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_replay_lifecycle.py
+```
+
+Expect 14 passes and zero skips. Compare FP64 outputs, input gradients and parameter gradients with untiled PyTorch for residual paths, mixed strides and bilinear resizing. On the 9 × 13 case with 6 × 8 tiles, only rows 6–7 and columns 10–11 should receive the final query gradient (zero-based). The mean gradient should be 1/24 throughout the top-left 8 × 12 region and zero elsewhere. Check for a missing edge, a second use of reducer statistics or a cleanup error hiding the original exception. Discard partial gradients after an interrupted pass.
 
 ### Forward lifetime on CUDA
 
