@@ -23,6 +23,8 @@ The specialized layer contract can be checked without a model forward: `python -
 
 See [tile ownership and mask placement](../MANUAL_CHECKS.md#tile-ownership-and-mask-placement) for mask validation, equivalent grids, mixed outputs and unique shifted-edge ownership. The original reducer mask sharing case now imports the declared state directly and is retained in its original location.
 
+See [callback order and cleanup](../MANUAL_CHECKS.md#callback-order-and-cleanup) for binding callbacks once, inference order, delayed replay and cleanup after nested failures.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
