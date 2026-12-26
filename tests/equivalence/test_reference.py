@@ -73,8 +73,19 @@ def test_model_copies_preserve_parameter_ties():
     assert first.first.weight is not second.first.weight
     assert first.first.weight is not model.first.weight
 
+
 def test_relative_tolerance_is_scaled_by_reference():
     reference = Result(torch.tensor([1.0]), None, {})
     actual = Result(torch.tensor([1.11]), None, {})
     with pytest.raises(AssertionError, match="output: mismatch"):
         assert_equivalent(reference, actual, rtol=0.1, atol=0, tile_shape=(1, 1, 1, 1))
+
+
+def test_root_convolution_gradients():
+    torch.manual_seed(12)
+    model = nn.Conv2d(3, 3, 3, padding=1).double()
+    image = torch.randn(1, 3, 13, 17, dtype=torch.float64)
+    tile_shape = (1, 3, 8, 8)
+    reference, actual = run_pair(model, image, torch.randn_like(image), tile_shape=tile_shape)
+    assert all(gradient is not None for gradient in actual.parameter_gradients.values())
+    assert_equivalent(reference, actual, rtol=1e-9, atol=1e-11, tile_shape=tile_shape)

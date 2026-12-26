@@ -29,6 +29,17 @@ def _copy_models(model, training):
             copy.deepcopy(model).cpu().train(training))
 
 
+def _snapshot(tensor):
+    return None if tensor is None else tensor.detach().clone()
+
+
+def _preflight(reference, actual, path, tile_shape):
+    try:
+        return list(_leaves(reference, actual, path))
+    except AssertionError as error:
+        raise AssertionError(f"{error}; tile_shape={tile_shape}") from error
+
+
 def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
     """Run independent full-image and tiled models on identical CPU data.
 
@@ -56,21 +67,25 @@ def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
     torch.manual_seed(seed)
     native_output = native(native_input)
     torch.autograd.backward(native_output, upstream.clone())
-    reference = Result(native_output.detach().clone(), native_input.grad.detach().clone() if native_input.grad is not None else None,
-                       {name: p.grad.detach().clone() if p.grad is not None else None
-                        for name, p in native.named_parameters()})
+    reference = Result(
+        _snapshot(native_output), _snapshot(native_input.grad),
+        {name: _snapshot(p.grad) for name, p in native.named_parameters()},
+    )
     engine = StreamingEngine(
         tiled, tile_shape=tile_shape, deterministic=True, saliency=True,
         copy_to_gpu=False, statistics_on_cpu=False, normalize_on_gpu=False,
     )
-    tiled.zero_grad(set_to_none=True)
+    installed = engine.stream_module
+    installed.train(training)
+    installed.zero_grad(set_to_none=True)
     torch.manual_seed(seed)
     tiled_output = engine(tiled_input)
-    list(_leaves(reference.output, tiled_output, "output"))
+    _preflight(reference.output, tiled_output, "output", tile_shape)
     engine.backward(tiled_input, upstream.clone())
-    actual = Result(tiled_output.detach().clone(), tiled_input.grad.detach().clone() if tiled_input.grad is not None else None,
-                    {name: p.grad.detach().clone() if p.grad is not None else None
-                     for name, p in tiled.named_parameters()})
+    actual = Result(
+        _snapshot(tiled_output), _snapshot(tiled_input.grad),
+        {name: _snapshot(p.grad) for name, p in installed.named_parameters()},
+    )
     return reference, actual
 
 
@@ -108,10 +123,9 @@ def assert_equivalent(reference, actual, *, rtol, atol, tile_shape):
     """
     pairs = []
     for name in ("output", "input_gradient", "parameter_gradients"):
-        try:
-            pairs.extend(_leaves(getattr(reference, name), getattr(actual, name), name))
-        except AssertionError as error:
-            raise AssertionError(f"{error}; tile_shape={tile_shape}") from error
+        pairs.extend(_preflight(
+            getattr(reference, name), getattr(actual, name), name, tile_shape,
+        ))
     for path, left, right in pairs:
         if left is None:
             continue
