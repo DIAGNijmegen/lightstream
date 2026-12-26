@@ -6,7 +6,6 @@ import torch
 from torch import nn
 
 from lightstream import prepare_streaming
-from lightstream.core.engine.model_configuration import ModelConfigurationMixin
 from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
@@ -33,19 +32,38 @@ def test_direct_engine_forward_backward_matches_reference(tmp_path, monkeypatch)
     torch.testing.assert_close(model[0].weight.grad, reference[0].weight.grad)
 
 
+@pytest.mark.cpu_safe
 def test_geometry_fingerprint_regenerates_changed_kernel(tmp_path, monkeypatch):
+    """Only a genuinely new window should request analytical generation."""
+    from lightstream._tile_cache_store import TileCacheStore
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("tensor probe during geometry preparation")
+
+    monkeypatch.setattr(StreamingEngine, "_measure_geometry", forbidden, raising=False)
+    monkeypatch.setattr(StreamingEngine, "_capture_public_output_spec", forbidden, raising=False)
+    monkeypatch.setattr(nn.Conv2d, "forward", forbidden)
     path = tmp_path / "geometry.pt"
-    prepare_streaming(backbone(3), tile_size=8, tile_cache_path=path, verbose=False)
-    original = ModelConfigurationMixin._measure_geometry
-    measured = []
-    def count(engine):
-        measured.append(True)
-        return original(engine)
-    monkeypatch.setattr(ModelConfigurationMixin, "_measure_geometry", count)
-    prepare_streaming(backbone(3), tile_size=8, tile_cache_path=path, verbose=False)
-    assert measured == []
-    prepare_streaming(backbone(1), tile_size=8, tile_cache_path=path, verbose=False)
-    assert measured == [True]
+    generated = []
+
+    def prepare(kernel):
+        return prepare_streaming(
+            backbone(kernel), tile_size=8, tile_cache_path=path, verbose=False,
+            before_streaming_init_callbacks=[lambda model: generated.append(model[0].kernel_size)],
+        )
+
+    cold = prepare(3)
+    assert generated == [(3, 3)]
+    before = path.read_bytes()
+    warm = prepare(3)
+    assert warm.analytical_cache == cold.analytical_cache
+    assert path.read_bytes() == before and generated == [(3, 3)]
+    stale = prepare(1)
+    assert generated == [(3, 3), (1, 1)]
+    assert stale.analytical_cache["fingerprint"] != cold.analytical_cache["fingerprint"]
+    assert stale.analytical_plan.geometry.safe_step == (8, 8)
+    assert cold.analytical_plan.geometry.safe_step == (6, 6)
+    assert TileCacheStore(path, {}).load_analytical() == stale.get_tile_cache()
 
 
 def test_direct_engine_checkpoint_and_lightning_engine_factory(tmp_path):
