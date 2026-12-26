@@ -107,3 +107,60 @@ def test_unsupported_trace_fails_without_install(monkeypatch):
     monkeypatch.setattr(StreamingEngine, "from_analytical", forbidden, raising=False)
     with pytest.raises(ValueError, match="Unsupported FX node"):
         _prepare_analytical(model, 4)
+
+
+def test_callback_state_restored_before_after_and_on_callback_failure(monkeypatch):
+    import torch
+    model = SymbolicOnly()
+    model.register_buffer("marker", torch.tensor([3.0]))
+    observed = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    def before(module):
+        module.marker.fill_(9)
+    def after(module):
+        observed.append(module.marker.item())
+    _prepare_analytical(model, 4, constructor_options={
+        "before_streaming_init_callbacks": [before], "after_streaming_init_callbacks": [after]})
+    assert observed == [3.0]
+    def fail(module):
+        module.marker.fill_(8)
+        raise RuntimeError("callback failure")
+    with pytest.raises(RuntimeError, match="callback failure"):
+        _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [fail]})
+    assert model.marker.item() == 3.0
+
+
+def test_publish_failure_restores_engine_and_never_retries(monkeypatch, tmp_path):
+    from lightstream._tile_cache_store import TileCacheStore
+    events = []
+    class Engine:
+        def restore_analytical(self):
+            events.append("restore")
+    def install(cls, model, tile, trace, bound, cache, **options):
+        events.append("install")
+        return Engine()
+    def fail(self, cache):
+        raise OSError("publication failed")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    monkeypatch.setattr(TileCacheStore, "save_analytical", fail)
+    with pytest.raises(OSError, match="publication failed"):
+        _prepare_analytical(SymbolicOnly(), 4, tmp_path / "plan")
+    assert events == ["install", "restore"]
+
+
+def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
+    from lightstream.core.defaults import production_registry
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
+    with pytest.raises(ValueError, match="add_keep_modules"):
+        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
