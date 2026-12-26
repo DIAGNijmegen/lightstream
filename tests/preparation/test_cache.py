@@ -58,3 +58,23 @@ def test_provider_version_and_unverifiable_configuration_rejected():
     trace, calls, _ = fixture()
     with pytest.raises(ValueError, match="unverifiable"):
         analytical_fingerprint(trace, calls, (8, 10), 3, lambda call: object())
+
+def test_cache_rejects_corruption_types_and_recomputed_malformed_plan():
+    from lightstream.core.analytical_geometry.cache import _digest
+    trace, calls, plan = fixture()
+    cache = encode_analytical_cache(trace, calls, plan, (8, 10), 3, config)
+    changed = dict(cache, plan=cache["plan"][:-1] + (("image", (0, 0, 0, 1)),))
+    with pytest.raises(ValueError, match="digest"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    malformed = list(cache["plan"])
+    malformed[1] = ((True,) + malformed[1][0][1:],)
+    malformed = tuple(malformed)
+    changed = dict(cache, plan=malformed, digest=_digest(malformed))
+    with pytest.raises(ValueError, match="grid dimensions"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    changed = dict(cache, plan=list(cache["plan"]))
+    with pytest.raises(ValueError, match="immutable data"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    changed = dict(cache, schema=True)
+    with pytest.raises(ValueError, match="schema"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)

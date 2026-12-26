@@ -42,62 +42,41 @@ def apply_forward_geometry(measured_cache, result):
     return cache
 
 
-# Analytical schema is independent of the legacy measured-cache adapter above.
-# Callers must trace on every load and provide a fingerprint for each call's
-# configuration; unresolved objects are never accepted as cache data.
+# Analytical plans contain only primitive immutable data. The digest detects
+# accidental corruption; it does not authenticate a cache from an adversary.
+from hashlib import sha256
+
+from lightstream.core.geometry import Lost
+from .cache_fingerprint import analytical_fingerprint
+from .forward import bind_forward_plan
+from .model_geometry import CallGeometry, ModelGeometry
+from .rules import Spatial
+
 ANALYTICAL_SCHEMA = 1
 
 
-def _data(value, active=None):
-    """Normalize finite primitive trees into tagged, unambiguous JSON data."""
-    import math
-    from .operators.base import Operand
-
+def _check_data(value, active=None):
+    """Reject live objects, mutable containers, cycles and non-finite floats."""
     if value is None or type(value) in (bool, int, str):
-        return value
-    if type(value) is float:
-        if not math.isfinite(value):
-            raise ValueError("non-finite cache data")
-        return value
-    if isinstance(value, Operand):
-        return {"operand": value.binding_id}
+        return
+    if type(value) is float and math.isfinite(value):
+        return
+    if type(value) is not tuple:
+        raise ValueError("analytical plan must contain only immutable data")
     active = set() if active is None else active
-    if type(value) in (tuple, list, dict):
-        if id(value) in active:
-            raise ValueError("cyclic cache data")
-        active.add(id(value))
-        try:
-            if type(value) is dict:
-                if any(type(key) is not str for key in value):
-                    raise ValueError("cache mapping keys must be strings")
-                return {"dict": [[key, _data(value[key], active)] for key in sorted(value)]}
-            return {"tuple" if type(value) is tuple else "list": [_data(item, active) for item in value]}
-        finally:
-            active.remove(id(value))
-    raise ValueError(f"unverifiable cache data: {type(value).__qualname__}")
+    if id(value) in active:
+        raise ValueError("cyclic analytical plan data")
+    active.add(id(value))
+    try:
+        for item in value:
+            _check_data(item, active)
+    finally:
+        active.remove(id(value))
 
 
-def analytical_fingerprint(trace, calls, tile_size, channels, configuration):
-    """Build a data-only identity for a freshly resolved symbolic trace.
-
-    ``configuration(call)`` must return all geometry-relevant configuration
-    and provider state as primitive data. It must reject anything it cannot
-    verify. Ordinary weights must not be included unless geometry uses them.
-    """
-    calls = tuple(calls)
-    versions = []
-    for call in trace.calls:
-        identity = call.registration.cache_identity
-        if identity[3] is None or type(identity[3]) not in (int, str):
-            raise ValueError(f"{call.call_id}: provider version required")
-        versions.append((call.call_id, identity))
-    graph = tuple((call.call_id, call.target, call.kind, call.args, call.kwargs)
-                  for call in trace.calls)
-    bound = tuple((call.call_id, call.target, call.args, call.kwargs,
-                   call.input_ids, configuration(call)) for call in calls)
-    return _data((ANALYTICAL_SCHEMA, tile_size, channels, graph, tuple(versions),
-                  bound, trace.image, trace.mask, trace.heads, trace.paths,
-                  trace.output_spec, trace.head_groups))
+def _digest(value):
+    _check_data(value)
+    return sha256(repr(value).encode("utf-8")).hexdigest()
 
 
 def _grid_data(grid):
@@ -116,48 +95,95 @@ def _plan_data(plan):
             plan.input_dependency)
 
 
-def _unpack(value):
-    """Decode only the tagged primitive language; reject malformed values."""
-    if value is None or type(value) in (bool, int, str):
-        return value
-    if type(value) is float:
-        import math
-        if math.isfinite(value):
-            return value
-    if type(value) is dict and set(value) == {"tuple"} and type(value["tuple"]) is list:
-        return tuple(_unpack(item) for item in value["tuple"])
-    raise ValueError("invalid analytical plan data")
+def _pair(value, name):
+    if type(value) is not tuple or len(value) != 2 or any(type(x) is not int or x <= 0 for x in value):
+        raise ValueError(f"{name} must be a positive integer pair")
 
 
-def encode_analytical_cache(trace, calls, plan, tile_size, channels, configuration):
+def _decode_grid(data):
+    if type(data) is not tuple or len(data) != 8:
+        raise ValueError("invalid grid record")
+    height, width, channels, stride, origin, lost, layout, resampled = data
+    if any(type(x) is not int or x <= 0 for x in (height, width, channels)):
+        raise ValueError("invalid grid dimensions")
+    _pair(stride, "stride")
+    if type(origin) is not tuple or len(origin) != 2 or any(type(x) is not int for x in origin):
+        raise ValueError("invalid grid origin")
+    if type(lost) is not tuple or len(lost) != 4 or any(type(x) is not int or x < 0 for x in lost):
+        raise ValueError("invalid grid borders")
+    if lost[0] + lost[2] >= height or lost[1] + lost[3] >= width:
+        raise ValueError("empty grid interior")
+    if type(layout) is not str or len(layout) != 4 or set(layout) != set("NCHW") or type(resampled) is not bool:
+        raise ValueError("invalid grid layout or resampling flag")
+    return Spatial(height, width, channels, stride, origin, Lost(*lost), layout, resampled)
+
+
+def _decode_plan(payload, trace, calls, tile_size, channels):
+    _check_data(payload)
+    if type(payload) is not tuple or len(payload) != 11:
+        raise ValueError("invalid analytical plan fields")
+    entries, inputs, outputs, paths, spec, groups, transforms, minimum, alignment, step, dependency = payload
+    if any(type(item) is not tuple for item in (entries, inputs, outputs, paths, spec, groups, transforms)):
+        raise ValueError("invalid analytical plan containers")
+    if len(inputs) != 1 or len(entries) != len(calls):
+        raise ValueError("analytical plan call or input count mismatch")
+    input_grid = _decode_grid(inputs[0])
+    if (input_grid.height, input_grid.width, input_grid.channels) != (*tile_size, channels):
+        raise ValueError("analytical plan input dimensions mismatch")
+    if paths != tuple(trace.paths) or groups != tuple(trace.head_groups) or spec != tuple(trace.output_spec):
+        raise ValueError("analytical plan output structure mismatch")
+    _pair(alignment, "alignment")
+    for value, name in ((minimum, "minimum"), (step, "safe step")):
+        if value is not None:
+            _pair(value, name)
+    if dependency is not None and (type(dependency) is not tuple or len(dependency) != 2 or dependency[0] != trace.image or type(dependency[1]) is not tuple or len(dependency[1]) != 4 or any(type(x) is not int or x < 0 for x in dependency[1])):
+        raise ValueError("invalid input dependency")
+    grids = {trace.image: input_grid}
+    records = []
+    for entry, call in zip(entries, calls):
+        if type(entry) is not tuple or len(entry) != 5:
+            raise ValueError("invalid call geometry record")
+        call_id, target, sources, output, metadata = entry
+        if (call_id, target) != (call.call_id, call.target) or type(sources) is not tuple or type(metadata) is not tuple:
+            raise ValueError("call geometry identity mismatch")
+        source_grids = tuple(_decode_grid(item) for item in sources)
+        if len(source_grids) != len(call.input_ids) or any(name not in grids or _grid_data(grid) != _grid_data(grids[name]) for name, grid in zip(call.input_ids, source_grids)):
+            raise ValueError(f"{call_id}: call input grids mismatch")
+        result = _decode_grid(output)
+        grids[call_id] = result
+        records.append(CallGeometry(call_id, target, source_grids, result, metadata))
+    decoded_outputs = tuple(_decode_grid(item) for item in outputs)
+    if len(decoded_outputs) != len(trace.heads) or any(name not in grids or _grid_data(grid) != _grid_data(grids[name]) for name, grid in zip(trace.heads, decoded_outputs)):
+        raise ValueError("output grids mismatch")
+    if tuple(index for group in groups for index in group) != tuple(range(len(outputs))) or any(not group for group in groups):
+        raise ValueError("invalid reducer groups")
+    if not transforms or transforms[0] != (trace.image, tuple(trace.heads)):
+        raise ValueError("invalid output transform header")
+    plan = ModelGeometry(tuple(records), (input_grid,), decoded_outputs, paths, spec, groups,
+                         transforms, minimum, alignment, step, dependency)
+    return bind_forward_plan(plan, calls)
+
+
+def encode_analytical_cache(trace, calls, plan, tile_size, channels, configuration=None):
     """Encode a static plan and a freshly traced, explicit identity."""
-    return {"schema": ANALYTICAL_SCHEMA,
-            "fingerprint": analytical_fingerprint(trace, calls, tile_size, channels, configuration),
-            "plan": _data(_plan_data(plan))}
+    calls = tuple(calls)
+    fingerprint = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
+    payload = _plan_data(plan)
+    _decode_plan(payload, trace, calls, tile_size, channels)
+    return {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
+            "plan": payload, "digest": _digest(payload)}
 
 
-def decode_analytical_cache(cache, trace, calls, tile_size, channels, configuration):
-    """Validate the schema and current trace, then rebind live size providers."""
-    import json
-    from .forward import bind_forward_plan
-    from .model_geometry import CallGeometry, ModelGeometry
-    from .rules import Spatial
-    from lightstream.core.geometry import Lost
-
-    if type(cache) is not dict or set(cache) != {"schema", "fingerprint", "plan"} or type(cache["schema"]) is not int or cache["schema"] != ANALYTICAL_SCHEMA:
+def decode_analytical_cache(cache, trace, calls, tile_size, channels, configuration=None):
+    """Validate data and fresh graph bindings, then bind live size providers."""
+    if type(cache) is not dict or set(cache) != {"schema", "fingerprint", "plan", "digest"} or type(cache["schema"]) is not int or cache["schema"] != ANALYTICAL_SCHEMA:
         raise ValueError("invalid or stale analytical cache schema")
+    calls = tuple(calls)
     expected = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
-    if json.dumps(cache["fingerprint"], sort_keys=True, allow_nan=False) != json.dumps(expected, sort_keys=True, allow_nan=False):
+    _check_data(expected)
+    _check_data(cache["fingerprint"])
+    if repr(cache["fingerprint"]) != repr(expected):
         raise ValueError("analytical cache fingerprint mismatch")
-    try:
-        entries, inputs, outputs, paths, spec, groups, transforms, minimum, alignment, step, dependency = _unpack(cache["plan"])
-        def grid(data):
-            height, width, channels, stride, origin, lost, layout, resampled = data
-            return Spatial(height, width, channels, stride, origin, Lost(*lost), layout, resampled)
-        records = tuple(CallGeometry(call_id, target, tuple(grid(x) for x in sources), grid(output), metadata)
-                        for call_id, target, sources, output, metadata in entries)
-        plan = ModelGeometry(records, tuple(grid(x) for x in inputs), tuple(grid(x) for x in outputs),
-                             paths, spec, groups, transforms, minimum, alignment, step, dependency)
-        return bind_forward_plan(plan, calls)
-    except (TypeError, KeyError, IndexError, ValueError) as error:
-        raise ValueError(f"invalid analytical plan: {error}") from error
+    if type(cache["digest"]) is not str or cache["digest"] != _digest(cache["plan"]):
+        raise ValueError("analytical cache plan digest mismatch")
+    return _decode_plan(cache["plan"], trace, calls, tile_size, channels)
