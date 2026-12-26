@@ -1,0 +1,23 @@
+"type:tracking": {"color":"5319E7","description":"Work category for tracking"}
+"type:epic": {"color":"7057FF","description":"Work category for epic"}
+"type:refactor": {"color":"0366D6","description":"Work category for refactor"}
+"type:test": {"color":"0E8A16","description":"Work category for test"}
+"type:docs": {"color":"0075CA","description":"Work category for docs"}
+"type:cleanup": {"color":"D4C5F9","description":"Work category for cleanup"}
+"type:verification": {"color":"006B75","description":"Work category for verification"}
+"area:testing": {"color":"C2E0C6","description":"Primary responsibility for testing"}
+"area:engine": {"color":"BFDADC","description":"Primary responsibility for engine"}
+"area:registry": {"color":"D4C5F9","description":"Primary responsibility for registry"}
+"area:geometry": {"color":"BFD4F2","description":"Primary responsibility for geometry"}
+"area:cache": {"color":"FEF2C0","description":"Primary responsibility for cache"}
+"area:layers": {"color":"F9D0C4","description":"Primary responsibility for layers"}
+"area:docs": {"color":"C5DEF5","description":"Primary responsibility for docs"}
+"area:integration": {"color":"E99695","description":"Primary responsibility for integration"}
+"risk:low": {"color":"C2E0C6","description":"Bounded change with local effects"}
+"risk:medium": {"color":"FEF2C0","description":"Cross-component effect with focused verification"}
+"risk:high": {"color":"B60205","description":"Review correctness or compatibility risks independently"}
+"priority:P0": {"color":"B60205","description":"Unblocks foundational work or protects integration"}
+"priority:P1": {"color":"D93F0B","description":"Required implementation and verification"}
+"priority:P2": {"color":"FBCA04","description":"Follow-up improvement outside the critical path"}
+"needs:human-review": {"color":"E99695","description":"Needs explicit review before completion"}
+"needs:decision": {"color":"B60205","description":"Waiting for a scoped decision from the owner"}

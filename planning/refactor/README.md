@@ -1,0 +1,49 @@
+# Lightstream refactor handoff
+
+**Local proposal for review.** No GitHub IDs have been allocated. The approved technical plan covers the refactor. The work breakdown and dispatch rules below are proposals. The source baseline is `refactor` at `e17d3c7`. Use the latest integrated revision containing the handoff for assignments.
+
+| Review | What to check |
+|---|---|
+| [Approved specification](../../Lightstream_Refactor_Plan.md) · [Test inventory](../../Lightstream_Test_Inventory.md) | Technical scope and all 267 starting checks |
+| [Architecture](architecture.md) · [Decisions](decisions.md) | Boundaries that agents must preserve |
+| [Backlog by epic and wave](backlog.md) · [Tracking issue](issues/R00.md) | 10 epics, 49 tasks, 60 issues including the tracker |
+| [Dependency graph](dependencies.yaml) · [Label catalog](labels.yaml) | Parentage, direct blockers, colors and initial labels |
+| [Agent instructions](../../AGENTS.md) · [Orchestration](orchestration.md) | Assignment, review, evidence, escalation and restart |
+| [Publication checklist](publication.md) | Proposed GitHub configuration after separate approval |
+
+The two approved documents stay at the repository root so their existing links keep working. Their current copies must accompany this handoff in any reviewed commit or distribution. Keep the inventory as the baseline snapshot. The revised test guide will track moves.
+
+## Where to start after authorization
+
+| Initial candidate | Scope | Suggested order |
+|---|---|---|
+| [T01](issues/T01.md) | Test map and dispositions | First pair |
+| [T02](issues/T02.md) | CPU reference helper | First pair |
+| [T07](issues/T07.md) | Explicit registry | Next available slot |
+
+Three tasks have no prerequisite. The remaining 46 have at least one dependency. [T04](issues/T04.md) waits for the CPU reference check before redirecting production callers. Start with two workers and review their first changes before increasing concurrency. The scheduler should treat shared paths and reviewer availability separately from blocker edges.
+
+## Coverage of the approved plan
+
+| Specification | Accountable tasks |
+|---|---|
+| §§1–3 · Scope, compatibility and ownership | T01–T06 audit and separate shared behavior. T35 and T47 check surviving imports and examples. |
+| §§4–5 · Registry and analytical geometry | T07–T19 implement the contracts and mathematics. T36 tests them independently. |
+| §6 · Analytical preparation and cache | T20–T23 own persistence, probe removal and distributed activation. T37 covers the public API. |
+| §7 · Layers, installation and execution | T24–T35 move installation and both passes. T38–T40 verify models, reducers and layers. |
+| §8 · Test overhaul | T01–T03 establish the reference and CPU policy. T36–T41 reconcile the rebuilt suite with the baseline. |
+| §9 · Readability and full MkDocs site | Each change owns its docstrings and tests. T42–T46 integrate and verify the site. |
+| §§10–11 · Migration and handoff | T47 removes retired paths. T48 provides evidence. T49 records the owner decision. |
+
+## Suggested review sequence
+
+1. Read [T29](issues/T29.md) for installation, [T22](issues/T22.md) for analytical preparation and [T23](issues/T23.md) for activating it across public and distributed callers.
+2. Check [T40](issues/T40.md) and [T47](issues/T47.md). Cleanup relies on CPU regression coverage. [Stephan’s optional GPU checks](manual-gpu.md) sit outside the dependency graph and never block work or closure.
+3. Check [T46](issues/T46.md) for complete docs and [T49](issues/T49.md) for final owner review, independent of GPU testing.
+4. Review the [PR template](../../.github/pull_request_template.md), [task form](../../.github/ISSUE_TEMPLATE/refactor-task.yml) and [epic form](../../.github/ISSUE_TEMPLATE/refactor-epic.yml). They are local files only. The PR template affects the entire repository if adopted.
+
+## Check the package locally
+
+Run `python planning/refactor/validate.py` from the repository root with Python 3.10+ and PyYAML available. It reads local files only. It checks IDs, hierarchy, dependencies, labels, links, initial readiness and agreement between the manifest and issue cards. This does not run model tests.
+
+To revise the proposal, edit the issue body for scope, update relationships and labels in the manifest, and synchronize cards, backlog and summary counts. Validate again. Local IDs remain stable across edits.

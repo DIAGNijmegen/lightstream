@@ -1,0 +1,367 @@
+# Local identifiers only. Issues inherit this milestone. Each blocked_by list is an AND.
+repository: "DIAGNijmegen/lightstream"
+base_branch: "refactor"
+baseline: "e17d3c7"
+milestone: "Lightstream Core Refactor"
+root: "R00"
+issues:
+  R00:
+    title: "Lightstream Core Refactor"
+    file: issues/R00.md
+    parent: null
+    blocked_by: []
+    labels: ["type:tracking"]
+  E01:
+    title: "Establish the CPU reference and audit existing coverage"
+    file: issues/E01.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:testing"]
+  E02:
+    title: "Separate shared data and live tile planning"
+    file: issues/E02.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:engine"]
+  E03:
+    title: "Define extension contracts and built-in registration"
+    file: issues/E03.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:registry"]
+  E04:
+    title: "Migrate operator mathematics and FX analysis"
+    file: issues/E04.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:geometry"]
+  E05:
+    title: "Replace measured preparation with validated analytical caches"
+    file: issues/E05.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:cache"]
+  E06:
+    title: "Move specialized installation and restoration into layers"
+    file: issues/E06.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:layers"]
+  E07:
+    title: "Simplify the execution engine and replay"
+    file: issues/E07.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:engine"]
+  E08:
+    title: "Rebuild behavioral coverage and hardware selection"
+    file: issues/E08.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:testing"]
+  E09:
+    title: "Deliver the complete MkDocs site"
+    file: issues/E09.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:docs"]
+  E10:
+    title: "Retire legacy paths and verify integration"
+    file: issues/E10.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:integration"]
+  T01:
+    title: "Map current tests to behavioral guarantees"
+    file: issues/T01.md
+    parent: "E01"
+    blocked_by: []
+    labels: ["type:test","area:testing","risk:low","priority:P0"]
+  T02:
+    title: "Build an independent CPU equivalence helper"
+    file: issues/T02.md
+    parent: "E01"
+    blocked_by: []
+    labels: ["type:test","area:testing","risk:medium","priority:P0"]
+  T03:
+    title: "Separate default CPU checks from GPU selection"
+    file: issues/T03.md
+    parent: "E01"
+    blocked_by: ["T01"]
+    labels: ["type:test","area:testing","risk:medium","priority:P0"]
+  T04:
+    title: "Unify public output structure helpers"
+    file: issues/T04.md
+    parent: "E02"
+    blocked_by: ["T02"]
+    labels: ["type:refactor","area:engine","risk:medium","priority:P0"]
+  T05:
+    title: "Separate live tile planning from measurement"
+    file: issues/T05.md
+    parent: "E02"
+    blocked_by: ["T04"]
+    labels: ["type:refactor","area:engine","risk:medium","priority:P1"]
+  T06:
+    title: "Separate model geometry from image state"
+    file: issues/T06.md
+    parent: "E02"
+    blocked_by: ["T04"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P0"]
+  T07:
+    title: "Implement a small explicit operator registry"
+    file: issues/T07.md
+    parent: "E03"
+    blocked_by: []
+    labels: ["type:refactor","area:registry","risk:medium","priority:P0"]
+  T08:
+    title: "Define geometry contexts and results"
+    file: issues/T08.md
+    parent: "E03"
+    blocked_by: ["T06"]
+    labels: ["type:refactor","area:registry","risk:high","priority:P0","needs:human-review"]
+  T09:
+    title: "Assemble grouped defaults and external registration"
+    file: issues/T09.md
+    parent: "E03"
+    blocked_by: ["T10","T12","T13","T14","T15","T16","T24"]
+    labels: ["type:refactor","area:registry","risk:medium","priority:P1"]
+  T10:
+    title: "Share pointwise geometry with named validators"
+    file: issues/T10.md
+    parent: "E04"
+    blocked_by: ["T08"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T11:
+    title: "Extract shared window calculations"
+    file: issues/T11.md
+    parent: "E04"
+    blocked_by: ["T08"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T12:
+    title: "Implement convolution geometry"
+    file: issues/T12.md
+    parent: "E04"
+    blocked_by: ["T11"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T13:
+    title: "Implement pooling geometry"
+    file: issues/T13.md
+    parent: "E04"
+    blocked_by: ["T11"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T14:
+    title: "Implement interpolation geometry"
+    file: issues/T14.md
+    parent: "E04"
+    blocked_by: ["T08"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T15:
+    title: "Implement neighborhood attention geometry"
+    file: issues/T15.md
+    parent: "E04"
+    blocked_by: ["T08"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T16:
+    title: "Bind merge and layout operations"
+    file: issues/T16.md
+    parent: "E04"
+    blocked_by: ["T08"]
+    labels: ["type:refactor","area:geometry","risk:medium","priority:P1"]
+  T17:
+    title: "Trace models and resolve call sites once"
+    file: issues/T17.md
+    parent: "E04"
+    blocked_by: ["T07","T08"]
+    labels: ["type:refactor","area:geometry","risk:high","priority:P1"]
+  T18:
+    title: "Propagate geometry forward and evaluate image sizes"
+    file: issues/T18.md
+    parent: "E04"
+    blocked_by: ["T09","T17"]
+    labels: ["type:refactor","area:geometry","risk:high","priority:P1"]
+  T19:
+    title: "Propagate backward dependencies and finalize plans"
+    file: issues/T19.md
+    parent: "E04"
+    blocked_by: ["T18"]
+    labels: ["type:refactor","area:geometry","risk:high","priority:P0","needs:human-review"]
+  T20:
+    title: "Encode and validate analytical plans"
+    file: issues/T20.md
+    parent: "E05"
+    blocked_by: ["T19"]
+    labels: ["type:refactor","area:cache","risk:high","priority:P1"]
+  T21:
+    title: "Keep cache file storage atomic and schema independent"
+    file: issues/T21.md
+    parent: "E05"
+    blocked_by: ["T20"]
+    labels: ["type:refactor","area:cache","risk:medium","priority:P1"]
+  T22:
+    title: "Build probe-free analytical preparation"
+    file: issues/T22.md
+    parent: "E05"
+    blocked_by: ["T03","T21","T29","T30","T36"]
+    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:human-review"]
+  T23:
+    title: "Activate analytical preparation for public and distributed callers"
+    file: issues/T23.md
+    parent: "E05"
+    blocked_by: ["T22"]
+    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:human-review"]
+  T24:
+    title: "Define the specialized layer contract"
+    file: issues/T24.md
+    parent: "E06"
+    blocked_by: ["T06","T07"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P1"]
+  T25:
+    title: "Migrate convolution installation and restoration"
+    file: issues/T25.md
+    parent: "E06"
+    blocked_by: ["T24","T12"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P1"]
+  T26:
+    title: "Migrate upsampling installation and restoration"
+    file: issues/T26.md
+    parent: "E06"
+    blocked_by: ["T24","T14"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P1"]
+  T27:
+    title: "Migrate normalization and scaling installation"
+    file: issues/T27.md
+    parent: "E06"
+    blocked_by: ["T24","T10"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P1"]
+  T28:
+    title: "Migrate attention installation and restoration"
+    file: issues/T28.md
+    parent: "E06"
+    blocked_by: ["T24","T15"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P1"]
+  T29:
+    title: "Integrate transactional installation and reducer bindings"
+    file: issues/T29.md
+    parent: "E06"
+    blocked_by: ["T09","T17","T25","T26","T27","T28"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P0","needs:human-review"]
+  T30:
+    title: "Implement six optional callbacks and stable tile contexts"
+    file: issues/T30.md
+    parent: "E07"
+    blocked_by: ["T05","T24"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P1"]
+  T31:
+    title: "Consolidate output assembly and mask handling"
+    file: issues/T31.md
+    parent: "E07"
+    blocked_by: ["T05"]
+    labels: ["type:refactor","area:engine","risk:medium","priority:P1"]
+  T32:
+    title: "Move forward orchestration to explicit functions"
+    file: issues/T32.md
+    parent: "E07"
+    blocked_by: ["T23","T31"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P1"]
+  T33:
+    title: "Refactor replay and gradient ownership"
+    file: issues/T33.md
+    parent: "E07"
+    blocked_by: ["T32"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P1"]
+  T34:
+    title: "Preserve input saliency through replay"
+    file: issues/T34.md
+    parent: "E07"
+    blocked_by: ["T33"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P1"]
+  T35:
+    title: "Remove mixin inheritance and implicit engine imports"
+    file: issues/T35.md
+    parent: "E07"
+    blocked_by: ["T34"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P0","needs:human-review"]
+  T36:
+    title: "Rebuild mathematical and external extension tests"
+    file: issues/T36.md
+    parent: "E08"
+    blocked_by: ["T01","T20"]
+    labels: ["type:test","area:testing","risk:medium","priority:P1"]
+  T37:
+    title: "Rebuild public preparation and compatibility coverage"
+    file: issues/T37.md
+    parent: "E08"
+    blocked_by: ["T35"]
+    labels: ["type:test","area:testing","risk:medium","priority:P1"]
+  T38:
+    title: "Rebuild engine and model equivalence coverage"
+    file: issues/T38.md
+    parent: "E08"
+    blocked_by: ["T35"]
+    labels: ["type:test","area:testing","risk:medium","priority:P1"]
+  T39:
+    title: "Rebuild reducer and mask coverage"
+    file: issues/T39.md
+    parent: "E08"
+    blocked_by: ["T33"]
+    labels: ["type:test","area:testing","risk:medium","priority:P1"]
+  T40:
+    title: "Verify specialized layers on CPU and document optional GPU suites"
+    file: issues/T40.md
+    parent: "E08"
+    blocked_by: ["T35"]
+    labels: ["type:test","area:testing","risk:high","priority:P1"]
+  T41:
+    title: "Reconcile the test inventory and run guide"
+    file: issues/T41.md
+    parent: "E08"
+    blocked_by: ["T40","T47"]
+    labels: ["type:test","area:testing","risk:medium","priority:P1"]
+  T42:
+    title: "Explain streaming mathematics and the CNN walkthrough"
+    file: issues/T42.md
+    parent: "E09"
+    blocked_by: ["T33"]
+    labels: ["type:docs","area:docs","risk:low","priority:P1"]
+  T43:
+    title: "Document preparation, cache and extension APIs"
+    file: issues/T43.md
+    parent: "E09"
+    blocked_by: ["T33"]
+    labels: ["type:docs","area:docs","risk:low","priority:P1"]
+  T44:
+    title: "Document engine architecture and public API"
+    file: issues/T44.md
+    parent: "E09"
+    blocked_by: ["T35"]
+    labels: ["type:docs","area:docs","risk:low","priority:P1"]
+  T45:
+    title: "Refresh installation and model tutorials"
+    file: issues/T45.md
+    parent: "E09"
+    blocked_by: ["T35"]
+    labels: ["type:docs","area:docs","risk:low","priority:P1"]
+  T46:
+    title: "Integrate the full MkDocs site and testing guide"
+    file: issues/T46.md
+    parent: "E09"
+    blocked_by: ["T41","T42","T43","T44","T45"]
+    labels: ["type:docs","area:docs","risk:low","priority:P1"]
+  T47:
+    title: "Delete measured geometry and obsolete conversion dispatch"
+    file: issues/T47.md
+    parent: "E10"
+    blocked_by: ["T37","T38","T39"]
+    labels: ["type:cleanup","area:integration","risk:high","priority:P0","needs:human-review"]
+  T48:
+    title: "Verify the integrated branch and prepare release evidence"
+    file: issues/T48.md
+    parent: "E10"
+    blocked_by: ["T46"]
+    labels: ["type:verification","area:integration","risk:high","priority:P0","needs:human-review"]
+  T49:
+    title: "Review integration evidence and approve completion"
+    file: issues/T49.md
+    parent: "E10"
+    blocked_by: ["T48"]
+    labels: ["type:verification","area:integration","risk:high","priority:P1","needs:human-review"]

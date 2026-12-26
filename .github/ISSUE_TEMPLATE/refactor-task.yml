@@ -1,0 +1,30 @@
+name: Lightstream refactor task
+description: Define one independently verifiable change
+labels: ["type:refactor"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Intended outcome and specification section
+      description: Explain the observable improvement and link the relevant contract.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Owned paths, boundaries and compatibility
+      description: List affected paths, exclusions and shared interfaces.
+    validations:
+      required: true
+  - type: textarea
+    id: relationships
+    attributes:
+      label: Parent and direct prerequisites
+      description: Add native relationships after creation. Include any decisions or hardware needs.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Verification and completion
+      description: Include expected results, checks, environments, documentation and coverage changes.
+    validations:
+      required: true

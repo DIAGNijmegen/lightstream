@@ -1,0 +1,20 @@
+# Refactor decision register
+
+The [specification](../../Lightstream_Refactor_Plan.md) controls technical requirements. File names and issue splits are implementation proposals. This index records why the settled choices matter.
+
+| ID | Settled decision | Reason |
+|---|---|---|
+| D01 | Preserve specialized execution and move conversion into layers | Protect custom gradients and optimizer state |
+| D02 | Explicit registry copies, instance decorators and family defaults | Make extensions local and deterministic |
+| D03 | Stateless configurable geometry and custom sizing under one provider contract | Share mathematics and accommodate new formulas without engine branches |
+| D04 | Trace with FX on every cache validation and remove real metadata probes | Check connectivity before reuse without allocating a dummy image |
+| D05 | Six optional callbacks with ImageTilePlan and TileContext | Expose boundaries with little dispatch work and stable saved coordinates |
+| D06 | Replace engine mixins with explicit algorithms and state owners | Make execution readable without inherited shared state |
+| D07 | Preserve supported inputs and outputs | Defer independently tiled new inputs and functional rewriting |
+| D08 | Rebuild tests, maintain a plain-language guide and default to CPU | Keep coverage legible and reproducible across machines |
+| D09 | Full MkDocs documentation with static figures | Teach the mathematics and API together. Defer the playground |
+| D10 | Stephan runs GPU checks and comparisons independently of refactor completion | Preserve speed and memory expectations without new benchmark code or percentage gates |
+
+## Revisiting a decision
+
+Record the affected ID, concrete failing example, options, tradeoff, affected issues and proposed verification. Ask Stephan to resolve consequential scope or contract changes. Once settled, record the date, rationale and superseded decision, then update the specification and affected tickets together.

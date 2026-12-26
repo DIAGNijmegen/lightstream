@@ -1,0 +1,14 @@
+---
+name: numerical-equivalence
+description: Use for Lightstream streamed-versus-PyTorch output, gradient, saliency and optimizer checks or diagnosing numerical discrepancies.
+---
+
+# Lightstream numerical equivalence
+
+Build the oracle from an independent unmodified model. Use identical input values, weights, mode, precision and upstream gradients. Preserve parameter sharing within each copy.
+
+1. Prefer small deterministic CPU cases in double precision where supported. Compare paths, shapes and dtype before values. Record tolerances and their numerical rationale.
+2. Compare gradients per input and named parameter. Distinguish absent gradients from zeros. Check identity and one optimizer update when installation matters.
+3. Exercise an odd rectangle, shifted last tile, empty mask and shared branches. For saliency distinguish unwritten coordinates from valid zeros.
+4. Locate the first bad head, maximum absolute and relative discrepancy and position. Check coordinate phase, ownership and missing additions before changing arithmetic. Do not mask failures with looser tolerances.
+5. Stephan runs GPU, AMP and real NATTEN checks on his machines alongside timing and old tiling comparisons. Record unverified cases without blocking refactor work or closure.

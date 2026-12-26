@@ -1,0 +1,14 @@
+---
+name: streaming-engine
+description: Use for Lightstream installation, tile planning, lifecycle, replay, reducer state or saliency changes.
+---
+
+# Lightstream streaming engine
+
+Trace the same boundary tile through both passes. See [the specification](../../../Lightstream_Refactor_Plan.md) §§2 and 7.
+
+- Inject failure after one replacement. Check original registrations, aliases, hooks, modes, dtype, device and optimizer parameter identity.
+- Bind implemented callbacks once. Image events get the plan, pass events add phase and tile events share one context. A frozen wrapper does not prevent mutation of a retained Box. Save stable coordinates for autograd.
+- Pair begins and ends for successful scopes, including inference and exceptions. Retain the matching traversal for delayed replay. Prevent a subsequent call from overwriting live state.
+- Follow one dense head and one masked reducer. Verify public versus internal gradient order and one-shot state consumption. Count each owned output once. Sum overlapping input gradients even where adjacent tiles share low-resolution dependencies.
+- Check forward and backward callers before removing measurement helpers. Live sizing and step logic starts in engine/tile_geometry_measurement.py. Verify snapped final origins and real image boundaries.
