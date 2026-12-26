@@ -16,6 +16,8 @@ The fused attention GeM test name says two payloads, but its source asserts six 
 
 These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
 
+T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid input steps, transform replay and size fallback. It uses synthetic geometry. All baseline tiling checks remain in their original files.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.

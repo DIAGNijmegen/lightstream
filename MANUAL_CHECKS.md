@@ -102,6 +102,16 @@ python -m pytest -ra -v tests/engine/test_shared_outputs.py::test_nested_output_
 
 Expect two more passing cases. These checks do not establish numerical equivalence or validate T02's model reference helper.
 
+### Tile planning without a model
+
+From the same checkout, check the last row and column of a shifted grid and the common step across heads.
+
+```sh
+python -m pytest -ra -v tests/engine/test_live_planning_data.py
+```
+
+Expect four passes. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+
 ## 3. CUDA engine check
 
 Run inside a GPU allocation. Repeat this preflight in every new GPU environment, including after installing NATTEN.
