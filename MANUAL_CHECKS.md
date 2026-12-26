@@ -149,7 +149,7 @@ Expect nine passes. Eight cases use tensors and stand-ins. One case checks mask 
 python -m pytest -ra -v -m cpu_safe tests/engine/test_lifecycle_data.py
 ```
 
-Expect eight passes using stand-ins. Replay should retain x = 3 after the source box moves to 99. Look for an unexpected end callback after a failed start, cleanup out of reverse order, or a cleanup error hiding the original exception. These checks cover bindings in isolation. Engine integration follows in T32–T35.
+Expect eight passes using stand-ins. Replay should retain x = 3 after the source box moves to 99. Look for an unexpected end callback after a failed start, cleanup out of reverse order, or a cleanup error hiding the original exception. These checks cover bindings in isolation. Use the forward lifetime checks below for the engine.
 
 ### Local operator geometry
 
@@ -342,6 +342,14 @@ try {
 
 Expect eight passes with no timeouts. Every worker should see each injected error. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
 
+### Forward lifetime and delayed replay
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_forward_lifecycle.py
+```
+
+Expect seven passes and three CUDA cases deselected. These controls use shapes and stand-ins. A rejected replay must preserve all four recorded starts. Closing the image must release reducer data even when head discovery fails. See [forward lifetime on CUDA](#forward-lifetime-on-cuda) for the real model.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -351,7 +359,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 377 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 384 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -430,6 +438,16 @@ LIGHTSTREAM_RUN_GLOO=1 python -m pytest -ra -v -m cuda tests/modules/test_stream
 ```
 
 Expect a single pass. Both workers should report output shape (1, 2, 16, 16) and rank zero should publish once. Keep this selector outside the laptop checks.
+
+### Forward lifetime on CUDA
+
+Run the section 3 preflight first in the same GPU allocation. Stop if CUDA is unavailable.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_forward_lifecycle.py
+```
+
+Expect three passes and zero skips. On a 9 × 13 image with 8 × 8 tiles, look for a lost mask, duplicate callbacks at the shifted edges, changed FP64 dense or mean outputs, or a convolution weight gradient that differs from the direct CUDA reference. An injected hook failure should leave the next inference free to start. The CPU result option only moves completed outputs to host memory.
 
 ### Transaction controls on CUDA
 

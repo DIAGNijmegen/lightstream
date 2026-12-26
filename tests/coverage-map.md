@@ -72,6 +72,8 @@ T22 adds `tests/preparation/test_analytical_setup.py` and `tests/preparation/tes
 
 T23 adds `tests/preparation/test_analytical_setup.py` and `tests/engine/test_constructor_failure_restore.py` and `tests/preparation/test_analytical_cache_api.py` and `tests/modules/test_prepare_streaming.py` and `tests/modules/test_streaming_public_api.py` and `tests/extensions/test_comparison_options.py` for public registry and cache activation, rollback and old comparison diagnostics. Existing assertions remain in place.
 
+T32 adds `tests/engine/test_forward_lifecycle.py` for session storage and restoration around forward and delayed replay. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.

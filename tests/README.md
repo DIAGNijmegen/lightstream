@@ -92,6 +92,8 @@ See [analytical setup and installation](../MANUAL_CHECKS.md#analytical-setup-and
 
 See [public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) for public registry and cache activation, rollback and old comparison diagnostics.
 
+See [forward lifetime and delayed replay](../MANUAL_CHECKS.md#forward-lifetime-and-delayed-replay) for session storage and restoration around forward and delayed replay.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
