@@ -36,3 +36,65 @@ def test_fork_rejoin_unions_dependencies_and_repeated_operands():
     assert len(records) == 4
     assert len(records[-1][2]) == 1
     assert records[-1][2][0][0] == records[-2][0]
+
+
+def test_custom_backward_receives_call_context_and_local_metadata():
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class Custom(GeometryOperator):
+        def forward(self, context):
+            return ForwardGeometry(context.resolve(context.args[0]).grid, ("local", 3))
+
+        def backward(self, context, forward, output_lost):
+            assert context.call_id == "custom"
+            assert context.args == (Operand("image"), Operand("image"))
+            assert context.kwargs == (("factor", 7),)
+            assert context.configuration == ("configuration",)
+            assert forward.size_metadata == ("local", 3)
+            return BackwardGeometry((OperandDependency("image", output_lost),))
+
+    provider = Custom()
+    registration = OperatorRegistration("method", "custom", provider)
+    call = ForwardCall("custom", "custom", (Operand("image"), Operand("image")),
+                       (("factor", 7),), ("image",), ("configuration",), registration)
+    geometry = build_forward_plan((call,), "image", (9, 13), 3,
+                                  ("custom", "custom"), ("a", "b"),
+                                  ("tensor",), ((0, 1),))
+    heads, records, image = propagate_backward(bind_forward_plan(geometry, (call,)), (call,))
+    assert heads == (Lost(0, 0, 0, 0), Lost(0, 0, 0, 0))
+    assert records[0][2] == (("image", Lost(0, 0, 0, 0)),)
+    assert image == ("image", Lost(0, 0, 0, 0))
+
+
+def test_invalid_backward_operand_reports_call():
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class Invalid(GeometryOperator):
+        def forward(self, context):
+            return ForwardGeometry(context.resolve(context.args[0]).grid)
+
+        def backward(self, context, forward, output_lost):
+            return BackwardGeometry((OperandDependency("unknown", Lost(0, 0, 0, 0)),))
+
+    call = ForwardCall("bad_call", "bad", (Operand("image"),), (), ("image",), None,
+                       OperatorRegistration("method", "bad", Invalid()))
+    geometry = build_forward_plan((call,), "image", (9, 13), 3, ("bad_call",),
+                                  ("output",), ("tensor",), ((0,),))
+    with pytest.raises(ValueError, match="bad_call.*unknown"):
+        propagate_backward(bind_forward_plan(geometry, (call,)), (call,))
+
+
+def test_empty_reducer_group_is_rejected_before_backward():
+    from lightstream.core.analytical_geometry.forward import build_forward_plan
+
+    with pytest.raises(ValueError, match="groups"):
+        build_forward_plan((), "image", (9, 13), 3, ("image",), ("output",),
+                           ("tensor",), ((), (0,)))
