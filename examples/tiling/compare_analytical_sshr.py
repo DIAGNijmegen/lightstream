@@ -2,16 +2,10 @@
 
 import argparse
 
-import torch
-from torch import nn
-
-from lightstream.core.normalization import freeze_normalization_layers
-from lightstream.models.sshr.model import SSHR, SSHRSpatial
-
 if __package__:
-    from ._comparison import add_comparison_arguments, comparison_options, run_comparisons
+    from ._options import add_comparison_arguments, comparison_options, require_cuda
 else:
-    from _comparison import add_comparison_arguments, comparison_options, run_comparisons
+    from _options import add_comparison_arguments, comparison_options, require_cuda
 
 
 def main():
@@ -22,16 +16,25 @@ def main():
                         help="compare segmentation maps or terminal means (default: %(default)s)")
     parser.add_argument("--mask", action="store_true",
                         help="apply the same nonuniform image mask in reduced mode")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--tile-size", type=int, default=3072)
     parser.add_argument("--image-height", type=int, default=4608)
     parser.add_argument("--image-width", type=int, default=4608)
     args = parser.parse_args()
     if args.mask and args.outputs != "reduced":
         parser.error("--mask requires --outputs reduced")
-    if args.device == "cuda" and not torch.cuda.is_available():
-        parser.error("--device cuda requires an available CUDA device")
     options = comparison_options(parser, args)
+    require_cuda(parser)
+
+    import torch
+    from torch import nn
+
+    from lightstream.core.normalization import freeze_normalization_layers
+    from lightstream.models.sshr.model import SSHR, SSHRSpatial
+
+    if __package__:
+        from ._comparison import run_comparisons
+    else:
+        from _comparison import run_comparisons
 
     torch.manual_seed(42)
     torch.backends.cudnn.benchmark = False
@@ -61,8 +64,7 @@ def main():
         mask = torch.zeros((height, width), dtype=torch.bool, device=image.device)
         mask[height // 5 : 4 * height // 5, width // 7 : 6 * width // 7] = True
     label = f"SSHR ResNet18 ({args.outputs}{', masked' if args.mask else ''})"
-    if not run_comparisons(label, model, image, args.tile_size, mask=mask,
-                           keep_modules=(nn.BatchNorm2d,), **options):
+    if not run_comparisons(label, model, image, args.tile_size, mask=mask, **options):
         raise SystemExit(1)
 
 

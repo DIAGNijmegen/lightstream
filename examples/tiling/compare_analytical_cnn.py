@@ -1,4 +1,4 @@
-"""Compare FP64 tiling for a single convolution and a small CNN on CPU.
+"""Compare FP64 tiling for a single convolution and a small CNN on CUDA.
 
 Run from the repository root with
 ``python -m examples.tiling.compare_analytical_cnn``.
@@ -6,13 +6,10 @@ Run from the repository root with
 
 import argparse
 
-import torch
-from torch import nn
-
 if __package__:
-    from ._comparison import add_comparison_arguments, comparison_options, run_comparisons
+    from ._options import add_comparison_arguments, comparison_options, require_cuda
 else:
-    from _comparison import add_comparison_arguments, comparison_options, run_comparisons
+    from _options import add_comparison_arguments, comparison_options, require_cuda
 
 
 def make_model():
@@ -23,6 +20,8 @@ def make_model():
     torch.nn.Sequential
         A network with stride-one and stride-two convolutions and biases.
     """
+    from torch import nn
+
     return nn.Sequential(
         nn.Conv2d(3, 8, 3, padding=1),
         nn.ReLU(),
@@ -48,11 +47,20 @@ def main():
     if (height, width) == (args.tile_size, args.tile_size):
         parser.error("at least one image dimension must exceed the tile size")
     options = comparison_options(parser, args)
+    require_cuda(parser)
+
+    import torch
+    from torch import nn
+
+    if __package__:
+        from ._comparison import run_comparisons
+    else:
+        from _comparison import run_comparisons
 
     torch.manual_seed(42)
     single_conv = nn.Sequential(nn.Conv2d(3, 4, 3, padding=1)).eval()
     cnn = make_model()
-    image = torch.randn(1, 3, height, width, dtype=torch.float64)
+    image = torch.randn(1, 3, height, width, dtype=torch.float64, device=args.device)
     single_ok = run_comparisons("Single convolution", single_conv, image, args.tile_size, **options)
     cnn_ok = run_comparisons("Small CNN", cnn, image, args.tile_size, **options)
     if not (single_ok and cnn_ok):
