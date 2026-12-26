@@ -7,7 +7,7 @@ from torch import nn
 
 from lightstream.core.reducers import MeanReducer, SumReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.scnn.scnn import StreamingCNN, TiledForwardState
 from lightstream.core.scnn.utils import Box
 from lightstream.core.layers.streamingneighborhoodattention import StreamingNeighborhoodAttention2D
 
