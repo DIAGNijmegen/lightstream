@@ -8,11 +8,11 @@ import torch
 from .model_configuration import ModelConfigurationMixin
 from .tile_geometry_measurement import TileGeometryMeasurementMixin
 from .model_outputs import ModelOutputsMixin
-from .tiled_forward import TiledForwardMixin, tiled_forward
+from .tiled_forward import TiledForwardMixin, bind_lifecycle, bind_reducers, clear_tile_references
+from .state import ForwardState, tensor_version, validate_image_shape
 from .tiled_backward import TiledBackwardMixin, tiled_backward
-from .input_saliency import InputSaliencyMixin
+from .input_saliency import InputSaliencyMixin, initialize_input_saliency
 from . import tile_cache
-from .tiled_forward_state import TiledForwardState
 from .model_tile_geometry import ModelTileGeometry
 
 
@@ -102,6 +102,8 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             self.load_tile_cache(state_dict)
         else:
             self._configure()
+        if self._bindings is None:
+            self._bind_lifecycle()
 
     @classmethod
     def from_analytical(cls, model, tile_size, trace, bound, cache, **engine_options):
@@ -135,6 +137,11 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
         object.__setattr__(engine, "_analytical_reference", model)
         configure_analytical(engine, trace, bound, cache)
+        try:
+            engine._bind_lifecycle()
+        except BaseException:
+            engine.restore_analytical()
+            raise
         from lightstream.core.analytical_geometry.cache import _digest
         engine._analytical_installed_plan_digest = _digest(cache["plan"])
         return engine
@@ -196,10 +203,38 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self.debug_forward_sentinel_check = False
         self.debug_backward_tile_alignment = False
         self._hooks = []
-        self._forward_state = TiledForwardState()
+        self._forward_state = ForwardState()
+        self._bindings = None
+        self._location_layers = ()
         self._streaming_reducers = []
-        self._forward_state.reducer_head_map = {}
-        self._forward_state.reducer_input_indices = {}
+
+    def _bind_lifecycle(self):
+        """Cache the installed traversal for both passes outside the tile loop."""
+        self._bindings, self._location_layers = bind_lifecycle(self.stream_module)
+
+    def enable(self):
+        """Rebind callbacks after switching to specialized layers."""
+        self._forward_state.check_available()
+        super().enable()
+        try:
+            self._bind_lifecycle()
+        except BaseException:
+            self.disable()
+            raise
+
+    def disable(self):
+        """Require pending replay to finish before changing registrations."""
+        self._forward_state.check_available()
+        super().disable()
+        self._bindings = None
+        self._location_layers = ()
+
+    def restore_analytical(self):
+        """Return the original model and drop outgoing installation bindings."""
+        self._forward_state.check_available()
+        self._bindings = None
+        self._location_layers = ()
+        return super().restore_analytical()
 
     def get_tile_cache(self):
         """Return the cache belonging to the preparation route in use.
@@ -227,6 +262,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         ValueError
             If the cache version is incompatible.
         """
+        self._forward_state.check_available()
         if self.analytical_plan is not None:
             # Reload is restricted to the already-installed plan. The saved
             # reference trace is used because tracing streaming layers would
@@ -253,6 +289,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             self.analytical_plan = bound
             self.analytical_cache = cache
             return None
+        # The legacy cache delegate calls enable(), which binds the new layers.
         return tile_cache.load_tile_cache(self, state)
 
     def _compute_full_output_sizes(self, image):
@@ -288,6 +325,25 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
                 state.reducer_head_map[group[0]] = adapter
                 state.reducer_input_indices[group[0]] = group
 
+    def _evaluation_state(self):
+        """Record evaluation modes and registered tensor identities and versions."""
+        modes = tuple(
+            (name, id(module), module.training)
+            for name, module in self.stream_module.named_modules()
+        )
+        tensors = (
+            *self.stream_module.named_parameters(), *self.stream_module.named_buffers(),
+            ("mean", self.mean), ("std", self.std),
+        )
+        if any(value.is_inference() for _, value in tensors):
+            # Unversioned state cannot prove that a second read is equivalent.
+            return None
+        versions = tuple(
+            (name, id(value), tensor_version(value), value.device, value.dtype, value.requires_grad)
+            for name, value in tensors
+        )
+        return modes, versions
+
     def forward(self, image, result_on_cpu=False, mask=None, validate_input_alignment=False):
         """Stream one image and reconstruct the model's structured outputs.
 
@@ -313,10 +369,64 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         Notes
         -----
         Records tile starts, reducer head mappings, and masks for backward replay.
-        Inference mode releases the retained spatial tensors after stitching.
+        Inference mode closes the image after stitching. Even under no_grad,
+        manual backward remains possible. Call release_slide_state() to discard
+        an unwanted replay before beginning a different image.
         """
-        return tiled_forward(self, image, result_on_cpu=result_on_cpu, mask=mask,
-                                         validate_input_alignment=validate_input_alignment)
+        validate_image_shape(image.shape, self.tile_shape[1])
+        if self._bindings is None:
+            raise RuntimeError("Enable the streaming engine before forwarding an image")
+        if validate_input_alignment or self.geometry.requires_aligned_input:
+            self.validate_input_alignment(image)
+
+        # no_grad is also used before manual replay. Only a completed,
+        # equivalent evaluation read can replace the matching pending image.
+        repeat_key = None
+        if (not torch.is_grad_enabled() and not torch.is_inference_mode_enabled()
+                and not self.stream_module.training and not image.requires_grad
+                and not image.is_inference()
+                and (mask is None or (not mask.is_inference() and not mask.requires_grad))):
+            evaluation_state = self._evaluation_state()
+            if evaluation_state is not None:
+                repeat_key = (
+                    result_on_cpu, validate_input_alignment, tensor_version(mask), self.device,
+                    self.dtype, self.copy_to_gpu, self.should_normalize, self.gather_input_gradient,
+                    self.diagnose_saliency_assembly, self.debug_reducer_replay, evaluation_state,
+                )
+        previous = self._forward_state
+        if previous.can_replace(image, mask, repeat_key):
+            self.release_slide_state()
+        else:
+            previous.check_available()
+
+        state = ForwardState(phase="forward", repeat_key=repeat_key, source_shape=tuple(image.shape))
+        self._forward_state = state
+        try:
+            state.active_source_image = image
+            state.active_source_image_version = tensor_version(image)
+            state.mask_version = tensor_version(mask)
+            if self.copy_to_gpu:
+                image = image.to(self.device, non_blocking=True)
+            state.image = state.active_reducer_mask_image = image
+            state.active_reducer_mask = mask
+            state.result_device = torch.device("cpu") if result_on_cpu else self.device
+            plan, state.output_heights, state.output_widths = self._plan_image(image)
+            if self.gather_input_gradient:
+                initialize_input_saliency(self, image)
+
+            state.open_image(self._bindings, plan)
+            bind_reducers(state, self._streaming_reducers)
+            output = self._assemble_image(state)
+            state.dense_claimed_boxes.clear()
+            self._saved_tensors = {}
+        except BaseException as error:
+            self._close_forward_state(error)
+            raise
+        if torch.is_inference_mode_enabled():
+            self._close_forward_state()
+        else:
+            state.phase = "pending"
+        return output
 
     def backward(self, image, grad, mask=None):
         """Replay the matching forward tiles and accumulate gradients in place.
@@ -324,7 +434,9 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         Parameters
         ----------
         image : torch.Tensor
-            NCHW input used for the corresponding forward call.
+            Original NCHW input or an equal copy on the same device with the
+            same dtype. Keep the original image and mask unmodified until
+            replay. Comparing copies can synchronize the device.
         grad : torch.Tensor, tuple, list or dict
             Output gradients matching the structure of the public forward result.
             Spatial heads use their full NCHW grid; reducer heads use (N, C, 1, 1).
@@ -338,4 +450,36 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         saliency map. A completed backward releases retained image, mask, and
         reducer state.
         """
-        return tiled_backward(self, image, grad, mask=mask)
+        state = self._forward_state
+        if state.phase == "idle":
+            # Preserve the standalone replay route for unrecorded callers.
+            return tiled_backward(self, image, grad, mask=mask)
+        if state.phase != "pending":
+            raise RuntimeError(f"Cannot replay during {state.phase}")
+        state.validate_replay_inputs(image, mask)
+        state.phase = "backward"
+        try:
+            with state.bindings.pass_(state.plan, "backward"):
+                result = tiled_backward(self, image, grad, mask=mask)
+                if state.replay_index != len(state.tiles):
+                    raise RuntimeError("Backward ended before the recorded traversal finished")
+        except BaseException as error:
+            self._close_forward_state(error)
+            raise
+        finally:
+            clear_tile_references(self._streaming_reducers)
+        self._close_forward_state()
+        return result
+
+    def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
+        """Bracket the existing replay algorithm with the recorded tile context."""
+        state = self._forward_state
+        if state.phase != "backward":
+            return super()._run_backward_tile(backward_ctx, input_y, input_x, sides)
+        index = state.replay_index
+        if index >= len(state.tiles) or state.tiles[index] != (input_y, input_x, sides):
+            raise RuntimeError(f"Backward traversal differs from forward at tile {index}")
+        state.replay_index += 1
+        context = state.tile_context(index, input_y, input_x, sides)
+        with state.bindings.tile(context):
+            return super()._run_backward_tile(backward_ctx, input_y, input_x, sides)
