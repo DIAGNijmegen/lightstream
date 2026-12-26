@@ -5,7 +5,9 @@ internal outputs to public heads, prepares masks in each head's coordinate
 domain, and supplies shared crop and placement operations for both passes.
 """
 
-from .output_helpers import _count_tensors_in_spec, _flatten_output_structure, _normalize_reducer_mask, _slice_reducer_mask, _unflatten_output_structure
+from lightstream.core.outputs import _count_tensors_in_spec, _flatten_output_structure, _unflatten_output_structure
+
+from .output_helpers import _normalize_reducer_mask, _slice_reducer_mask
 from ._shared import (B_DIM, Box, H_DIM, MappingProxyType, Sides, W_DIM, _is_backward_streaming_module, _resize_nearest_bool_mask, torch)
 
 class ModelOutputsMixin:

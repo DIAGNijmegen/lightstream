@@ -5,7 +5,7 @@ import io
 import torch
 from lightstream.core.engine import tile_cache as engine_cache
 from lightstream.core.constructor import StreamingConstructor
-from lightstream.core.engine.output_helpers import _flatten_output_structure
+from lightstream.core.outputs import _flatten_output_structure
 from lightstream.core.reducers import AdditiveReducer
 from lightstream.core.layers import NeighborhoodAttention2D
 from lightstream._tile_cache_store import TileCacheStore
