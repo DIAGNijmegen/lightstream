@@ -7,7 +7,6 @@ import pytest
 from tests.conftest import _is_unclassified
 
 pytestmark = pytest.mark.cpu_safe
-pytest_plugins = ["pytester"]
 
 
 def test_device_classification():
@@ -26,7 +25,7 @@ def test_device_classification():
 
 def test_pytest_marker_selection(pytester):
     """Exercise pytest filtering on synthetic, non-model test cases."""
-    pytester.makeini("[pytest]\naddopts = -m cpu_safe\nmarkers =\n    cpu_safe\n    cuda\n    natten\n    legacy\n")
+    pytester.makeini(Path(__file__).parents[1].joinpath("pytest.ini").read_text())
     pytester.makeconftest(Path(__file__).with_name("conftest.py").read_text())
     pytester.makepyfile(
         test_cases="""
@@ -41,8 +40,12 @@ def test_natten(): pass
 def test_unknown(): pass
 """
     )
-    pytester.runpytest("-q").assert_outcomes(passed=1, deselected=3)
-    pytester.runpytest("-q", "-m", "cuda").assert_outcomes(passed=2, deselected=2)
-    pytester.runpytest("-q", "-m", "natten").assert_outcomes(passed=1, deselected=3)
-    pytester.runpytest("-q", "-m", "legacy").assert_outcomes(passed=1, deselected=3)
-    pytester.runpytest("-q", "-m", "").assert_outcomes(passed=4)
+    pytester.runpytest("-v", "test_cases.py").stdout.fnmatch_lines(["*test_cpu PASSED*"])
+    pytester.runpytest("-q", "test_cases.py").assert_outcomes(passed=1, deselected=3)
+    pytester.runpytest("-v", "test_cases.py", "-m", "cuda").stdout.fnmatch_lines(["*test_cuda PASSED*", "*test_natten PASSED*"])
+    pytester.runpytest("-q", "test_cases.py", "-m", "cuda").assert_outcomes(passed=2, deselected=2)
+    pytester.runpytest("-v", "test_cases.py", "-m", "natten").stdout.fnmatch_lines(["*test_natten PASSED*"])
+    pytester.runpytest("-q", "test_cases.py", "-m", "natten").assert_outcomes(passed=1, deselected=3)
+    pytester.runpytest("-v", "test_cases.py", "-m", "legacy").stdout.fnmatch_lines(["*test_unknown PASSED*"])
+    pytester.runpytest("-q", "test_cases.py", "-m", "legacy").assert_outcomes(passed=1, deselected=3)
+    pytester.runpytest("-q", "test_cases.py", "-m", "").assert_outcomes(passed=4)

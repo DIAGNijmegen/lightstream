@@ -507,3 +507,7 @@ real NATTEN smoke; `natten` identifies only the latter. Other definitions carry
 `legacy` pending device review. No baseline assertion was removed. Optional
 imports and full-tree collection require further audit. Marker classification
 is not evidence of a passing run. **Runtime unverified — owner-run.**
+
+Default CPU collection ignores the three optional NATTEN modules before import;
+those cases are not counted as skips or deselections. Other marker selections
+retain their existing collection behavior. Runtime unverified — owner-run.
