@@ -107,6 +107,7 @@ upsample2d = StreamingUpsample2dF.apply
 
 
 class StreamingUpsample2d(nn.Module):
+    reference_type = nn.Upsample
     _SUPPORTED_MODES = {"nearest", "bilinear"}
 
     def __init__(
@@ -147,6 +148,47 @@ class StreamingUpsample2d(nn.Module):
         self.upsample_forward_output_lost = None
         self.reset()
 
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install from an Upsample and its call-local forward geometry.
+
+        ``geometry.size_metadata`` stores mode, scale, pre- and post-resample
+        strides in input pixels. Backward losses remain independently supplied.
+        """
+        if not isinstance(module, nn.Upsample):
+            raise TypeError("Expected torch.nn.Upsample")
+        mode, scale, pre_stride, post_stride = geometry.size_metadata
+        if mode != module.mode:
+            raise ValueError("Interpolation geometry mode must match the reference")
+        layer = cls.from_torch_upsample(module)
+        layer.scale_factor_hw = scale
+        layer.pre_upsample_output_stride = torch.tensor((1, *pre_stride))
+        layer.output_stride = torch.tensor((1, *post_stride))
+        layer.post_upsample_output_stride = layer.output_stride
+        layer.upsample_forward_output_lost = geometry.output.lost
+        layer.train(module.training)
+        # Bypass nn.Module registration: the held native layer is not a child.
+        object.__setattr__(layer, "_reference_module", module)
+        return layer
+
+    def to_reference(self):
+        """Restore the original native object and current interpolation settings."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = self.to_torch_upsample()
+        for name in ("size", "scale_factor", "mode", "align_corners", "recompute_scale_factor"):
+            setattr(module, name, getattr(self, name))
+        module.train(self.training)
+        return module
+
+    def begin_pass(self, plan, phase):
+        """Reset traversal state at the beginning of each pass."""
+        self.reset()
+
+    def begin_tile(self, context):
+        """Snapshot input-image coordinates for this tile's delayed backward."""
+        box = context.input_box
+        self.input_loc = Box(box.y, box.height, box.x, box.width, box.sides)
     def reset(self):
         self.seen_indices = Box(0, 0, 0, 0, None)
         self.input_loc = Box(0, 0, 0, 0, None)
