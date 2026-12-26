@@ -180,7 +180,10 @@ def encode_analytical_cache(trace, calls, plan, tile_size, channels, configurati
     calls = tuple(calls)
     fingerprint = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
     payload = _plan_data(plan)
-    _decode_plan(payload, trace, calls, tile_size, channels)
+    try:
+        _decode_plan(payload, trace, calls, tile_size, channels)
+    except (RecursionError, TypeError) as error:
+        raise ValueError("invalid analytical plan data") from error
     return {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
             "plan": payload, "digest": _digest(payload)}
 
@@ -200,4 +203,7 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
         raise ValueError("analytical cache fingerprint mismatch")
     if type(cache["digest"]) is not str or cache["digest"] != _digest(cache["plan"]):
         raise ValueError("analytical cache plan digest mismatch")
-    return _decode_plan(cache["plan"], trace, calls, tile_size, channels)
+    try:
+        return _decode_plan(cache["plan"], trace, calls, tile_size, channels)
+    except (RecursionError, TypeError) as error:
+        raise ValueError("invalid analytical plan data") from error
