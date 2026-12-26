@@ -266,7 +266,7 @@ Expect seven CUDA cases and one NATTEN case. The latter must be the same strict 
 After the section 3 preflight, Stephan can run this selection outside the fixed groups.
 
 ```sh
-python -m cuda -ra -v -m cpu_safe tests/layers/test_normalization_contract.py
+python -m pytest -ra -v -m cuda tests/layers/test_normalization_contract.py
 ```
 
 Expect 6 passes and zero skips. Five FP64 image sizes compare normalization and scaling on two branches. The final control must reject an invalid channel count with the original error attached. Whole-layer checks leave shifted multi-tile equivalence open.
