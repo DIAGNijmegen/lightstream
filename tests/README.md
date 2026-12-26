@@ -60,6 +60,6 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 
 Expect 32 passes. The two data-only planning and geometry files in the guide add 11 default cases. A negative-control failure such as `model must not run` indicates that a guard allowed execution to start. Record the SHA and test ID.
 
-The `cuda` marker covers four equivalence checks, two replay precisions and one strict NATTEN smoke. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
+The focused `cuda` marker covers four equivalence checks, two replay precisions and one strict NATTEN smoke. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
 
 **Runtime unverified — owner-run.**
