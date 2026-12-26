@@ -71,12 +71,23 @@ Run all remaining commands from the **checks checkout root**. Use Python 3.12 if
 
 **Windows PowerShell**
 
+Use the interpreter that works in this terminal. Python 3.11 is supported. If the Windows launcher is installed, you can use `py -3.12` to select an installed Python 3.12.
+
 ```powershell
-py -3.12 -m venv ..\lightstream-checks-venv
+python --version
+python -m venv ..\lightstream-checks-venv
 ..\lightstream-checks-venv\Scripts\Activate.ps1
 ```
 
-If the Windows launcher is absent, use `python -m venv ..\lightstream-checks-venv` with a supported interpreter. If activation is restricted, use the environment's `Scripts\python.exe` explicitly.
+If creation fails, stop and check the first error. If PowerShell blocks activation, use the interpreter directly for setup and later checks. With this option, skip the shared installation block further down.
+
+```powershell
+$checksPython = '..\lightstream-checks-venv\Scripts\python.exe'
+& $checksPython -m pip install -e '.[test]'
+& $checksPython -m pip check
+```
+
+In this terminal replace the initial `python` on each command with `& $checksPython`. For example, `& $checksPython -m pytest -ra -m cpu_safe tests/extensions/test_registry.py` should report six passes. Complete device setup first if you will use CUDA.
 
 **Linux / Bash**
 
@@ -268,6 +279,14 @@ python -m pytest -ra -v -m cpu_safe tests/preparation/test_transaction_contract.
 
 Expect 21 passes before any eager model call. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Reusing the same merge twice must keep one module. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
 
+### Reverse geometry and alignment
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_backward_plan_contract.py tests/geometry/test_alignment_controls.py
+```
+
+Expect 21 passes and zero skips. On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -277,7 +296,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 230 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 251 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
