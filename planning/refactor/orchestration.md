@@ -14,6 +14,29 @@ Never run neural networks on CPU, especially NATTEN. Provide GPU-only instructio
 
 Record the reviewed SHA, proposed owner commands, expected outcomes and risks. Use **Runtime unverified — owner-run** unless results are available for that revision. Keep a concise list of outstanding checks in #373. Never infer a pass. Review and confirmed integration unlock dependents without waiting for manual results. Known defects, required human reviews and branch protections still apply. T48 summarizes evidence and unrun checks. Stephan retains T49.
 
+## Keeping manual checks current
+
+Sol owns [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md) across worktrees. On start or resume, compare changes since the last guide review recorded in #373 with the current guide. If no checkpoint exists, inspect the current selectors and changes since the last guide edit. Include T03 device selection and any PRs already in progress.
+
+1. For every PR that adds, moves, changes or removes tests, review the impact on owner checks. Include fixtures, markers, device placement, dependencies, environment flags, CI, builds and examples. Terra supplies proposed edits or explains why existing instructions still cover the change.
+2. Before merging, Sol incorporates needed edits in the same PR and resolves concurrent changes against the latest integrated guide. Keep focused commands, prerequisites, coverage, expected results and skip or failure meanings current. Group related checks and link the [test guide](../../tests/README.md) and [coverage map](../../tests/coverage-map.md) for individual cases. Keep the historical inventory intact.
+3. Inspect paths, test names, selectors and device behavior in source only. Never run or collect tests. If a safe GPU-only selection is missing, remove unsafe commands and document the gap. A marker or CUDA availability alone cannot rule out CPU execution.
+4. Record the changed section or a short no-change reason on the PR. After integration, confirm the guide landed with the change. Include the last reviewed SHA and any remaining gaps in the next #373 checkpoint. Link the guide instead of repeating commands in every update. Never wait for owner results or poll for completion.
+
+## Owner checkpoints and regression handling
+
+Use the [checkpoint table](../../MANUAL_CHECKS.md#when-to-check-the-refactor) as the schedule. On resume, catch up missed checkpoints once. At each listed integration, tell Stephan in chat and append one compact entry to #373. Include task, integrated SHA, risk, link to that revision's guide section, smallest safe command or missing selector, device and expected outcome. Combine adjacent notices when the same revision covers both. No polling, approval request or new dependency for pending results.
+
+Record results against the actual tested SHA and case. Distinguish pending, skipped, failed and passed. Retain the last known pass for that behavior. If a safe check is missing, identify the responsible task and supply a focused test with the change when feasible. Never claim broad coverage from a smoke test.
+
+For a reported failure, compare the affected diff against the last known good revision if available. Separate environment or selection failures from product defects. For a credible correctness defect, flag the responsible issue, identify affected descendants including already merged work and hold only work that relies on the broken behavior. Continue unrelated work. Add a regression test with the fix, review the correction independently for high-risk changes and send Stephan the smallest rerun on the fixed SHA. Resume affected work once the cause is addressed and the reviewed correction lands. Keep runtime status unverified until results arrive. Escalate unresolved correctness questions and retain Stephan's final decision.
+
+## Efficient coordination
+
+- Stephan handles dependency installation, CUDA and NATTEN setup, compilation, distributed runs, profiling, benchmarks, package and docs builds, and all test and example execution. Agents handle implementation, static reasoning, test design, failure analysis, Git and GitHub administration.
+- Give each worker the relevant specification sections, skills and inventory entries. Expand context when an interface or risk crosses boundaries. Sol reviews routine changes. Use independent review for complex or high-risk work, including geometry, gradients, caches, lifecycle and distributed behavior. Preserve all required human reviews.
+- Prefer completion notifications. Check state at dispatch, after changes and on recovery. Avoid repeated polling, full log dumps and duplicate summaries. Ask first for the failing case, command, SHA and relevant traceback. Link existing evidence and keep checkpoints short.
+
 ## Reconcile on every start and resume
 
 1. Check repository identity, GitHub issue and project permissions, available workers and required CI checks. Fetch `origin/refactor` and record its current SHA. Inspect local status, branches and worktrees without overwriting edits. Report required GPU check conflicts without bypassing protections.

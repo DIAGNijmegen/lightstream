@@ -12,7 +12,30 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 | Packaging or documentation changes | 5 | Wheel, source archive and strict MkDocs site |
 | Reporting back to Sol | 6 | Revision, commands, results and failures |
 
-These examples match [refactor at b8586a4](https://github.com/DIAGNijmegen/lightstream/tree/b8586a48339ad0f0db815c1a90921b5ece5a8a30). For a later revision, check the current test source and [pytest configuration](pytest.ini) before broadening the selection. If a test moved, ask Sol for its replacement ID and device behavior.
+Use the guide from the same commit as the code you check. Sol maintains these instructions [during integration](planning/refactor/orchestration.md#keeping-manual-checks-current). See the [test guide](tests/README.md) for scope and the [coverage map](tests/coverage-map.md) for moved or retired tests. If a selector no longer matches, give Sol the SHA and test ID. Do not broaden the selection to work around it.
+
+## When to check the refactor
+
+Start with sections 1 and 2 now. After each checkpoint below, Sol sends a short note in chat and records it in [#373](https://github.com/DIAGNijmegen/lightstream/issues/373). Use the integrated commit in that note, even if the branch has advanced. These are reminders for Stephan. Agents continue without waiting.
+
+1. In your separate checks checkout, save any edits, then run `git fetch origin refactor`, `git switch --detach <SHA>` and `git rev-parse HEAD`. Replace `<SHA>` with the full commit from the checkpoint. Confirm the printed SHA matches. Use that revision's guide and environment.
+2. Run the smallest check Sol lists for the affected behavior. For a model, first do the CUDA preflight in section 3. If the selection is missing or could run a model on CPU, report a gap and skip it. The table describes goals. Sol adds actual selectors as tests land.
+3. Use section 6 to report the result. Keep the last passing SHA for each check in #373. If several reminders accumulated, start with the latest revision covering the same behavior and list earlier runs as unverified. A later pass does not prove an earlier commit passed.
+
+| After integration | What to check | What would indicate a regression |
+|---|---|---|
+| T03 | Review default collection and explicit GPU selection using Sol's updated instructions | A model can execute on CPU, a GPU selection is empty or a backend silently skips |
+| T09 | Registry isolation, built-in defaults and one external registration | A custom rule leaks between registries or overrides unrelated defaults |
+| **T19** | Hand-derived borders, output sizes and dependencies on rectangular inputs with a shifted last tile | A one-pixel error, missing coverage or duplicate ownership |
+| **T22 and T23** | First check cold, warm and stale preparation, then repeat through public callers after activation | A stale plan is reused, a real probe runs or tile counts unexpectedly change |
+| T29 and T30 | Installation, rollback, optimizer references, callback order and cleanup | Changed parameter identity or state leaking into the next image |
+| **T33 and T35** | Compare full and streamed outputs, input and parameter gradients on GPU, then repeat after engine cleanup | Seams, missing gradients, excess error or incorrect structured outputs |
+| T40 | Specialized layers and model parity, including section 4 where supported | Backend mismatch or divergence after an optimizer step |
+| T46 | Strict docs build and links to examples, section 5 | Build errors, stale imports or broken instructions |
+| **T47** | Repeat the last passing geometry, cache and replay cases after legacy removal | A missing import, changed tile layout or parity failure |
+| T48 | Review the final report, rerun affected checks and build artifacts | An unexplained failure or an unverified claim presented as passing |
+
+If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at the first discrepancy. Use the same input, seed, device, model settings and precision on the suspect revision and the last passing revision where compatible. A missing dependency or skipped case is a coverage gap, not evidence of a mathematical error.
 
 ### What about GitHub Actions?
 
@@ -71,7 +94,23 @@ python -m pytest -ra -v tests/preparation/test_registry.py::test_exact_inherited
 python planning/refactor/validate.py
 ```
 
-Expect three passing cases and a validator summary. This is a focused selection. Do not report the entire suite as passing.
+Expect three passing cases and a validator summary. For T04, also check nested output reconstruction and root tensor handling without a model forward pass.
+
+```sh
+python -m pytest -ra -v tests/engine/test_shared_outputs.py::test_nested_output_round_trip_and_compatibility_aliases tests/engine/test_shared_outputs.py::test_root_tensor_path_and_round_trip
+```
+
+Expect two more passing cases. These checks do not establish numerical equivalence or validate T02's model reference helper.
+
+### Tile planning without a model
+
+From the same checkout, check the last row and column of a shifted grid and the common step across heads.
+
+```sh
+python -m pytest -ra -v tests/engine/test_live_planning_data.py
+```
+
+Expect four passes. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
 
 ## 3. CUDA engine check
 
@@ -145,6 +184,7 @@ Machine / OS / Python / torch / CUDA / GPU / NATTEN:
 Exact command:
 Passed / failed / skipped / unrun:
 First failure and traceback or report path:
+Last passing SHA for this case, if known:
 Please record this against the tested revision and triage any defect.
 Continue unrelated implementation without waiting for further runs.
 ```

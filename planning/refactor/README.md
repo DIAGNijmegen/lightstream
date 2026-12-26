@@ -8,6 +8,7 @@ Read the [tutorial](tutorial.md), then choose [Start Sol](prompts/start.md), [Re
 |---|---|
 | [Approved specification](plan.md) · [Test inventory](test-inventory.md) | Technical scope and all 267 starting checks |
 | [Architecture](architecture.md) · [Decisions](decisions.md) | Boundaries that agents must preserve |
+| [Manual checks and checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) | When Stephan should check integrated changes and how to report suspected regressions |
 | [Backlog by epic and wave](backlog.md) · [Tracking issue](issues/R00.md) | 10 epics, 49 tasks, 60 issues including the tracker |
 | [Dependency graph](dependencies.yaml) · [Label catalog](labels.yaml) | Parentage, direct blockers, colors and initial labels |
 | [Agent instructions](../../AGENTS.md) · [Orchestration](orchestration.md) | Assignment, review, evidence, escalation and restart |
