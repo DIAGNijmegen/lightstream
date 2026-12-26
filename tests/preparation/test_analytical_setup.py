@@ -65,3 +65,45 @@ def test_before_callback_graph_change_restores_registration():
     with pytest.raises(ValueError, match="callbacks changed"):
         _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [change]})
     assert model.layer is original
+
+def test_warm_hit_skips_generation_and_callbacks(monkeypatch, tmp_path):
+    from lightstream.core.analytical_geometry import cache as cache_module
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    path = tmp_path / "plan.json"
+    _prepare_analytical(model, 4, path)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("warm hit regenerated geometry")
+    monkeypatch.setattr(cache_module, "encode_analytical_cache", forbidden)
+    _prepare_analytical(model, 4, path, constructor_options={
+        "before_streaming_init_callbacks": [forbidden],
+        "after_streaming_init_callbacks": [forbidden],
+    })
+
+
+def test_install_failure_does_not_publish_or_retry(monkeypatch, tmp_path):
+    model = SymbolicOnly()
+    original = model.layer
+    calls = []
+    def fail(cls, model, tile, trace, bound, cache, **options):
+        calls.append("install")
+        raise RuntimeError("installation failed")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(fail), raising=False)
+    path = tmp_path / "plan.json"
+    with pytest.raises(RuntimeError, match="installation failed"):
+        _prepare_analytical(model, 4, path)
+    assert calls == ["install"] and model.layer is original and not path.exists()
+
+
+def test_unsupported_trace_fails_without_install(monkeypatch):
+    model = nn.Sequential(nn.AdaptiveAvgPool2d((1, 1)))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected installation")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", forbidden, raising=False)
+    with pytest.raises(ValueError, match="Unsupported FX node"):
+        _prepare_analytical(model, 4)
