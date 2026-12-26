@@ -115,3 +115,25 @@ def test_cuda_reducer_payload_order_and_distinct_views():
     assert len(payload) == 3
     assert torch.equal(payload[0], a) and torch.equal(payload[1], b) and torch.equal(payload[2], a)
     assert payload[0] is not payload[2]
+
+
+@pytest.mark.cpu_safe
+def test_repeated_stateless_merge_traces_as_two_leaf_calls():
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+
+    class RepeatedMerge(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.merge = StreamingMerge("add")
+
+        def forward(self, image):
+            return self.merge(self.merge(image, image), image)
+
+    registry = production_registry()
+    registration = registry.resolve_module(StreamingMerge)
+    assert registration.leaf and registration.streaming_layer is None
+    trace = trace_calls(RepeatedMerge(), registry)
+    calls = [call for call in trace.calls if call.target == "merge"]
+    assert len(calls) == 2
+    assert calls[0].call_id != calls[1].call_id
+    assert all(call.registration.streaming_layer is None for call in calls)

@@ -172,7 +172,6 @@ def production_registry():
         (StreamingNeighborhoodAttention2D, NeighborhoodAttentionGeometry(), False),
         (StreamingChannelLayerNorm, PointwiseGeometry(validate_channel_layer_norm), False),
         (StreamingLayerScale, PointwiseGeometry(validate_layer_scale), False),
-        (StreamingMerge, _ModuleMergeGeometry(), False),
         (ReducerAdapter, _TerminalReducerGeometry(), True),
     )
     for layer, geometry, subclasses in layers:

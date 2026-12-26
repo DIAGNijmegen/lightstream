@@ -127,6 +127,17 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
         """
         converted = cls(attention=module.attention)
         converted.attention_backend = module.attention_backend
+        converted._parameters = module._parameters.copy()
+        converted._buffers = module._buffers.copy()
+        converted._modules = module._modules.copy()
+        converted._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(converted, name, getattr(module, name))
+        converted._is_full_backward_hook = module._is_full_backward_hook
         converted.training = module.training
         object.__setattr__(converted, "_reference", module)
         if geometry is not None:
@@ -139,7 +150,17 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
         converted = getattr(self, "_reference", None)
         if converted is None:
             converted = NeighborhoodAttention2D(attention=self.attention)
-        converted.attention = self.attention
+        converted._parameters = self._parameters.copy()
+        converted._buffers = self._buffers.copy()
+        converted._modules = self._modules.copy()
+        converted._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(converted, name, getattr(self, name))
+        converted._is_full_backward_hook = self._is_full_backward_hook
         converted.attention_backend = self.attention_backend
         converted.training = self.training
         return converted
