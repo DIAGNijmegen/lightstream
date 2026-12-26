@@ -9,7 +9,7 @@ from torch.fx import Proxy
 
 from lightstream.core.analytical_geometry.operators.base import Operand
 from lightstream.core.analytical_geometry.tracer import trace_calls
-from lightstream.core.reducers import MeanReducer
+from lightstream.core.reducers import MeanReducer, SoftmaxAttentionReducer
 from lightstream.core.registry import OperatorRegistry
 
 
@@ -38,6 +38,7 @@ def registry():
     rules = OperatorRegistry()
     rules.register_module(nn.ReLU, geometry=object(), leaf=True)
     rules.register_module(MeanReducer, geometry=object(), leaf=True)
+    rules.register_module(SoftmaxAttentionReducer, geometry=object(), leaf=True)
     rules.register_function(operator.add, geometry=object())
     return rules
 
@@ -154,7 +155,7 @@ def test_nonterminal_reducer_is_rejected():
 class MultiPayload(nn.Module):
     def __init__(self):
         super().__init__()
-        self.reducer = MeanReducer()
+        self.reducer = SoftmaxAttentionReducer()
 
     def forward(self, x, mask=None):
         return [x, {"pool": self.reducer(x, x, mask=mask)}]
@@ -202,3 +203,64 @@ class SharedReducer(nn.Module):
 def test_shared_reducer_instance_cannot_own_two_outputs():
     with pytest.raises(ValueError, match="one public output"):
         trace_calls(SharedReducer(), registry())
+
+
+class MaskPayload(nn.Module):
+    def __init__(self, also_keyword):
+        super().__init__()
+        self.reducer = SoftmaxAttentionReducer()
+        self.also_keyword = also_keyword
+
+    def forward(self, x, mask=None):
+        if self.also_keyword:
+            return self.reducer(x, mask, mask=mask)
+        return self.reducer(x, mask)
+
+
+@pytest.mark.parametrize("also_keyword", [False, True])
+def test_mask_cannot_be_a_reducer_payload(also_keyword):
+    with pytest.raises(ValueError, match="mask cannot be a reducer payload"):
+        trace_calls(MaskPayload(also_keyword), registry())
+
+
+class Opaque(nn.Module):
+    def forward(self, x):
+        raise AssertionError("opaque body must never be traced")
+
+
+class OpaqueChild(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.opaque = Opaque()
+
+    def forward(self, x):
+        return self.opaque(self.opaque(x))
+
+
+def test_opaque_root_does_not_enter_forward():
+    rules = OperatorRegistry()
+    rules.register_module(Opaque, geometry=object(), leaf=True)
+    result = trace_calls(Opaque(), rules)
+    assert len(result.calls) == 1
+    assert result.calls[0].target == "root"
+    assert result.calls[0].args == (Operand(result.image),)
+    assert result.heads == (result.calls[0].call_id,)
+
+
+def test_opaque_child_resolves_each_call_once():
+    class CountingRegistry(OperatorRegistry):
+        def __init__(self):
+            super().__init__()
+            self.opaque_resolutions = 0
+
+        def resolve_module(self, module):
+            if isinstance(module, Opaque):
+                self.opaque_resolutions += 1
+            return super().resolve_module(module)
+
+    rules = CountingRegistry()
+    rules.register_module(Opaque, geometry=object(), leaf=True)
+    result = trace_calls(OpaqueChild(), rules)
+    assert len(result.calls) == 2
+    assert rules.opaque_resolutions == 2
+    assert result.calls[0].call_id != result.calls[1].call_id

@@ -5,9 +5,12 @@ real image. Providers are resolved once per call, while geometry propagation
 and cache serialization belong to later preparation stages.
 """
 
+from collections import defaultdict, deque
 from dataclasses import dataclass
+from inspect import Parameter, signature
 
-from torch.fx import GraphModule, Node, Tracer
+from torch import nn
+from torch.fx import Graph, GraphModule, Node, Tracer
 from torch.fx.proxy import TraceError
 
 from lightstream.core.analytical_geometry.operators.base import Operand
@@ -53,9 +56,11 @@ class _RegistryTracer(Tracer):
     def __init__(self, registry):
         super().__init__()
         self.registry = registry
+        self.leaf_rules = defaultdict(deque)
 
     def is_leaf_module(self, module, module_qualified_name):
         rule = self.registry.resolve_module(module)
+        self.leaf_rules[module_qualified_name].append(rule)
         if isinstance(module, AdditiveReducer):
             return True
         if rule is not None:
@@ -84,6 +89,30 @@ def _target_name(target):
     return f"{module}.{name}"
 
 
+def _opaque_root(model):
+    """Represent an opaque root as one call without entering its forward body."""
+    wrapper = nn.Module()
+    wrapper.add_module("root", model)
+    graph = Graph()
+    args, kwargs = [], {}
+    for parameter in signature(model.forward).parameters.values():
+        if parameter.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+            raise ValueError(
+                "Opaque root has variadic inputs; wrap it in a module with an explicit signature"
+            )
+        if parameter.default is Parameter.empty:
+            value = graph.placeholder(parameter.name)
+        else:
+            value = graph.placeholder(parameter.name, default_value=parameter.default)
+        if parameter.kind is Parameter.KEYWORD_ONLY:
+            kwargs[parameter.name] = value
+        else:
+            args.append(value)
+    result = graph.call_module("root", tuple(args), kwargs)
+    graph.output(result)
+    return GraphModule(wrapper, graph)
+
+
 def trace_calls(model, registry):
     """Trace and resolve a model using an explicit operator registry.
 
@@ -106,8 +135,13 @@ def trace_calls(model, registry):
         specialized module cannot be represented before installation.
     """
     tracer = _RegistryTracer(registry)
+    root_rule = registry.resolve_module(model)
     try:
-        graph = GraphModule(model, tracer.trace(model))
+        if root_rule is not None and root_rule.leaf:
+            graph = _opaque_root(model)
+            tracer.leaf_rules["root"].append(root_rule)
+        else:
+            graph = GraphModule(model, tracer.trace(model))
     except TraceError as error:
         raise ValueError(
             f"Cannot symbolically trace model {type(model).__qualname__}: {error}. "
@@ -132,8 +166,7 @@ def trace_calls(model, registry):
         if node.op in ("placeholder", "get_attr", "output"):
             continue
         if node.op == "call_module":
-            module = graph.get_submodule(node.target)
-            rule = registry.resolve_module(module)
+            rule = tracer.leaf_rules[node.target].popleft()
         elif node.op == "call_function":
             rule = registry.resolve_function(node.target)
         elif node.op == "call_method":
@@ -144,7 +177,7 @@ def trace_calls(model, registry):
             raise ValueError(f"Unsupported FX node {node.name}: {node.op} {_target_name(node.target)}; register a geometry provider")
         if node.op == "call_module" and rule.streaming_layer is not None:
             if node.target in specialized:
-                raise ValueError(f"Shared spatial module {node.target} at {specialized[node.target]} and {node.name} cannot be installed with distinct call-site geometry")
+                raise ValueError(f"Shared spatial module {node.target} at {specialized[node.target]} and {node.name} cannot be safely installed at multiple call sites; use separate module instances")
             specialized[node.target] = node.name
         calls.append(TraceCall(node.name, _target_name(node.target), node.op,
                                _reference(node.args),
@@ -156,6 +189,8 @@ def trace_calls(model, registry):
                 raise ValueError(f"{node.name}: reducers must be distinct terminal outputs")
             payload = node.args
             mask = node.kwargs.get("mask")
+            if masks and any(value is masks[0] for value in payload):
+                raise ValueError(f"{node.name}: mask cannot be a reducer payload; pass it only by mask keyword")
             if mask is not None and (not masks or mask is not masks[0]):
                 raise ValueError(f"{node.name}: pass the model mask input directly to the terminal reducer")
             if any(key != "mask" for key in node.kwargs):
