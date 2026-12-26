@@ -33,12 +33,16 @@ class ExtraBorder(GeometryOperator):
 
     def forward(self, context):
         source = context.resolve(context.args[0]).grid
+        lost = source.lost
         return ForwardGeometry(replace(source, height=source.height + 1,
-                                       width=source.width + 2), (1, 2))
+                                       width=source.width + 2,
+                                       lost=Lost(lost.top, lost.left,
+                                                 lost.bottom + 1, lost.right + 2)), (1, 2))
 
     def backward(self, context, forward, output_lost):
         return BackwardGeometry((OperandDependency(context.operands[0].binding_id,
-                                                    Lost(0, 0, 0, 0)),))
+            Lost(output_lost.top, output_lost.left,
+                 max(0, output_lost.bottom - 1), max(0, output_lost.right - 2))),))
 
     def output_size(self, input_sizes, metadata):
         if self.forbid_output_size:
@@ -62,5 +66,7 @@ def test_external_size_rule_round_trips_and_rebinds():
     original.forbid_output_size = True
     second = trace(ExtraBorder())
     bound = decode_analytical_cache(cache, second, bind_calls(second), (4, 5), 3, config)
+    assert bound.geometry.safe_step == (4, 5)
+    assert bound.geometry.output_grids[0].lost == Lost(0, 0, 1, 2)
     assert bound.output_sizes((7, 11)) == ((8, 13),)
     assert bound.output_sizes((13, 5)) == ((14, 7),)
