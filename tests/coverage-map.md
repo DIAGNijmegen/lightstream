@@ -16,6 +16,10 @@ The fused attention GeM test name says two payloads, but its source asserts six 
 
 These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
 
+T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid input steps, transform replay and size fallback. It uses synthetic geometry. All baseline tiling checks remain in their original files.
+
+T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` covering model and call identity, grid units, dependency direction, legacy import identity, duplicate names, live metadata and snapshots. No original checks moved.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
@@ -501,20 +505,8 @@ Each row identifies one baseline definition. The expectation is the observed bas
 
 ### T03 device selection
 
-The default `cpu_safe` marker includes the inspected registry, diagnostics,
-layer-export, output-structure and selection definitions marked in their source modules, including the three T04 shared-output definitions. Explicit `cuda` identifies the CUDA replay precision and
-real NATTEN smoke; `natten` identifies only the latter. Other definitions carry
-`legacy` pending device review. No baseline assertion was removed. Optional
-imports and full-tree collection require further audit. Marker classification
-is not evidence of a passing run. **Runtime unverified — owner-run.**
+The `cpu_safe` group covers non-model diagnostics, structure and aliases, layer exports, registry operations, marker controls, T05 grid planning and T06 data snapshots. T04 adds `tests/engine/test_shared_outputs.py` for FX and runtime head paths, sorted containers and the root leaf. T03 adds `tests/test_device_selection.py` for synthetic selection. The two T02 negative input checks use sentinels. Both must fail before a model call.
 
-Default CPU collection ignores the three optional NATTEN modules before import;
-those cases are not counted as skips or deselections. Other marker selections
-retain their existing collection behavior. Runtime unverified — owner-run.
+The four CUDA-only T02 controls retain strict native and tiled comparisons, tied parameters and the mixed-device rejection. The replay probe now locates its own class before checking precision. Two replay parameters and one real NATTEN GPU smoke bring the audited `cuda` selection to seven. The `natten` marker selects that smoke only. The device column describes the historical source. Unclassified checks are tagged `legacy` pending migration. Three modules with eager optional attention imports are excluded from default collection and retain all assertions. See [test selection](README.md#device-selection-t03).
 
-The T02 native and tiled model parity controls and tied-parameter copy check
-require CUDA. The helper rejects unavailable CUDA, CPU input or upstream, and
-model parameters or buffers on a different device before a model forward.
-The two rejection cases use data only and join the CPU-safe selection. The
-mixed-buffer rejection case requires CUDA. All remain Runtime unverified —
-owner-run; CUDA availability alone does not establish a passing parity result.
+**Runtime unverified — owner-run.**

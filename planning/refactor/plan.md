@@ -11,7 +11,7 @@ Lightstream should let a reader follow a model from PyTorch to streamed predicti
 - Preserve supported public imports, model factories, Lightning integration, output structures, masks, reducers and existing multi-input and multi-output behavior. Keep the existing examples usable for manual checks.
 - Rebuild the test suite around observable results. Document each test in plain language. Deliver complete MkDocs documentation alongside the refactor.
 - Leave native replacements for specialized layers, independently tiled input images, functional execution rewriting and the interactive playground for future work.
-- Stephan owns GPU verification, performance and historical tiling comparisons on his machines. These manual runs are independent of implementation, cleanup, integration and final approval. Do not add benchmark infrastructure, fixed percentage gates or old-versus-new comparison scripts.
+- Stephan owns setup, all test execution, examples, builds, profiling and historical tiling comparisons. Agents write tests and perform static review. Follow the [owner checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](orchestration.md#owner-checkpoints-and-regression-handling). Pending runs never gate implementation, cleanup, integration or final approval. Do not add benchmark infrastructure, fixed percentage gates or old-versus-new comparison scripts.
 
 **Correctness takes priority.** Reject unsupported spatial behavior with the operator, call site, failed assumption and remedy. Never silently measure geometry, guess a rule from tensor shape or reuse an unverified cache.
 
@@ -278,7 +278,7 @@ Start from the [plain-language inventory](test-inventory.md) of 267 test functio
 
 Include small CNN, residual, ConvNeXt, segmentation, neighborhood attention, reducer and structured-output cases where supported. Preserve the mixed-stride case with coarse features, upsampled detail and a pooled prediction, with and without a mask. Compare every head, the input gradient and encoder gradients. Test supported compilation and mixed precision separately where required.
 
-**Execution policy.** Plain `pytest` always runs the CPU suite, even on a GPU host. Include numerical equivalence by default. Avoid automatic device selection. Mark GPU cases explicitly and document how to select them. A proposed convention is `pytest -m cuda` for GPU checks and `pytest -m natten` for real backend checks. Ensure default exclusions do not suppress explicit selection. Verify default collection on CPU. Stephan handles GPU verification on his machines.
+**Execution policy.** Target a default suite of CPU-safe non-model checks only. All neural network execution, including reference models, equivalence checks and NATTEN, requires explicit GPU selection with no CPU fallback. Preserve numerical coverage. Document actual selectors and gaps in [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md). Until safe selection is established, avoid unrestricted pytest. Stephan alone runs collection and tests. These instructions supersede earlier ticket examples.
 
 Update `pytest.ini` and `.github/workflows/run_test.yaml` together with file moves. The existing production NATTEN job selects a single file by path. Keep real-backend verification available as a manual option outside required PR checks. When explicitly invoked, diagnose missing prerequisites and empty selections. Keep CPU stand-ins clearly separate. Report skips and unavailable environments honestly.
 
@@ -306,17 +306,17 @@ Deliver the full documentation with the refactor. Defer the interactive playgrou
 ### Documentation acceptance
 
 - Update related pages in each migration phase. Reconcile existing tutorials, model pages and legacy interface guidance with the final behavior. Keep useful existing links working or redirect them.
-- Build with the project documentation dependencies using `mkdocs build --strict`. Check navigation, internal links, rendered equations and diagrams, and generated API entries. Resolve stale import paths and missing documentation.
-- Run the CPU examples against the final public API. Verify the CNN walkthrough against the same expected values used in tests. Label optional hardware requirements and report examples that could not be exercised.
-- Include the site build and example results in the handoff. Publishing the site is a separate action.
+- Agents review source links, API references and example code. Stephan builds with `mkdocs build --strict` and checks navigation, rendered equations, diagrams and generated API entries.
+- Stephan runs examples against the final API, using GPU only for model execution. Compare the CNN walkthrough with the same expected values used in tests.
+- Include available build and example results in the handoff. Mark missing results unverified. Publishing the site is a separate action.
 
 ## 10. Migration order and exit criteria
 
-Keep each change reviewable and the affected checks passing. Update the relevant docs and tests in the same phase. These phases describe dependencies, not mandatory commit boundaries.
+Keep each change reviewable. Update the relevant docs and tests in the same phase. The table describes expected behavior. Distinguish reviewed implementation from runtime evidence. Pending owner runs do not block phases. Investigate reported regressions before relying on affected behavior.
 
 | Phase | Change | Exit criterion |
 |---|---|---|
-| 1. Inventory and reference | Map public imports, callbacks, examples, cache modes, existing tests and supported models. Establish the CPU reference helper | Independent numerical checks exercise forward and backward before production changes |
+| 1. Inventory and reference | Map public imports, callbacks, examples, cache modes, existing tests and supported models. Establish the independent reference helper | Review forward and backward comparisons before production changes. Reserve model execution for GPU |
 | 2. Separate shared behavior | Extract output structure helpers and runtime sizing, alignment and traversal from legacy measurement code | Both passes still plan and replay correctly. Geometry no longer imports the engine |
 | 3. Prove the extension interface | Implement registry copies, defaults, binding and configurable providers. Exercise a composite, activation and convolution | One registration supports a new pointwise target. External code needs no internal edits |
 | 4. Migrate analytical mathematics | Move operator rules by family and separate graph traversal. Preserve existing formulas, branches, heads and reducer groups | Hand-derived geometry and model equivalence checks pass. Custom output sizing works |

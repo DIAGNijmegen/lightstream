@@ -12,7 +12,30 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 | Packaging or documentation changes | 5 | Wheel, source archive and strict MkDocs site |
 | Reporting back to Sol | 6 | Revision, commands, results and failures |
 
-These examples match [refactor at b8586a4](https://github.com/DIAGNijmegen/lightstream/tree/b8586a48339ad0f0db815c1a90921b5ece5a8a30). For a later revision, check the current test source and [pytest configuration](pytest.ini) before broadening the selection. If a test moved, ask Sol for its replacement ID and device behavior.
+Use the guide from the same commit as the code you check. Sol maintains these instructions [during integration](planning/refactor/orchestration.md#keeping-manual-checks-current). See the [test guide](tests/README.md) for scope and the [coverage map](tests/coverage-map.md) for moved or retired tests. If a selector no longer matches, give Sol the SHA and test ID. Do not broaden the selection to work around it.
+
+## When to check the refactor
+
+Start with sections 1 and 2 now. After each checkpoint below, Sol sends a short note in chat and records it in [#373](https://github.com/DIAGNijmegen/lightstream/issues/373). Use the integrated commit in that note, even if the branch has advanced. These are reminders for Stephan. Agents continue without waiting.
+
+1. In your separate checks checkout, save any edits, then run `git fetch origin refactor`, `git switch --detach <SHA>` and `git rev-parse HEAD`. Replace `<SHA>` with the full commit from the checkpoint. Confirm the printed SHA matches. Use that revision's guide and environment.
+2. Run the smallest check Sol lists for the affected behavior. For a model, first do the CUDA preflight in section 3. If the selection is missing or could run a model on CPU, report a gap and skip it. The table describes goals. Sol adds actual selectors as tests land.
+3. Use section 6 to report the result. Keep the last passing SHA for each check in #373. If several reminders accumulated, start with the latest revision covering the same behavior and list earlier runs as unverified. A later pass does not prove an earlier commit passed.
+
+| After integration | What to check | What would indicate a regression |
+|---|---|---|
+| T03 | Review default collection and explicit GPU selection using Sol's updated instructions | A model can execute on CPU, a GPU selection is empty or a backend silently skips |
+| T09 | Registry isolation, built-in defaults and one external registration | A custom rule leaks between registries or overrides unrelated defaults |
+| **T19** | Hand-derived borders, output sizes and dependencies on rectangular inputs with a shifted last tile | A one-pixel error, missing coverage or duplicate ownership |
+| **T22 and T23** | First check cold, warm and stale preparation, then repeat through public callers after activation | A stale plan is reused, a real probe runs or tile counts unexpectedly change |
+| T29 and T30 | Installation, rollback, optimizer references, callback order and cleanup | Changed parameter identity or state leaking into the next image |
+| **T33 and T35** | Compare full and streamed outputs, input and parameter gradients on GPU, then repeat after engine cleanup | Seams, missing gradients, excess error or incorrect structured outputs |
+| T40 | Specialized layers and model parity, including section 4 where supported | Backend mismatch or divergence after an optimizer step |
+| T46 | Strict docs build and links to examples, section 5 | Build errors, stale imports or broken instructions |
+| **T47** | Repeat the last passing geometry, cache and replay cases after legacy removal | A missing import, changed tile layout or parity failure |
+| T48 | Review the final report, rerun affected checks and build artifacts | An unexplained failure or an unverified claim presented as passing |
+
+If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at the first discrepancy. Use the same input, seed, device, model settings and precision on the suspect revision and the last passing revision where compatible. A missing dependency or skipped case is a coverage gap, not evidence of a mathematical error.
 
 ### What about GitHub Actions?
 
@@ -62,22 +85,37 @@ python -m pip check
 
 ## 2. Quick non-model checks
 
-Run the registry, structured output and marker controls on an ordinary workstation. The FX case constructs a graph from nodes without a model forward. The validator checks the handoff files and their original dependency graph.
+Run the registry, structured output and marker controls on an workstation with the general environment. The FX case constructs a graph from nodes without a model forward. The validator checks the handoff files and their original dependency graph.
 
 ```sh
 python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
 python planning/refactor/validate.py
 ```
 
-Expect 13 passes (8 registry, 3 output and 2 selection checks) and a summary of 60 cards, 59 parent links and 78 direct dependencies. Selector tests use synthetic examples to distinguish default, CUDA and NATTEN cases. A missing test or unexpected deselection leaves that check unverified.
+Expect 13 passes (8 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
 
-For the independent reference, check the diagnostics only. The shifted residual and root convolution controls lack a GPU-only path.
+### Planning and model geometry without a forward pass
+
+From the same checkout, check the last row and column of a shifted grid and the common step across heads.
 
 ```sh
-python -m pytest -ra -m cpu_safe tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
 ```
 
-Expect six passes. A deliberate gradient error must identify its parameter and coordinate. Shape, structure, precision and missing-gradient mismatches should fail inside the helper and satisfy the negative assertions.
+Expect 11 passes across the two files. Four cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+
+Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
+
+### T03 device selection
+
+Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
+
+```sh
+python -m pytest --collect-only -q
+python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
+```
+
+Expect 43 default cases at the T03 integration and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -90,11 +128,34 @@ python -c "import torch, sys; print(torch.__version__, torch.version.cuda); sys.
 
 **Stop unless a CUDA device name is printed.** CUDA visibility alone cannot make arbitrary tests GPU-only. The selected case explicitly places its module and inputs on CUDA.
 
+### Inspect the CUDA selection
+
+On a CUDA host, after the preflight, inspect the exact paths before running a model. These two commands collect cases only.
+
+```sh
+python -m pytest --collect-only -q -m cuda tests/equivalence/test_reference.py tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+```
+
+Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Replay precision
+
 ```sh
 python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision
 ```
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
+
+### Reference gradients on CUDA
+
+After the preflight, compare a shifted residual and a root convolution against full-image PyTorch. The two other cases cover copying tied parameters and rejecting mixed-device buffers before a forward.
+
+```sh
+python -m pytest -ra -v -m cuda tests/equivalence/test_reference.py
+```
+
+Expect four passes on CUDA. A missing named gradient, a shifted-edge mismatch or an undetected perturbation indicates a regression. If any case skips, record the missing coverage and stop. These cases do not establish parity for all layers. The wider legacy model suite still lacks a verified GPU-only selector.
 
 ## 4. Real NATTEN on CUDA
 
@@ -151,6 +212,7 @@ Machine / OS / Python / torch / CUDA / GPU / NATTEN:
 Exact command:
 Passed / failed / skipped / unrun:
 First failure and traceback or report path:
+Last passing SHA for this case, if known:
 Please record this against the tested revision and triage any defect.
 Continue unrelated implementation without waiting for further runs.
 ```
