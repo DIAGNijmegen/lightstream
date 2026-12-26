@@ -57,6 +57,8 @@ class NeighborhoodAttentionGeometry(GeometryOperator):
                                            "increase the tile size")
         return bindings[0], kernel
 
+    version = 1
+
     def forward(self, context):
         """Return unchanged dimensions and conservative valid-query borders."""
         binding, kernel = self._input_and_kernel(context)

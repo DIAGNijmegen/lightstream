@@ -1,0 +1,262 @@
+"""Metadata-only analytical cache controls."""
+
+import pytest
+from torch import nn
+
+from lightstream.core.analytical_geometry.cache import (
+    analytical_fingerprint, decode_analytical_cache, encode_analytical_cache,
+)
+from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
+from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+from lightstream.core.registry import OperatorRegistration
+
+pytestmark = pytest.mark.cpu_safe
+
+
+def fixture():
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    trace = trace_calls(nn.Sequential(nn.Identity()), default_registry())
+    bound, calls = plan_resolved_trace(trace, (8, 10), 3)
+    plan, _ = finalize_plan(bound, calls, (1, 1))
+    return trace, calls, plan
+
+
+def config(call):
+    return ("static",)
+
+
+def test_data_round_trip_rebinds_sizes_and_rejects_stale_identity():
+    trace, calls, plan = fixture()
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    bound = decode_analytical_cache(cache, trace, calls, (8, 10), 3, config)
+    assert bound.output_sizes((11, 13)) == ((11, 13),)
+    assert bound.geometry.minimum_tile_size == (1, 1)
+    assert bound.geometry.safe_step == (8, 10)
+    assert bound.geometry.input_dependency == (trace.image, (0, 0, 0, 0))
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(cache, trace, calls, (9, 10), 3, config)
+    with pytest.raises(ValueError, match="schema"):
+        decode_analytical_cache({"engine_cache_version": 1}, trace, calls, (8, 10), 3, config)
+
+
+def test_provider_version_and_unverifiable_configuration_rejected():
+    trace, calls, _ = fixture()
+    for provider in (ConvolutionGeometry(), InterpolationGeometry(), NeighborhoodAttentionGeometry()):
+        assert provider.version == 1
+    registration = OperatorRegistration("module", nn.Identity, object())
+    from dataclasses import replace
+    trace = replace(trace, calls=(replace(trace.calls[0], registration=registration),))
+    with pytest.raises(ValueError, match="provider version"):
+        analytical_fingerprint(trace, calls, (8, 10), 3, config)
+    trace, calls, _ = fixture()
+    with pytest.raises(ValueError, match="unverifiable"):
+        analytical_fingerprint(trace, calls, (8, 10), 3, lambda call: object())
+
+def test_cache_rejects_corruption_types_and_recomputed_malformed_plan():
+    from lightstream.core.analytical_geometry.cache import _digest
+    trace, calls, plan = fixture()
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    changed = dict(cache, plan=cache["plan"][:-1] + ((trace.image, (0, 0, 0, 1)),))
+    with pytest.raises(ValueError, match="digest"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    malformed = list(cache["plan"])
+    malformed[1] = ((True,) + malformed[1][0][1:],)
+    malformed = tuple(malformed)
+    changed = dict(cache, plan=malformed, digest=_digest((cache["schema"], cache["fingerprint"], malformed)))
+    with pytest.raises(ValueError, match="grid dimensions"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    changed = dict(cache, plan=list(cache["plan"]))
+    with pytest.raises(ValueError, match="immutable data"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+    changed = dict(cache, schema=True)
+    with pytest.raises(ValueError, match="schema"):
+        decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
+
+
+def test_nested_output_with_repeated_head_round_trips():
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    class Nested(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.identity = nn.Identity()
+
+        def forward(self, image):
+            value = self.identity(image)
+            return {"group": [value, {"again": value}]}
+
+    trace = trace_calls(Nested(), default_registry())
+    bound, calls = plan_resolved_trace(trace, (8, 10), 3)
+    plan, _ = finalize_plan(bound, calls, (1, 1))
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    restored = decode_analytical_cache(cache, trace, calls, (8, 10), 3, config)
+    assert restored.geometry.output_spec == plan.output_spec
+    assert len(trace.heads) == 2 and trace.heads[0] == trace.heads[1]
+    assert restored.output_sizes((11, 13)) == ((11, 13), (11, 13))
+
+
+def test_unfinalized_and_invalid_plan_fields_are_rejected():
+    from lightstream.core.analytical_geometry.cache import _digest
+    trace, calls, plan = fixture()
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    for index, replacement in ((7, None), (9, None), (10, None)):
+        payload = list(cache["plan"])
+        payload[index] = replacement
+        payload = tuple(payload)
+        edited = dict(cache, plan=payload, digest=_digest((cache["schema"], cache["fingerprint"], payload)))
+        with pytest.raises(ValueError):
+            decode_analytical_cache(edited, trace, calls, (8, 10), 3, config)
+    payload = list(cache["plan"])
+    payload[8], payload[9] = (2, 2), (3, 4)
+    payload = tuple(payload)
+    with pytest.raises(ValueError, match="multiple"):
+        decode_analytical_cache(dict(cache, plan=payload, digest=_digest((cache["schema"], cache["fingerprint"], payload))),
+                                trace, calls, (8, 10), 3, config)
+    payload = list(cache["plan"])
+    initial = list(payload[1][0])
+    initial[4] = (1, 0)
+    payload[1] = (tuple(initial),)
+    payload = tuple(payload)
+    with pytest.raises(ValueError, match="initial grid"):
+        decode_analytical_cache(dict(cache, plan=payload, digest=_digest((cache["schema"], cache["fingerprint"], payload))),
+                                trace, calls, (8, 10), 3, config)
+
+
+def test_cache_splice_and_forged_constraints_are_rejected():
+    from lightstream.core.analytical_geometry.cache import _digest
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    def make(stride):
+        trace = trace_calls(nn.Sequential(nn.Conv2d(1, 1, 1, stride=stride)), default_registry())
+        _, calls = plan_resolved_trace(trace, (8, 10), 1)
+        return trace, calls, encode_analytical_cache(trace, calls, (8, 10), 1)
+
+    first_trace, first_calls, first = make(1)
+    second_trace, second_calls, second = make(2)
+    splice = dict(second, plan=first["plan"], digest=first["digest"])
+    with pytest.raises(ValueError, match="digest"):
+        decode_analytical_cache(splice, second_trace, second_calls, (8, 10), 1)
+    fresh_trace, fresh_calls, _ = make(1)
+    restored = decode_analytical_cache(first, fresh_trace, fresh_calls, (8, 10), 1)
+    assert restored.output_sizes((11, 13)) == ((11, 13),)
+    for index, value in ((7, (9, 1)), (10, (first_trace.image, (8, 0, 0, 0)))):
+        payload = list(first["plan"])
+        payload[index] = value
+        payload = tuple(payload)
+        digest = _digest((first["schema"], first["fingerprint"], payload))
+        with pytest.raises(ValueError):
+            decode_analytical_cache(dict(first, plan=payload, digest=digest),
+                                    first_trace, first_calls, (8, 10), 1)
+    payload = list(first["plan"])
+    records = list(payload[0])
+    record = list(records[0])
+    record[4] = record[4] + (("forged", 1),)
+    records[0] = tuple(record)
+    payload[0] = tuple(records)
+    payload = tuple(payload)
+    digest = _digest((first["schema"], first["fingerprint"], payload))
+    with pytest.raises(ValueError, match="metadata"):
+        decode_analytical_cache(dict(first, plan=payload, digest=digest),
+                                first_trace, first_calls, (8, 10), 1)
+
+
+def test_fresh_external_provider_is_rebound_without_propagation():
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    class Provider(PointwiseGeometry):
+        version = 1
+
+        def __init__(self, trap):
+            super().__init__()
+            self.trap = trap
+
+        def cache_fingerprint(self):
+            return ("same-rule",)
+
+        def forward(self, context):
+            if self.trap:
+                raise AssertionError("cache hit propagated forward")
+            return super().forward(context)
+
+        def backward(self, context, forward, output_lost):
+            if self.trap:
+                raise AssertionError("cache hit propagated backward")
+            return super().backward(context, forward, output_lost)
+
+        def output_size(self, sizes, metadata):
+            if not self.trap:
+                raise AssertionError("stale provider used")
+            return sizes[0]
+
+    def make(trap):
+        registry = default_registry()
+        registry.register_module(nn.Identity, geometry=Provider(trap), leaf=True, replace=True)
+        trace = trace_calls(nn.Sequential(nn.Identity()), registry)
+        return trace, bind_calls(trace)
+
+    first_trace, first_calls = make(False)
+    cache = encode_analytical_cache(first_trace, first_calls, (8, 10), 3)
+    fresh_trace, fresh_calls = make(True)
+    restored = decode_analytical_cache(cache, fresh_trace, fresh_calls, (8, 10), 3)
+    assert restored.output_sizes((11, 13)) == ((11, 13),)
+    rebound = decode_analytical_cache(cache, fresh_trace, first_calls, (8, 10), 3)
+    assert rebound.output_sizes((11, 13)) == ((11, 13),)
+    missing = default_registry()
+    missing._modules.pop(nn.Identity)
+    with pytest.raises(ValueError, match="Unsupported FX node"):
+        trace_calls(nn.Sequential(nn.Identity()), missing)
+
+
+def test_reversed_dependencies_rebind_and_duplicate_or_empty_bounds_fail():
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.cache import _digest
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    class Fork(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.left = nn.Identity()
+            self.right = nn.Identity()
+
+        def forward(self, image):
+            return self.left(image) + self.right(image)
+
+    trace = trace_calls(Fork(), default_registry())
+    calls = bind_calls(trace)
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3)
+    entries = list(cache["plan"][0])
+    record = list(entries[-1])
+    metadata = dict(record[4])
+    dependencies = metadata["operand_dependencies"]
+    assert len(dependencies) == 2
+
+    def edited(operands):
+        changed_metadata = tuple((name, operands if name == "operand_dependencies" else value)
+                                 for name, value in record[4])
+        changed_record = tuple(record[:4] + [changed_metadata])
+        changed_entries = tuple(entries[:-1] + [changed_record])
+        payload = (changed_entries,) + cache["plan"][1:]
+        return dict(cache, plan=payload,
+                    digest=_digest((cache["schema"], cache["fingerprint"], payload)))
+
+    restored = decode_analytical_cache(edited(tuple(reversed(dependencies))), trace, calls, (8, 10), 3)
+    assert restored.output_sizes((11, 13)) == ((11, 13),)
+    with pytest.raises(ValueError, match="operand dependencies"):
+        decode_analytical_cache(edited((dependencies[0], dependencies[0])), trace, calls, (8, 10), 3)
+    oversized = ((dependencies[0][0], (8, 0, 0, 0)), dependencies[1])
+    with pytest.raises(ValueError, match="consumes input grid"):
+        decode_analytical_cache(edited(oversized), trace, calls, (8, 10), 3)

@@ -20,6 +20,8 @@ class ConvolutionGeometry(GeometryOperator):
     coordinates. Dependency envelopes may overlap and are not ownership.
     """
 
+    version = 1
+
     def forward(self, context):
         """Calculate the output grid and serializable window parameters."""
         source = self._source(context)
