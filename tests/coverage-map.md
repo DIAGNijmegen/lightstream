@@ -4,9 +4,11 @@ The original source snapshot is [the baseline inventory](../planning/refactor/te
 
 ## Assertion spot checks
 
+T23 replaces three measured cache assertions with cold generation, warm current-provider reuse and stale or damaged plan controls. The constructor cases retain callback ordering, weight and gradient identity, warm setup without a model copy, saliency toggles and rollback after the second conversion. The former cold and warm rollback definitions share one parametrized assertion. Equivalent analytical reloads keep registration and hooks stable. Real output checks move to explicit CUDA. Distributed coordination and two-device prediction have separate selectors. The CLI controls reject every retired comparison direction and keep the independent untiled reference.
+
 - `tests/engine/test_output_structure_forward_backward.py`: nested flattening sorts dictionary keys and asserts ordered paths `loss_components[0][0]`, `loss_components[0][1]`, `p_fused` and tensor element counts 1, 2, 1. Named strides are looked up and mutation raises `TypeError`. The third case is a separate shifted replay regression comparing input, weight and bias gradients; these assertions do not themselves establish full nested forward/backward parity.
 - `tests/layers/test_natten_gpu_smoke.py`: the real CUDA NATTEN smoke checks a forward hook receives CUDA float32 input, compares output and input gradients by spatial region and named parameter gradients, and compares parameters after an SGD step. It verifies the real backend was called. Stephan owns this optional GPU run.
-- `tests/modules/test_streaming_module_gloo.py`: a two-worker launcher uses a 120-second subprocess timeout. Rank-zero setup failure and peer installation failure must be reported on both ranks; a separate case requires rank-one builder failure on both ranks before any probes or measurements. Measurement and probe counts are implementation-specific and need replacement when analytical preparation lands; the bounded, collective failure guarantees remain.
+- `tests/modules/test_streaming_module_gloo.py`: T23 keeps the bounded two-worker Gloo launcher, restoration on peer setup failure and builder errors. Installation and cache generation counters replace measured probes. Symbolic workers check cold, strict, warm, stale, malformed, divergent and interrupted setup. The prediction shape assertion moved to an explicit dual-CUDA Lightning case. Both distributed selectors require opt-in.
 
 The NATTEN fixture checks CUDA availability only when `LIGHTSTREAM_REQUIRE_NATTEN=1`; it does not move tensors to CUDA. In particular, `test_real_natten_nhwc_matches_untiled_nchw_wrapper` creates CPU tensors. The optional module-level imports and fixture do not make that file a safe GPU-only selection. T03 and T40 must establish safe device selection; see #387.
 
@@ -67,6 +69,8 @@ T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolat
 T36 adds `tests/geometry/test_local_controls.py` and `tests/extensions/test_custom_sizing.py` for independent geometry and user-defined image sizing across tile plans. Existing assertions remain in place.
 
 T22 adds `tests/preparation/test_analytical_setup.py` and `tests/preparation/test_analytical_binding.py` and `tests/preparation/test_analytical_setup_cuda.py` for probe-free setup, rollback, cold and warm plans and separate CUDA metadata comparisons. Existing assertions remain in place.
+
+T23 adds `tests/preparation/test_analytical_setup.py` and `tests/engine/test_constructor_failure_restore.py` and `tests/preparation/test_analytical_cache_api.py` and `tests/modules/test_prepare_streaming.py` and `tests/modules/test_streaming_public_api.py` and `tests/extensions/test_comparison_options.py` for public registry and cache activation, rollback and old comparison diagnostics. Existing assertions remain in place.
 
 ## Known displaced checks
 

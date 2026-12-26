@@ -293,7 +293,7 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py
 ```
 
-Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 adds private setup. Public activation follows in T23.
+Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
 
 ### Atomic cache storage
 
@@ -317,7 +317,30 @@ Expect 3 passes and zero skips. For the three padded convolutions, check interio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 22 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes switch at T23. The two symbolic files are outside the listener groups.
+Expect 34 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+
+### Public preparation and cache reuse
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/engine/test_constructor_failure_restore.py tests/preparation/test_analytical_cache_api.py tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py tests/extensions/test_comparison_options.py
+```
+
+Expect 60 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend.
+
+### Two-rank preparation on data only
+
+Use a separate PowerShell session with Gloo available and the Lightning test dependencies installed. These symbolic workers never run a model on a tensor. Run from the checks root. The timeout covers each pair of processes.
+
+```powershell
+$env:LIGHTSTREAM_RUN_GLOO = '1'
+try {
+    python -m pytest -ra -v -m cpu_safe tests/modules/test_streaming_module_gloo.py
+} finally {
+    Remove-Item Env:LIGHTSTREAM_RUN_GLOO -ErrorAction SilentlyContinue
+}
+```
+
+Expect eight passes with no timeouts. Every worker should see each injected error. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
 
 ### T03 device selection
 
@@ -328,7 +351,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 322 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 375 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -391,6 +414,22 @@ python -m pytest -ra -v -m cuda tests/preparation/test_analytical_setup_cuda.py
 ```
 
 Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls. The separate `preparation` listener group selects these same four cases. Check issue #373 before running. A laptop without CUDA can skip this selection. The `full` group excludes it.
+
+### Public cache output on CUDA
+
+Run the section 3 preflight and stop if CUDA is unavailable. Use these two FP64 cases in an environment with PyTorch and project dependencies.
+
+```sh
+python -m pytest -ra -v -m cuda tests/modules/test_streaming_public_api.py::test_prepared_cache_cuda_output_shape
+```
+
+Expect two passes. Both the reused plan and a regenerated stale plan should preserve the predicted output shape. The two-worker prediction control needs two visible GPUs, Lightning and a Gloo-capable PyTorch build. Run that selector only on an allocation that provides both devices.
+
+```sh
+LIGHTSTREAM_RUN_GLOO=1 python -m pytest -ra -v -m cuda tests/modules/test_streaming_module_gloo.py
+```
+
+Expect a single pass. Both workers should report output shape (1, 2, 16, 16) and rank zero should publish once. Keep this selector outside the laptop checks.
 
 ### Transaction controls on CUDA
 

@@ -47,7 +47,7 @@ The SSHR command compares four native-resolution branches at strides 4, 8, 16, a
 | CNN | 128 | 368 × 368 | Tile size must be even and at least 32. Both image dimensions must be even. |
 | ResNet | 2560 | 3200 × 3200 | Tile size must be positive. Tile and image dimensions must be multiples of 32. |
 | ConvNeXt | 3200 | 3200 × 3328 | Tile size must be positive. Tile and image dimensions must be multiples of 32. |
-| NAT | 2560 | 3072 × 3104 | Tile size must be positive. Tile and image dimensions must be multiples of 32. Larger variants may need larger tiles. |
+| NAT | 2560 | 4800 × 4800 | Tile size must be positive. Tile and image dimensions must be multiples of 32. Larger variants may need larger tiles. |
 | Segment | 768 | 1440 × 1520 | Tile size must be positive. Tile and image dimensions must be multiples of 16. |
 | SSHR | 3072 | 4608 × 4608 | Tile size must be positive. Tile and image dimensions must be multiples of 256 for the ResNet18 rectification path. |
 

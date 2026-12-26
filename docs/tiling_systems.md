@@ -170,17 +170,18 @@ The two caches can choose different tile origins and divide that same sum into d
 
 ## 6. Run and interpret the comparison
 
-Run this command from the repository root in an environment with PyTorch and Lightstream's dependencies.
+Use a CUDA environment with the project installed. From the repository root, confirm the device first. Stop if the preflight exits with a failure.
 
 ```bash
-python -m examples.tiling.compare_analytical_cnn --tile-size 128
+python -c "import torch, sys; print(torch.__version__, torch.version.cuda); sys.exit('STOP: CUDA unavailable') if not torch.cuda.is_available() else print(torch.cuda.get_device_name(0))"
+python -m examples.tiling.compare_analytical_cnn --tile-size 128 --device cuda --strict
 ```
 
-The example runs both models on CPU in FP64. It builds a standalone FX cache for forward and backward, installs it in cache-only mode, and measures a legacy cache independently. The report shows cache geometry, tile plans, FP64 errors, and a final verdict for each comparison. Use `--verbose` for per-layer geometry, full tile origins, and more parameter diagnostics.
+The example compares untiled PyTorch with the public analytical preparation route. Each runs in FP64 on CUDA. The two copies use identical weights, the same image and the same output gradient. The script compares the output, input gradient and every trainable parameter gradient. Inspect tile origins to make sure the image crosses a seam.
 
-Both streaming engines start with the same parameters as the untiled model and receive the same image and upstream gradient. By default the script compares both tiled paths against untiled PyTorch and directly against each other. It checks the forward output, input gradient, and all trainable parameter gradients. The defaults are `rtol=1e-10` and `atol=1e-11`. Each streaming path must cross a tile seam. Cache field differences are diagnostic. Use `--compare analytical-vs-untiled` to isolate that pair and `--strict` to fail on numerical differences outside tolerance. See `examples/tiling/README.md` for ResNet commands, probe options, and a recipe for adding a model.
+The default thresholds are `rtol=1e-10` and `atol=1e-11`. Use `--strict` for a failing exit on numerical disagreement. To compare against measured tiling, use the historical checkout for that run and record both revisions. Only `--compare analytical-vs-untiled` is supported here. The following tables describe the historical comparison and its predictions. They are separate from validation of the activated implementation.
 
-### Recorded FP64 output on a `384×416` image
+### Historical FP64 output on a `384×416` image
 
 These are the maximum absolute errors from the recorded run, using `128×128` tiles. Both cache paths used 16 tiles for each model.
 
@@ -219,8 +220,8 @@ The CNN example uses two single-input, single-output convolutional models with e
 
 | File in the repository | What to read there |
 |---|---|
-| `examples/tiling/compare_analytical_cnn.py` | Single convolution and small CNN definitions and CPU entry point. |
-| `examples/tiling/compare_analytical_resnet.py` | ResNet feature extractors and CPU and CUDA entry point. |
+| `examples/tiling/compare_analytical_cnn.py` | Single convolution and small CNN definitions and CUDA entry point. |
+| `examples/tiling/compare_analytical_resnet.py` | ResNet feature extractors and CUDA entry point. |
 | `examples/tiling/compare_analytical_convnext.py` | Selectable ConvNeXt backbones through their final spatial feature stage. |
 | `examples/tiling/_comparison.py` | Shared execution of selected cache and parity checks. |
 | `examples/tiling/_reporting.py` | Tile summaries, numerical comparisons, and final verdicts. |
