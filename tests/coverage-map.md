@@ -56,6 +56,8 @@ T26 adds `tests/layers/test_upsampling_contract.py` for pre- and post-scale stri
 
 T18 adds `tests/geometry/test_forward_planning_contract.py` and `tests/geometry/test_forward_binding_contract.py` for operand binding, repeated calls and rectangular image sizes. Existing assertions remain in place.
 
+T29 adds `tests/preparation/test_transaction_contract.py` and `tests/preparation/test_transaction_registry.py` and `tests/preparation/test_transaction_reducer_groups.py` and `tests/layers/test_attention_layer_contract.py` for ordered reducer groups, restoration, aliases and install failure recovery. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
