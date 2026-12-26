@@ -171,3 +171,12 @@ def test_legacy_unrelated_deserialization_runtime_error_propagates(tmp_path, mon
     monkeypatch.setattr(torch, "load", fail)
     with pytest.raises(RuntimeError, match="unrelated device failure"):
         TileCacheStore(path, {}).load()
+
+
+def test_legacy_invalid_protocol_is_a_miss(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.cache"
+    path.write_bytes(b"placeholder")
+    def fail(*args, **kwargs):
+        raise RuntimeError("Invalid protocol version: 2")
+    monkeypatch.setattr(torch, "load", fail)
+    assert TileCacheStore(path, {}).load() is None
