@@ -293,7 +293,7 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py
 ```
 
-Expect 16 passes and zero skips. These checks use symbolic inputs and graph metadata only. A matching plan must preserve nested paths and output sizes when rebound. Changing weights alone should permit reuse. Changing an edge, tile, operator setting or provider version should invalidate the plan. A corrupt or measured cache must be rejected. Public cold and warm setup follow at T22. The listener groups omit these files.
+Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. Public setup follows at T22.
 
 ### T03 device selection
 
@@ -304,7 +304,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 267 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 273 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
