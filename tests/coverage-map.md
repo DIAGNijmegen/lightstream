@@ -26,6 +26,8 @@ T31 adds `tests/engine/test_output_assembly_data.py` for mask validation, equiva
 
 T30 adds `tests/engine/test_lifecycle_data.py` for binding callbacks once, inference order, delayed replay and cleanup after nested failures. No original assertion was displaced.
 
+T08 adds `tests/geometry/test_operator_contract.py` for per-call size metadata, scalar and keyword operand resolution, repeated references and actionable binding errors. All baseline checks stay in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
