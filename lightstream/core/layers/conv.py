@@ -176,6 +176,7 @@ conv2d = StreamingConv2dF.apply  # type:ignore
 
 
 class StreamingConv2d(_ConvNd):
+    reference_type = nn.Conv2d
     def __init__(
         self,
         in_channels,
@@ -249,6 +250,48 @@ class StreamingConv2d(_ConvNd):
             mod.bias.requires_grad = self.bias.requires_grad
         return mod
 
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install a convolution while retaining its parameter objects.
+
+        Geometry metadata contains kernel, local stride, padding, dilation and
+        the input-grid stride in input pixels. Backward loss is bound separately.
+        """
+        if not isinstance(module, nn.Conv2d):
+            raise TypeError("Expected torch.nn.Conv2d")
+        kernel, stride, padding, dilation, input_stride = geometry.size_metadata
+        if (tuple(kernel), tuple(stride), tuple(padding), tuple(dilation)) != (
+            module.kernel_size, module.stride, module.padding, module.dilation
+        ) or module.padding_mode != "zeros":
+            raise ValueError("Convolution geometry must match the reference configuration")
+        layer = cls(module.in_channels, module.out_channels, module.kernel_size,
+                    module.stride, module.padding, module.dilation, module.groups,
+                    module.bias is not None, module.padding_mode)
+        layer.weight = module.weight
+        layer.bias = module.bias
+        layer.output_stride = torch.tensor((1, *input_stride))
+        layer.train(module.training)
+        object.__setattr__(layer, "_reference_module", module)
+        return layer
+
+    def to_reference(self):
+        """Restore the native object with the currently bound parameters."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = self.to_torch_conv2d()
+        module.weight = self.weight
+        module.bias = self.bias
+        module.train(self.training)
+        return module
+
+    def begin_pass(self, plan, phase):
+        """Reset the traversal cursor for each forward or replay pass."""
+        self.reset()
+
+    def begin_tile(self, context):
+        """Retain an independent input-pixel box for delayed backward."""
+        box = context.input_box
+        self.input_loc = Box(box.y, box.height, box.x, box.width, box.sides)
     def reset(self):
         self.seen_indices = Box(0, 0, 0, 0, None)
         self.input_loc = Box(0, 0, 0, 0, None)
