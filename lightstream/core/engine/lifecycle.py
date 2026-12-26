@@ -50,6 +50,8 @@ class LifecycleBindings:
     Supply the installation's modules once; rebuild this object after enabling
     or disabling layers. Each scope keeps its own successful starts so that
     nested scopes and delayed replay do not overwrite each other's state.
+    An end-only participant starts implicitly when reached; a rejected begin
+    is never paired, and participants after it are not reached.
     """
 
     def __init__(self, modules):
@@ -69,6 +71,16 @@ class LifecycleBindings:
                     raise TypeError(f"Lifecycle callbacks for {name} must be callable")
                 pairs.append((begin, end))
         return tuple(pairs)
+
+    @staticmethod
+    def _note_cleanup(primary, error):
+        """Record cleanup failures when supported without risking the primary."""
+        try:
+            add_note = getattr(primary, "add_note", None)
+            if add_note is not None:
+                add_note(f"Lifecycle cleanup failed: {error!r}")
+        except BaseException:
+            pass
 
     @staticmethod
     @contextmanager
@@ -92,12 +104,11 @@ class LifecycleBindings:
                     end(*args)
                 except BaseException as error:
                     if primary is not None:
-                        if hasattr(primary, "add_note"):
-                            primary.add_note(f"Lifecycle cleanup failed: {error!r}")
+                        LifecycleBindings._note_cleanup(primary, error)
                     elif cleanup_error is None:
                         cleanup_error = error
-                    elif hasattr(cleanup_error, "add_note"):
-                        cleanup_error.add_note(f"Additional lifecycle cleanup failed: {error!r}")
+                    else:
+                        LifecycleBindings._note_cleanup(cleanup_error, error)
             if primary is None and cleanup_error is not None:
                 raise cleanup_error
 
