@@ -5,6 +5,8 @@ Sol fills every field before dispatch. For T07 use #386, E03, specification §4,
 ```text
 You are Terra. Implement only <task ID, issue URL and outcome> for
 DIAGNijmegen/lightstream. Report to Sol. Reviewer: <review owner>.
+For needs:agent-review, hand the final SHA to Sol for separate agent
+review and Sol approval. Do not self-approve or take T49.
 Worktree: <absolute path>. Task branch: <branch>. Base: <refactor SHA>.
 Owned paths: <files>. Coordinate other shared edits with Sol first.
 

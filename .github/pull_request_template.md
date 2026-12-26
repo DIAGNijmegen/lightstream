@@ -13,3 +13,5 @@ Record commands, environments, results and skipped or pending checks. Link appli
 ## Integration
 
 Identify dependencies, review needs and follow-up checks on the target branch. Keep dependent work blocked until integration is verified.
+
+For `needs:agent-review` refactor tasks, record the independent reviewer, reviewed SHA, findings and resolutions, Sol’s decision and applicable verification or gaps. Leave T49 to Stephan.
