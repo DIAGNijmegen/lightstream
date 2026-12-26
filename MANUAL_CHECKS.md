@@ -285,7 +285,7 @@ Expect 21 passes before any eager model call. Register two reducers in reverse o
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_backward_plan_contract.py tests/geometry/test_alignment_controls.py
 ```
 
-Expect 21 passes and zero skips. On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
+Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
 
 ### T03 device selection
 
