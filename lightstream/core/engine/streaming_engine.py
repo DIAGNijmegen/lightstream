@@ -225,8 +225,16 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             If the cache version is incompatible.
         """
         if self.analytical_plan is not None:
+            # Reload is restricted to the already-installed plan. The saved
+            # reference trace is used because tracing streaming layers would
+            # describe different operators. Re-prepare after topology changes.
             from lightstream.core.analytical_geometry.cache import decode_analytical_cache
 
+            transaction = self._analytical_installation
+            if transaction is None or any(
+                    parent._modules.get(name) is not replacement
+                    for parent, name, _, replacement in transaction._changes):
+                raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
             bound = decode_analytical_cache(
                 state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
             )
