@@ -180,3 +180,34 @@ def test_symbolic_trace_to_rebound_plan_with_masked_reducer():
     assert len(rebound_calls) == 3
     assert rebound.output_sizes((24, 31)) == ((12, 11),) * 3
     assert artifact.output_size_transforms == bound.geometry.output_size_transforms
+
+
+@pytest.mark.parametrize("changes, error", [
+    ({"stride": (0, 1)}, "stride"),
+    ({"origin": (object(), 0)}, "origin"),
+    ({"height": 2.0}, "integers"),
+    ({"layout": "invalid"}, "layout"),
+    ({"resampled": 1}, "boolean"),
+])
+def test_provider_grid_rejects_non_data_and_invalid_fields(changes, error):
+    class InvalidGrid(RectangularScale):
+        def forward(self, context):
+            return ForwardGeometry(replace(context.resolve(context.args[0]).grid, **changes))
+
+    with pytest.raises((TypeError, ValueError), match=error):
+        build((call("scaled", "image", (1, 1), InvalidGrid()),))
+
+
+def test_provider_grid_rejects_spatial_subclass():
+    from lightstream.core.analytical_geometry.rules import Spatial
+
+    class ExtendedSpatial(Spatial):
+        pass
+
+    class InvalidGrid(RectangularScale):
+        def forward(self, context):
+            source = context.resolve(context.args[0]).grid
+            return ForwardGeometry(ExtendedSpatial(**vars(source)))
+
+    with pytest.raises(TypeError, match="exact Spatial"):
+        build((call("scaled", "image", (1, 1), InvalidGrid()),))
