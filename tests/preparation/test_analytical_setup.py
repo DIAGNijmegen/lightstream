@@ -211,3 +211,36 @@ def test_before_callback_failure_restores_mode_registration_and_hooks():
     assert model.training and model.layer is child and child.training
     assert child._forward_hooks is original_hooks and len(child._forward_hooks) == 1
     handle.remove()
+
+
+def test_private_registry_change_rejects_stale_supplied_cache_without_mutation(monkeypatch):
+    import copy
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    class CustomProvider(PointwiseGeometry):
+        version = 1
+        def __init__(self, value):
+            super().__init__()
+            self.value = value
+        def cache_fingerprint(self):
+            return (self.value,)
+
+    def registry(value):
+        result = production_registry()
+        result.register_module(nn.Identity, geometry=CustomProvider(value), leaf=True, replace=True)
+        return result
+    class Engine:
+        def __init__(self, cache):
+            self.analytical_cache = cache
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine(cache)
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    saved = _prepare_analytical(model, 4, registry=registry("one")).analytical_cache
+    original = copy.deepcopy(saved)
+    with pytest.raises(ValueError, match="fingerprint"):
+        _prepare_analytical(model, 4, supplied_cache=saved, registry=registry("two"), cache_only=True)
+    assert saved == original
