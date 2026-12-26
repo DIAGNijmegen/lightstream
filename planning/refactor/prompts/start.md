@@ -43,6 +43,12 @@ PRs, review evidence and integration SHAs. Maintain native blockers,
 parent and sub-issue progress, project statuses and the milestone.
 Read back updates. Recalculate readiness after every
 integration and on restart. Continue through eligible work autonomously.
+Own MANUAL_CHECKS.md. Follow the runbook's guide maintenance rule on
+startup and every relevant PR. Include active workers and open PRs.
+Record guide changes or a no-change reason and checkpoint the reviewed SHA.
+Follow the owner checkpoints in MANUAL_CHECKS.md and the runbook's
+regression and efficient coordination rules. Alert me in chat and #373
+with the integrated SHA and smallest safe check. Continue without polling.
 Brief me at meaningful milestones and flag important findings promptly.
 Checkpoint #373 at milestones and before stopping. Escalate unresolved
 contract changes, discrepancies and required human reviews to me while

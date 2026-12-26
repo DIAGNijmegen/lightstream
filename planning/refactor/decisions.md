@@ -11,9 +11,9 @@ The [specification](plan.md) controls technical requirements. File names and iss
 | D05 | Six optional callbacks with ImageTilePlan and TileContext | Expose boundaries with little dispatch work and stable saved coordinates |
 | D06 | Replace engine mixins with explicit algorithms and state owners | Make execution readable without inherited shared state |
 | D07 | Preserve supported inputs and outputs | Defer independently tiled new inputs and functional rewriting |
-| D08 | Rebuild tests, maintain a plain-language guide and default to CPU | Keep coverage legible and reproducible across machines |
+| D08 | Rebuild tests, maintain a plain-language guide and default to CPU-safe non-model checks only | Model execution requires explicit GPU selection, including reference models and NATTEN |
 | D09 | Full MkDocs documentation with static figures | Teach the mathematics and API together. Defer the playground |
-| D10 | Stephan runs GPU checks and comparisons independently of refactor completion | Preserve speed and memory expectations without new benchmark code or percentage gates |
+| D10 | Stephan owns all execution. Sol sends [checkpoint notices](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and records results by SHA | Catch regressions early without waiting on unrun checks. Isolate affected work when a real defect is found |
 
 ## Revisiting a decision
 
