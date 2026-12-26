@@ -244,3 +244,57 @@ def test_private_registry_change_rejects_stale_supplied_cache_without_mutation(m
     with pytest.raises(ValueError, match="fingerprint"):
         _prepare_analytical(model, 4, supplied_cache=saved, registry=registry("two"), cache_only=True)
     assert saved == original
+
+
+def test_callback_free_cold_keeps_parameter_version_and_storage(monkeypatch):
+    import torch
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    model.register_parameter("extra", nn.Parameter(torch.ones(1)))
+    parameter = model.extra
+    version, storage = parameter._version, parameter.untyped_storage().data_ptr()
+    _prepare_analytical(model, 4)
+    assert model.extra is parameter and parameter._version == version
+    assert parameter.untyped_storage().data_ptr() == storage
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail):
+    import torch
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    model.register_parameter("extra", nn.Parameter(torch.ones(2)))
+    parameter = model.extra
+    gradient = torch.ones_like(parameter)
+    parameter.grad = gradient
+    storage = parameter.untyped_storage().data_ptr()
+    gradient_storage = gradient.untyped_storage().data_ptr()
+    observed = []
+    def before(module):
+        module.requires_grad_(False)
+        module.double()
+        if fail:
+            raise RuntimeError("before failed")
+    def after(module):
+        observed.append((module.extra.dtype, module.extra.requires_grad, module.extra.grad is gradient))
+    options = {"before_streaming_init_callbacks": [before], "after_streaming_init_callbacks": [after]}
+    if fail:
+        with pytest.raises(RuntimeError, match="before failed"):
+            _prepare_analytical(model, 4, constructor_options=options)
+    else:
+        _prepare_analytical(model, 4, constructor_options=options)
+        assert observed == [(torch.float32, True, True)]
+    assert model.extra is parameter and parameter.dtype == torch.float32 and parameter.requires_grad
+    assert parameter.grad is gradient
+    assert parameter.untyped_storage().data_ptr() == storage
+    assert gradient.untyped_storage().data_ptr() == gradient_storage

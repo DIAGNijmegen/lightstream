@@ -181,6 +181,52 @@ def _geometry_fingerprint(model):
                  for name, module in model.named_modules())
 
 
+def _capture_callback_state(model):
+    """Retain registration and tensor storage identities across callbacks."""
+    from lightstream.core.engine.preparation import _paths, _snapshot
+
+    snapshots = _snapshot(_paths(model))
+    tensors = []
+    seen = set()
+    for module in model.modules():
+        for value in (*module._parameters.values(), *module._buffers.values()):
+            if value is not None and id(value) not in seen:
+                seen.add(id(value))
+                tensors.append((value, value.data, value.detach().clone(), value.requires_grad))
+    gradients = []
+    for parameter in model.parameters():
+        gradient = parameter.grad
+        gradients.append((parameter, gradient, None if gradient is None else gradient.data,
+                          None if gradient is None else gradient.detach().clone()))
+    return snapshots, tensors, gradients
+
+
+def _restore_callback_state(state):
+    """Restore original registrations, storage views, values and gradient aliases."""
+    from lightstream.core.engine.preparation import _recover
+
+    snapshots, tensors, gradients = state
+    _recover(snapshots)
+    with torch.no_grad():
+        for value, storage, saved, requires_grad in tensors:
+            value.data = storage
+            value.copy_(saved)
+            value.requires_grad_(requires_grad)
+        for parameter, reference, storage, saved in gradients:
+            if reference is not None:
+                reference.data = storage
+                reference.copy_(saved)
+            parameter.grad = reference
+
+
+def _restore_with_note(state, error):
+    try:
+        _restore_callback_state(state)
+    except BaseException as restore_error:
+        if hasattr(error, "add_note"):
+            error.add_note(f"Preparation state restoration failed: {restore_error}")
+
+
 def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
                         registry=None, cache_only=False, constructor_options=None):
     """Prepare through symbolic geometry without invoking tensor forwards.
@@ -194,7 +240,6 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     from lightstream.core.analytical_geometry.cache_fingerprint import analytical_fingerprint
     from lightstream.core.analytical_geometry.tracer import trace_calls
     from lightstream.core.defaults import production_registry
-    from lightstream.core.engine.preparation import _paths, _recover, _snapshot
     from lightstream.core.engine.streaming_engine import StreamingEngine
 
     if supplied_cache is not None and cache_path is not None:
@@ -233,12 +278,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     engine = None
     generated = bound is None
     if bound is None:
-        snapshots = _snapshot(_paths(model))
-        tensors = [(value, value.detach().clone()) for module in model.modules()
-                   for value in (*module._parameters.values(), *module._buffers.values())
-                   if value is not None]
-        gradients = [(parameter, parameter.grad, None if parameter.grad is None else parameter.grad.detach().clone())
-                     for parameter in model.parameters()]
+        state = _capture_callback_state(model) if before or after else None
         try:
             for callback in before:
                 callback(model)
@@ -249,15 +289,12 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                 prepared_trace, prepared_calls = trace, calls
             cache = encode_analytical_cache(prepared_trace, prepared_calls, tile, 3)
             prepared_key = analytical_fingerprint(prepared_trace, prepared_calls, tile, 3)
-        finally:
-            _recover(snapshots)
-            with torch.no_grad():
-                for value, saved in tensors:
-                    value.copy_(saved)
-                for parameter, reference, saved in gradients:
-                    parameter.grad = reference
-                    if reference is not None:
-                        reference.copy_(saved)
+        except BaseException as error:
+            if state is not None:
+                _restore_with_note(state, error)
+            raise
+        if before:
+            _restore_callback_state(state)
         restored_trace = trace_calls(model, registry) if before else trace
         restored_calls = bind_calls(restored_trace) if before else calls
         if analytical_fingerprint(restored_trace, restored_calls, tile, 3) != prepared_key:
@@ -272,15 +309,9 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                 checked_calls = bind_calls(checked_trace)
                 bound = decode_analytical_cache(cache, checked_trace, checked_calls, tile, 3)
                 trace = checked_trace
-        except BaseException:
-            _recover(snapshots)
-            with torch.no_grad():
-                for value, saved in tensors:
-                    value.copy_(saved)
-                for parameter, reference, saved in gradients:
-                    parameter.grad = reference
-                    if reference is not None:
-                        reference.copy_(saved)
+        except BaseException as error:
+            if state is not None:
+                _restore_with_note(state, error)
             raise
     try:
         engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
@@ -294,17 +325,6 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         except BaseException as restore_error:
             if hasattr(error, "add_note"):
                 error.add_note(f"Analytical installation cleanup failed: {restore_error}")
-        if generated:
-            try:
-                _recover(snapshots)
-                with torch.no_grad():
-                    for value, saved in tensors:
-                        value.copy_(saved)
-                    for parameter, reference, saved in gradients:
-                        parameter.grad = reference
-                        if reference is not None:
-                            reference.copy_(saved)
-            except BaseException as restore_error:
-                if hasattr(error, "add_note"):
-                    error.add_note(f"Preparation state restoration failed: {restore_error}")
+        if generated and state is not None:
+            _restore_with_note(state, error)
         raise
