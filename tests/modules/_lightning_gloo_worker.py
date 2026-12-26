@@ -1,122 +1,196 @@
-"""Worker launched by torch.distributed.run from the Gloo integration test."""
+"""Two bounded Gloo ranks. Only the explicit CUDA stage permits prediction."""
+
 import json
 import os
 import sys
 import traceback
+from datetime import timedelta
 from pathlib import Path
 
 import torch
+import torch.distributed as dist
 from torch import nn
-from torch.utils.data import DataLoader, TensorDataset
+from torch.fx import Proxy
+
+from lightstream import prepare_streaming
+from lightstream._tile_cache_store import TileCacheStore
+from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+from lightstream.core.defaults import production_registry
+from lightstream.core.engine.preparation import InstallationTransaction
+from lightstream.core.layers import StreamingConv2d
+from lightstream.pl import LightningStreamingModule
+
+
+class PrivateGeometry(PointwiseGeometry):
+    """Count propagation separately from provider rebinding on a hit."""
+
+    version = 1
+
+    def __init__(self, revision):
+        super().__init__()
+        self.revision = revision
+        self.propagations = 0
+
+    def cache_fingerprint(self):
+        return ("gloo-pointwise", self.revision)
+
+    def forward(self, context):
+        self.propagations += 1
+        return super().forward(context)
+
+
+class Backbone(nn.Module):
+    """Permit symbolic analysis only, except on the dedicated CUDA pair."""
+
+    def __init__(self, predict, counts):
+        super().__init__()
+        self.conv = nn.Conv2d(3, 2, 3, padding=1)
+        self.activation = nn.Identity()
+        self.predict = predict
+        # Keep diagnostics outside the restored module tree. Rollback
+        # deliberately restores scalar attributes and registration dictionaries.
+        def record(event):
+            counts[event] += 1
+
+        self.record = record
+
+    def forward(self, image):
+        if isinstance(image, Proxy):
+            self.record("traces")
+        elif not self.predict or not image.is_cuda:
+            self.record("probes")
+            raise AssertionError("tensor probe or CPU model execution")
+        return self.activation(self.conv(image))
+
+
+class Predictor(LightningStreamingModule):
+    """Retain the original Trainer output-shape assertion on CUDA."""
+
+    def predict_step(self, batch, batch_idx, dataloader_idx=0):
+        if not batch[0].is_cuda:
+            raise AssertionError("prediction requires CUDA")
+        result = self(batch[0])
+        self.prediction_shape = list(result.shape)
+        return result
+
+
+def observe(stage, rank, counts):
+    """Instrument the live store and inject errors after transaction commit."""
+    load = TileCacheStore.load_analytical
+    save = TileCacheStore.save_analytical
+    outputs = InstallationTransaction.bindings_for_outputs
+
+    def read(store):
+        counts["reads"] += 1
+        if rank:
+            raise AssertionError("peer read disk cache")
+        if stage == "read-failure":
+            raise OSError("injected primary cache read failure")
+        return load(store)
+
+    def publish(store, cache):
+        counts["writes"] += 1
+        if rank:
+            raise AssertionError("peer wrote disk cache")
+        if stage == "write-failure":
+            raise OSError("injected primary publication failure")
+        return save(store, cache)
+
+    def bind(transaction):
+        counts["installs"] += 1
+        if not isinstance(transaction.root.conv, StreamingConv2d):
+            raise AssertionError("convolution replacement missing")
+        if stage == f"install-{rank}":
+            raise RuntimeError(f"injected installation failure on rank {rank}")
+        return outputs(transaction)
+
+    TileCacheStore.load_analytical = read
+    TileCacheStore.save_analytical = publish
+    InstallationTransaction.bindings_for_outputs = bind
+
+    if stage == "corrupt-peer":
+        broadcast = dist.broadcast_object_list
+
+        def corrupt(payload, *args, **kwargs):
+            result = broadcast(payload, *args, **kwargs)
+            if rank == 1:
+                for item in payload:
+                    if isinstance(item, dict):
+                        cache = item.get("cache", item)
+                        if isinstance(cache, dict) and "digest" in cache:
+                            cache["digest"] = "damaged"
+            return result
+
+        dist.broadcast_object_list = corrupt
 
 
 def main():
-    cache_path, result_dir, stage = sys.argv[1:]
+    """Write one independent result per rank, even for expected failures."""
+    path, directory, stage = sys.argv[1:]
     rank = int(os.environ["RANK"])
     torch.set_num_threads(1)
+    predict = stage == "cuda-predict"
+    counts = {"reads": 0, "writes": 0, "installs": 0, "traces": 0, "probes": 0}
+    observe(stage, rank, counts)
+    source = Backbone(predict, counts)
+    original = source.conv
+    weight = original.weight
+    # Change provider identity on both ranks to force regeneration before
+    # installation failures. A divergent peer must reject the primary plan.
+    revision = 2 if stage.startswith("install-") or stage in ("stale", "write-failure") else 1
+    if stage == "mismatch" and rank == 1:
+        revision += 1
+    provider = PrivateGeometry(revision)
+    registry = production_registry()
+    registry.register_module(nn.Identity, geometry=provider, leaf=True, replace=True)
 
-    from lightstream import prepare_streaming
-    from lightstream import _streaming_setup
-    from lightstream.core.engine.model_configuration import ModelConfigurationMixin
-    from lightstream._tile_cache_store import TileCacheStore
-    from lightstream.pl import LightningStreamingModule
-    import lightning as L
-    import torch.distributed as dist
-
-    counts = {"probes": 0, "measurements": 0, "conversions": 0,
-              "cache_loads": 0, "cache_locks": 0}
-    original_probe = _streaming_setup.build_metadata
-    original_measure = ModelConfigurationMixin._measure_geometry
-    original_convert = _streaming_setup._install
-    original_load = TileCacheStore.load
-
-    def count_probe(model, tile_size, *args, **kwargs):
-        counts["probes"] += 1
-        if stage == "rank0-failure" and rank == 0:
-            raise ValueError("injected rank-zero probe failure")
-        return original_probe(model, tile_size, *args, **kwargs)
-
-    def count_measure(engine):
-        counts["measurements"] += 1
-        return original_measure(engine)
-
-    def count_convert(model, tile_size, cache, options, **kwargs):
-        counts["conversions"] += 1
-        return original_convert(model, tile_size, cache, options, **kwargs)
-
-    def count_load(store):
-        counts["cache_loads"] += 1
-        if rank != 0:
-            raise AssertionError("peer attempted to read the tile cache from disk")
-        return original_load(store)
-
-    _streaming_setup.build_metadata = count_probe
-    ModelConfigurationMixin._measure_geometry = count_measure
-    _streaming_setup._install = count_convert
-    TileCacheStore.load = count_load
-    if stage == "peer-failure":
-        original_broadcast = dist.broadcast_object_list
-
-        def corrupt_peer_cache(payload, *args, **kwargs):
-            result = original_broadcast(payload, *args, **kwargs)
-            response = payload[0] if payload else None
-            if (rank == 1 and isinstance(response, dict) and response.get("ok")
-                    and "cache" in response):
-                payload[0]["cache"]["net_stats"] = {}
-            return result
-
-        dist.broadcast_object_list = corrupt_peer_cache
-
-    source = nn.Sequential(nn.Conv2d(3, 2, 3, padding=1))
-
-    class Predictor(LightningStreamingModule):
-        def predict_step(self, batch, batch_idx, dataloader_idx=0):
-            result = self(batch[0])
-            self.prediction_shape = list(result.shape)
-            return result
-
-    def build_model():
-        if stage == "builder-failure" and rank == 1:
-            raise ValueError("injected rank-one builder failure")
+    def build():
+        if stage == f"builder-{rank}":
+            raise ValueError(f"injected rank-{rank} builder failure")
         return source
 
     module = Predictor(engine_factory=lambda: prepare_streaming(
-        build_model,
-        tile_size=8,
-        tile_cache_path=cache_path,
-        mean=(0.0, 0.0, 0.0),
-        std=(1.0, 1.0, 1.0),
-        verbose=False,
+        build, tile_size=8, tile_cache_path=path, registry=registry,
+        cache_only=stage == "strict", mean=(0, 0, 0), std=(1, 1, 1), verbose=False,
     ))
-
-    error = None
-    error_traceback = None
-    output_shape = None
+    row = {"rank": rank, "stage": stage, "error": None, "output_shape": None}
+    timeout = timedelta(seconds=45)
     try:
-        trainer = L.Trainer(
-            accelerator="cpu",
-            devices=2,
-            strategy="ddp",
-            logger=False,
-            enable_checkpointing=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
-            limit_predict_batches=1,
-        )
-        # Lightning shards predict data across both ranks; provide one item per rank.
-        loader = DataLoader(TensorDataset(torch.rand((2, 3, 16, 16))), batch_size=1)
-        predictions = trainer.predict(module, dataloaders=loader)
-        if predictions:
-            output_shape = list(predictions[0].shape)
-        if output_shape is None:
-            output_shape = getattr(module, "prediction_shape", None)
-    except Exception as exc:
-        error = f"{type(exc).__name__}: {exc}"
-        error_traceback = traceback.format_exc()
+        if predict:
+            import lightning as L
+            from lightning.pytorch.strategies import DDPStrategy
+            from torch.utils.data import DataLoader, TensorDataset
 
-    result = {"rank": rank, "stage": stage, **counts, "error": error,
-              "traceback": error_traceback, "output_shape": output_shape}
-    Path(result_dir, f"{stage}-rank-{rank}.json").write_text(json.dumps(result), encoding="utf-8")
+            if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
+                raise RuntimeError("two visible CUDA devices are required")
+            trainer = L.Trainer(
+                accelerator="gpu", devices=2,
+                strategy=DDPStrategy(process_group_backend="gloo", timeout=timeout),
+                logger=False, enable_checkpointing=False, enable_progress_bar=False,
+                enable_model_summary=False, limit_predict_batches=1,
+            )
+            loader = DataLoader(TensorDataset(torch.rand((2, 3, 16, 16))), batch_size=1)
+            predictions = trainer.predict(module, dataloaders=loader)
+            row["output_shape"] = list(predictions[0].shape) if predictions else module.prediction_shape
+        else:
+            dist.init_process_group("gloo", timeout=timeout)
+            module.setup("predict")
+            engine = module.stream_network
+            grid, = engine.analytical_plan.geometry.output_grids
+            height, width = engine.analytical_plan.output_sizes((16, 16))[0]
+            row["output_shape"] = [1, grid.channels, height, width]
+            row["cache_digest"] = engine.get_tile_cache()["digest"]
+            row["provider"] = engine.analytical_plan.providers[-1] is provider
+            row["installed"] = isinstance(source.conv, StreamingConv2d)
+    except Exception as error:
+        row["error"] = f"{type(error).__name__}: {error}"
+        row["traceback"] = traceback.format_exc()
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+    row.update(counts, propagations=provider.propagations,
+               restored=source.conv is original and source.conv.weight is weight)
+    Path(directory, f"{stage}-rank-{rank}.json").write_text(json.dumps(row), encoding="utf-8")
 
 
 if __name__ == "__main__":
