@@ -132,8 +132,8 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         # Both routes call nn.Module.__init__ in _initialize_runtime. The
         # measured constructor also owns cache loading and probe selection.
         engine = cls.__new__(cls)
-        engine._analytical_reference = model
         engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
+        object.__setattr__(engine, "_analytical_reference", model)
         configure_analytical(engine, trace, bound, cache)
         return engine
 
