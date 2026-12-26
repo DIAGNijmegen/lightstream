@@ -290,7 +290,8 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
             if engine is not None:
                 engine.restore_analytical()
         except BaseException as restore_error:
-            error.add_note(f"Analytical installation cleanup failed: {restore_error}")
+            if hasattr(error, "add_note"):
+                error.add_note(f"Analytical installation cleanup failed: {restore_error}")
         if generated:
             try:
                 _recover(snapshots)
@@ -302,5 +303,6 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                         if reference is not None:
                             reference.copy_(saved)
             except BaseException as restore_error:
-                error.add_note(f"Preparation state restoration failed: {restore_error}")
+                if hasattr(error, "add_note"):
+                    error.add_note(f"Preparation state restoration failed: {restore_error}")
         raise
