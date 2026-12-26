@@ -64,7 +64,14 @@ def _module_data(module, external=None):
              "inplace", "mask_resize", "mask_resize_mode")
     fields = tuple((name, getattr(module, name)) for name in names if hasattr(module, name))
     weight_shape = tuple(module.weight.shape) if type(module) is LayerScale else None
-    return _data((type(module).__module__, type(module).__qualname__, fields, weight_shape))
+    running_stats = ((module.running_mean is not None, module.running_var is not None)
+                     if type(module) is nn.BatchNorm2d else None)
+    hook = getattr(module, "cache_fingerprint", None)
+    if hook is not None and not callable(hook):
+        raise ValueError("module cache_fingerprint must be callable")
+    extension = hook() if hook is not None else None
+    return _data((type(module).__module__, type(module).__qualname__, fields,
+                  weight_shape, running_stats, extension))
 
 
 def _provider_data(provider):
