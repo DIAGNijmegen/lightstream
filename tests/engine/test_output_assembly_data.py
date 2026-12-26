@@ -110,6 +110,15 @@ def test_release_clears_dense_ownership():
 
     owner = TiledForwardMixin()
     owner._forward_state = TiledForwardState()
-    owner._forward_state.dense_claimed_boxes[0] = [(0, 3, 0, 4)]
+    owner._forward_state.dense_claimed_boxes[0] = Box(0, 3, 4, 0, None)
     owner.release_slide_state()
     assert owner._forward_state.dense_claimed_boxes == {}
+
+
+def test_dense_single_tile_clips_to_small_output():
+    assembly = ModelOutputsMixin()
+    assembly._forward_state = TiledForwardState()
+    outputs = [torch.full((1, 1, 2, 3), -1)]
+    tile = torch.arange(20).reshape(1, 1, 4, 5)
+    assembly._stitch_non_reducer_output(outputs, 0, tile, Box(0, -1, 0, -1, None))
+    assert torch.equal(outputs[0], tile[..., :2, :3])

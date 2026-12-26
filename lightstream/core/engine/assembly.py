@@ -5,7 +5,7 @@ internal outputs to public heads, prepares masks in each head's coordinate
 domain, and supplies shared crop and placement operations for both passes.
 """
 
-from lightstream.core.geometry import claim_output_region
+from lightstream.core.geometry import _new_value_indices, claim_output_region
 from lightstream.core.outputs import _count_tensors_in_spec, _flatten_output_structure, _unflatten_output_structure
 
 
@@ -604,17 +604,20 @@ class ModelOutputsMixin:
         if placement is None:
             return
         source, destination = placement
-        if not hasattr(self._forward_state, "dense_claimed_boxes"):
-            self._forward_state.dense_claimed_boxes = {}
-        claimed = self._forward_state.dense_claimed_boxes.setdefault(idx, [])
         y_slice, x_slice = destination
-        owned = claim_output_region(
-            (y_slice.start, y_slice.stop, x_slice.start, x_slice.stop),
-            None, claimed, outputs[idx].shape[-2:], outputs[idx].device,
-        )
-        target = outputs[idx][..., y_slice, x_slice]
-        tile = trimmed_output[..., source[0], source[1]].to(device=target.device)
-        target.copy_(torch.where(owned, tile, target))
+        tile = trimmed_output[..., source[0], source[1]]
+        cursor = self._forward_state.dense_claimed_boxes.get(idx, Box(0, 0, 0, 0, None))
+        location = Box(y_slice.start, 0, x_slice.start, 0, output_loc.sides)
+        owned, cursor = _new_value_indices(tile.shape, location, cursor)
+        self._forward_state.dense_claimed_boxes[idx] = cursor
+        # Both the cursor and these offsets are in clipped head-output pixels.
+        if owned.height <= 0 or owned.width <= 0:
+            return
+        source_y = slice(owned.y, owned.y + owned.height)
+        source_x = slice(owned.x, owned.x + owned.width)
+        target_y = slice(y_slice.start + owned.y, y_slice.start + owned.y + owned.height)
+        target_x = slice(x_slice.start + owned.x, x_slice.start + owned.x + owned.width)
+        outputs[idx][..., target_y, target_x] = tile[..., source_y, source_x]
     def _build_head_output_window(
         self,
         head_idx,
