@@ -64,6 +64,8 @@ T20 adds `tests/preparation/test_cache.py` and `tests/preparation/test_cache_fin
 
 T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolated file handling and recovery of stored data. Existing assertions remain in place.
 
+T36 adds `tests/geometry/test_local_controls.py` and `tests/extensions/test_custom_sizing.py` for independent geometry and user-defined image sizing across tile plans. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
