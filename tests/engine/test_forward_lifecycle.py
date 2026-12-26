@@ -217,6 +217,82 @@ def test_identical_evaluation_repeat_and_explicit_release(cuda_fixture):
 
 
 @pytest.mark.cuda
+def test_replay_rejects_bad_bindings_before_consuming_the_pass(cuda_fixture):
+    """Keep replay available after a bad substitution and accept exact clones."""
+    engine, model, _, image, mask = cuda_fixture
+    with torch.no_grad():
+        actual = engine(image, mask=mask)
+    pending = engine._forward_state
+    events = list(model.events)
+    upstream = {name: torch.ones_like(value) for name, value in actual.items()}
+    for candidate, selection in (
+        (image + 1, mask), (image, ~mask), (image.float(), mask), (image, mask.double()),
+    ):
+        with pytest.raises(ValueError, match="differs from forward"):
+            engine.backward(candidate, upstream, mask=selection)
+        assert engine._forward_state is pending and pending.phase == "pending"
+        assert pending.replay_index == 0 and model.events == events
+        assert model.conv.weight.grad is None
+    engine.backward(image.detach().clone(), upstream, mask=mask.clone())
+    assert engine._forward_state.phase == "idle" and model.conv.weight.grad is not None
+
+    for original, name in ((image, "image"), (mask, "mask")):
+        with torch.no_grad():
+            engine(image, mask=mask)
+            original.copy_(original.clone())
+        pending = engine._forward_state
+        with pytest.raises(ValueError, match=name):
+            engine.backward(image.clone(), upstream)
+        assert engine._forward_state is pending and pending.phase == "pending"
+        assert pending.replay_index == 0
+        engine.release_slide_state()
+
+
+@pytest.mark.cuda
+def test_model_changes_prevent_pending_evaluation_replacement(cuda_fixture):
+    """Child training flags and versioned parameters and buffers affect a read."""
+    engine, model, _, image, mask = cuda_fixture
+    model.register_buffer("observer", image.new_zeros(()))
+    with torch.no_grad():
+        for change in (model.conv.train, model.conv.weight.zero_, model.observer.zero_):
+            engine(image, mask=mask)
+            pending = engine._forward_state
+            change()
+            with pytest.raises(RuntimeError, match="release_slide_state"):
+                engine(image, mask=mask)
+            assert engine._forward_state is pending
+            engine.release_slide_state()
+            model.eval()
+
+
+@pytest.mark.cuda
+def test_lightning_validation_discards_each_completed_read(cuda_fixture, monkeypatch):
+    """Two distinct validation batches can run with inference mode disabled."""
+    from lightstream.pl.classification import StreamingClassifier
+
+    engine, _, _, image, _ = cuda_fixture
+    classifier = StreamingClassifier(
+        engine_factory=lambda: engine, head=nn.Identity().cuda(),
+        loss_fn=lambda outputs, target: (outputs["mean"] - target).square().mean(),
+    )
+    classifier.setup("validate")
+    classifier.eval()
+    logs = []
+    monkeypatch.setattr(classifier, "log_dict", lambda values, **kwargs: logs.append(values))
+    with torch.inference_mode(False), torch.no_grad():
+        for index in range(2):
+            classifier.validation_step((image + index, image.new_zeros(())), index)
+            assert engine._forward_state.phase == "idle"
+            assert len(logs) == index + 1 and "val_loss" in logs[-1]
+        classifier(image)
+        assert engine._forward_state.phase == "pending"
+        with pytest.raises(RuntimeError, match="release_slide_state"):
+            classifier.validation_step((image + 1, image.new_zeros(())), 2)
+        assert engine._forward_state.phase == "pending"
+        engine.release_slide_state()
+
+
+@pytest.mark.cuda
 def test_inference_tile_hook_failure_unwinds_and_releases(cuda_fixture):
     """A hook may reject a tile. Cleanup must retain the primary failure."""
     engine, model, _, image, mask = cuda_fixture

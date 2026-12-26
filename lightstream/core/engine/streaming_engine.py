@@ -325,6 +325,25 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
                 state.reducer_head_map[group[0]] = adapter
                 state.reducer_input_indices[group[0]] = group
 
+    def _evaluation_state(self):
+        """Record evaluation modes and registered tensor identities and versions."""
+        modes = tuple(
+            (name, id(module), module.training)
+            for name, module in self.stream_module.named_modules()
+        )
+        tensors = (
+            *self.stream_module.named_parameters(), *self.stream_module.named_buffers(),
+            ("mean", self.mean), ("std", self.std),
+        )
+        if any(value.is_inference() for _, value in tensors):
+            # Unversioned state cannot prove that a second read is equivalent.
+            return None
+        versions = tuple(
+            (name, id(value), tensor_version(value), value.device, value.dtype, value.requires_grad)
+            for name, value in tensors
+        )
+        return modes, versions
+
     def forward(self, image, result_on_cpu=False, mask=None, validate_input_alignment=False):
         """Stream one image and reconstruct the model's structured outputs.
 
@@ -367,11 +386,13 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
                 and not self.stream_module.training and not image.requires_grad
                 and not image.is_inference()
                 and (mask is None or (not mask.is_inference() and not mask.requires_grad))):
-            repeat_key = (
-                result_on_cpu, validate_input_alignment, tensor_version(mask), self.device,
-                self.dtype, self.copy_to_gpu, self.should_normalize, self.gather_input_gradient,
-                self.diagnose_saliency_assembly, self.debug_reducer_replay,
-            )
+            evaluation_state = self._evaluation_state()
+            if evaluation_state is not None:
+                repeat_key = (
+                    result_on_cpu, validate_input_alignment, tensor_version(mask), self.device,
+                    self.dtype, self.copy_to_gpu, self.should_normalize, self.gather_input_gradient,
+                    self.diagnose_saliency_assembly, self.debug_reducer_replay, evaluation_state,
+                )
         previous = self._forward_state
         if previous.can_replace(image, mask, repeat_key):
             self.release_slide_state()
@@ -383,6 +404,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         try:
             state.active_source_image = image
             state.active_source_image_version = tensor_version(image)
+            state.mask_version = tensor_version(mask)
             if self.copy_to_gpu:
                 image = image.to(self.device, non_blocking=True)
             state.image = state.active_reducer_mask_image = image
@@ -412,7 +434,9 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         Parameters
         ----------
         image : torch.Tensor
-            NCHW input used for the corresponding forward call.
+            Original NCHW input or an equal copy on the same device with the
+            same dtype. Keep the original image and mask unmodified until
+            replay. Comparing copies can synchronize the device.
         grad : torch.Tensor, tuple, list or dict
             Output gradients matching the structure of the public forward result.
             Spatial heads use their full NCHW grid; reducer heads use (N, C, 1, 1).
@@ -432,9 +456,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             return tiled_backward(self, image, grad, mask=mask)
         if state.phase != "pending":
             raise RuntimeError(f"Cannot replay during {state.phase}")
-        state.validate_replay_shape(image.shape)
-        if image.is_inference():
-            raise ValueError("Backward needs a regular image tensor with a version counter")
+        state.validate_replay_inputs(image, mask)
         state.phase = "backward"
         try:
             with state.bindings.pass_(state.plan, "backward"):

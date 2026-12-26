@@ -3,6 +3,8 @@
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 
+import torch
+
 from lightstream.core.geometry import Box
 
 from .lifecycle import LifecycleBindings, TileContext
@@ -35,6 +37,7 @@ class ForwardState(TiledForwardState):
 
     phase: str = "idle"
     source_shape: tuple | None = None
+    mask_version: int | None = None
     bindings: LifecycleBindings | None = None
     cleanup: ExitStack = field(default_factory=ExitStack)
     repeat_key: tuple | None = None
@@ -102,3 +105,23 @@ class ForwardState(TiledForwardState):
                 f"Replay input shape {tuple(shape)} differs from forward "
                 f"{self.source_shape}"
             )
+
+    def validate_replay_inputs(self, image, mask):
+        """Check retained versions and accept value-identical detached copies.
+
+        An omitted mask uses the original selection. Only substitutions need a
+        full equality check, which can synchronize a CUDA device.
+        """
+        self.validate_replay_shape(image.shape)
+        for name, original, version, supplied in (
+            ("image", self.active_source_image, self.active_source_image_version, image),
+            ("mask", self.active_reducer_mask, self.mask_version, mask),
+        ):
+            if original is not None and (version is None or tensor_version(original) != version):
+                raise ValueError(f"Forward {name} has changed or lacks a version counter")
+            if supplied is original or (name == "mask" and supplied is None):
+                continue
+            if (original is None or supplied.is_inference()
+                    or supplied.dtype != original.dtype or supplied.device != original.device
+                    or supplied.shape != original.shape or not torch.equal(supplied, original)):
+                raise ValueError(f"Replay {name} differs from forward")

@@ -64,6 +64,11 @@ class StreamingClassifier(LightningStreamingModule):
         -------
         torch.Tensor
             Classification logits.
+
+        Notes
+        -----
+        Outside inference mode, call ``stream_network.release_slide_state()``
+        when discarding a result that will not be replayed.
         """
         fmap = self.stream_network(x)
         out = self.forward_head(fmap)
@@ -168,12 +173,11 @@ class StreamingClassifier(LightningStreamingModule):
         """
         image, target = batch
 
-        self.str_output = self.stream_network(image)
-
-        # let leaf tensor require grad when training with streaming
-        self.str_output.requires_grad = self.training
-
-        logits = self.forward_head(self.str_output)
+        features = self.stream_network(image)
+        # Validation consumes only the stitched features. Release before the
+        # head or loss can fail, including under Lightning's no_grad context.
+        self.stream_network.release_slide_state()
+        logits = self.forward_head(features)
 
         loss = self.loss_fn(logits, target)
 
