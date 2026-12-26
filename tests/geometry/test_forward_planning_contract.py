@@ -1,0 +1,123 @@
+"""Metadata-only contracts for registered forward planning."""
+
+from dataclasses import replace
+
+import pytest
+
+from lightstream.core.analytical_geometry.forward import (
+    ForwardCall, bind_forward_plan, build_forward_plan,
+)
+from lightstream.core.analytical_geometry.operators.base import (
+    ForwardGeometry, GeometryOperator, Operand,
+)
+from lightstream.core.analytical_geometry.operators.structural import MergeGeometry
+from lightstream.core.registry import OperatorRegistration
+
+
+pytestmark = pytest.mark.cpu_safe
+
+
+class RectangularScale(GeometryOperator):
+    """External size rule with observable evaluation counts."""
+
+    version = 1
+
+    def __init__(self):
+        self.size_calls = 0
+
+    def forward(self, context):
+        source = context.resolve(context.args[0]).grid
+        height, width = context.configuration
+        return ForwardGeometry(replace(source, height=source.height * height,
+                                       width=source.width * width), (height, width))
+
+    def backward(self, context, forward, output_lost):
+        raise AssertionError("forward planning must not invoke backward")
+
+    def output_size(self, input_sizes, metadata):
+        self.size_calls += 1
+        height, width = input_sizes[0]
+        return height * metadata[0], width * metadata[1]
+
+
+def registration(provider):
+    return OperatorRegistration("method", "example", provider)
+
+
+def call(call_id, source, factors, provider):
+    return ForwardCall(call_id, "example", (Operand(source),), (), (source,),
+                       factors, registration(provider))
+
+
+def build(calls, heads=("scaled",), paths=("output",), groups=((0,),)):
+    return build_forward_plan(calls, "image", (8, 10), 3, heads, paths,
+                              ("tensor",), groups)
+
+
+def test_custom_rule_rebinds_after_data_copy_and_evaluates_two_images():
+    provider = RectangularScale()
+    calls = (call("scaled", "image", (2, 3), provider),)
+    plan = build(calls)
+    # ModelGeometry is reconstructed from its static fields as a cache decoder
+    # would do; neither the provider nor configuration appears in its data.
+    decoded = replace(plan)
+    rebound_provider = RectangularScale()
+    rebound = (call("scaled", "image", (2, 3), rebound_provider),)
+    bound = bind_forward_plan(decoded, rebound)
+    assert bound.output_sizes((7, 11)) == ((14, 33),)
+    assert bound.output_sizes((13, 5)) == ((26, 15),)
+    assert rebound_provider.size_calls == 2
+    assert provider.size_calls == 0
+    assert decoded.output_size_transforms[1][-1] == (2, 3)
+
+
+def test_shared_branch_is_evaluated_once_and_repeated_operand_is_preserved():
+    provider = RectangularScale()
+    shared = call("scaled", "image", (2, 3), provider)
+    merge = ForwardCall("merge", "add", (Operand("scaled"), Operand("scaled")),
+                        (), ("scaled",), None, registration(MergeGeometry("add")))
+    plan = build((shared, merge), ("scaled", "merge"), ("a", "b"), ((0,), (1,)))
+    assert bind_forward_plan(plan, (shared, merge)).output_sizes((9, 7)) == ((18, 21), (18, 21))
+    assert provider.size_calls == 1
+    assert len(plan.calls[1].inputs) == 1
+
+
+def test_grouped_heads_keep_paths_and_validate_payload_alignment():
+    provider = RectangularScale()
+    calls = (call("first", "image", (2, 3), provider),
+             call("second", "image", (2, 3), provider))
+    plan = build(calls, ("first", "second"), ("out[0]", "out[1]"), ((0, 1),))
+    assert plan.reducer_groups == ((0, 1),)
+    assert plan.output_paths == ("out[0]", "out[1]")
+    assert bind_forward_plan(plan, calls).output_sizes((9, 7)) == ((18, 21), (18, 21))
+    mismatch = (calls[0], call("second", "image", (1, 3), provider))
+    with pytest.raises(ValueError, match="aligned"):
+        build(mismatch, ("first", "second"), ("out[0]", "out[1]"), ((0, 1),))
+
+
+def test_keyword_reference_and_unknown_dimensions_are_checked():
+    provider = RectangularScale()
+    merge = ForwardCall("merge", "add", (), (("input", Operand("image")),
+                        ("other", Operand("image"))), ("image",), None,
+                        registration(MergeGeometry("add")))
+    plan = build((merge,), ("merge",))
+    assert bind_forward_plan(plan, (merge,)).output_sizes((7, 13)) == ((7, 13),)
+    bad = call("scaled", "missing", (1, 1), provider)
+    with pytest.raises(ValueError, match="unbound"):
+        build((bad,))
+    with pytest.raises(ValueError, match="positive integer"):
+        bind_forward_plan(plan, (merge,)).output_sizes((7, -1))
+
+
+def test_rebinding_rejects_changed_identity_and_non_data_metadata():
+    provider = RectangularScale()
+    calls = (call("scaled", "image", (2, 3), provider),)
+    plan = build(calls)
+    with pytest.raises(ValueError, match="identity mismatch"):
+        bind_forward_plan(plan, (replace(calls[0], target="other"),))
+    class BadMetadata(RectangularScale):
+        def forward(self, context):
+            return ForwardGeometry(context.resolve(context.args[0]).grid, object())
+
+    with pytest.raises(TypeError, match="only data"):
+        build((call("scaled", "image", (1, 1), BadMetadata()),))
