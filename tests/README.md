@@ -48,6 +48,10 @@ The [operator cases](geometry/test_operator_contract.py) use grids, scalar const
 
 See [window geometry](../MANUAL_CHECKS.md#window-geometry) for asymmetric windows, half-pixel centers and replay bounds.
 
+See [pointwise geometry](../MANUAL_CHECKS.md#pointwise-geometry) for activation geometry, feature counts and evaluation mode.
+
+See [interpolation geometry](../MANUAL_CHECKS.md#interpolation-geometry) for interpolation phase, alignment and shared input dependencies.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

@@ -156,6 +156,22 @@ python -m pytest -ra -v -m cpu_safe tests/geometry/test_window_contract.py
 
 Expect three passes with metadata alone. Three padded convolutions should reduce the valid width from 32 to 30, 28 and 26. Replay should recover a border of zero on the input. A shifted origin or a one-position error on just one side indicates an alignment or rounding regression.
 
+### Pointwise geometry
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_pointwise_contract.py
+```
+
+Expect eight passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site. The fixed geometry group omits these cases.
+
+### Interpolation geometry
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_interpolation_contract.py
+```
+
+Expect 13 passes with grid metadata. At scale two, output index six first reads input two for bilinear and three for nearest. Missing overlap would lose contributions during replay. A duplicate input must identify its call site. The fixed geometry group excludes this file. End-to-end FP64 replay still needs separate CUDA evidence.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -165,7 +181,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 79 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 100 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
