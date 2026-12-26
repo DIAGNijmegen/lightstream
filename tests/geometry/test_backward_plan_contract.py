@@ -98,3 +98,50 @@ def test_empty_reducer_group_is_rejected_before_backward():
     with pytest.raises(ValueError, match="groups"):
         build_forward_plan((), "image", (9, 13), 3, ("image",), ("output",),
                            ("tensor",), ((), (0,)))
+
+
+def test_grouped_payloads_intersect_unequal_borders():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import (
+        BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
+    )
+    from lightstream.core.registry import OperatorRegistration
+
+    class Borders(GeometryOperator):
+        def forward(self, context):
+            return ForwardGeometry(replace(context.resolve(context.args[0]).grid,
+                                           lost=Lost(*context.configuration)))
+
+        def backward(self, context, forward, output_lost):
+            return BackwardGeometry((OperandDependency("image", output_lost),))
+
+    registration = OperatorRegistration("method", "borders", Borders())
+    calls = tuple(ForwardCall(name, "borders", (Operand("image"),), (), ("image",),
+                              borders, registration) for name, borders in (
+        ("a", (1, 2, 3, 1)), ("b", (3, 1, 2, 4))))
+    geometry = build_forward_plan(calls, "image", (17, 19), 3, ("a", "b"),
+                                  ("pool[0]", "pool[1]"), ("tensor",), ((0, 1),))
+    heads, records, image = propagate_backward(bind_forward_plan(geometry, calls), calls)
+    common = Lost(3, 2, 3, 4)
+    assert heads == (common, common)
+    assert tuple(record[2][0][1] for record in records) == (common, common)
+    assert image == ("image", common)
+
+
+def test_bilinear_and_nearest_dependencies_overlap_differently():
+    from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+    from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+    from lightstream.core.analytical_geometry.rules import Spatial
+
+    source = Spatial(8, 10, 3, (2, 2), (0, 0), Lost(0, 0, 0, 0))
+    provider = InterpolationGeometry()
+    results = []
+    for mode, corners in (("bilinear", False), ("nearest", None)):
+        context = OperatorContext("upsample", mode, (Operand("x"),), (),
+                                  (SpatialOperand("x", source),), (mode, 2, corners))
+        forward = provider.forward(context)
+        results.append(provider.backward(context, forward, Lost(2, 2, 2, 2)).dependencies[0].lost)
+    # Bilinear's half-pixel taps still reach the outer source positions;
+    # nearest's retained queries omit one position on each edge.
+    assert results == [Lost(0, 0, 0, 0), Lost(1, 1, 1, 1)]
