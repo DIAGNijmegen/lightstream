@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import torch
 
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
 @dataclass
@@ -21,6 +21,12 @@ class Result:
     output: object
     input_gradient: object
     parameter_gradients: dict
+
+
+def _copy_models(model, training):
+    """Copy the native model twice, preserving sharing within each copy."""
+    return (copy.deepcopy(model).cpu().train(training),
+            copy.deepcopy(model).cpu().train(training))
 
 
 def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
@@ -44,24 +50,27 @@ def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
     tuple of Result
         Native oracle and streamed results, respectively.
     """
-    native = copy.deepcopy(model).cpu().train(training)
-    tiled = copy.deepcopy(model).cpu().train(training)
+    native, tiled = _copy_models(model, training)
     native_input = image.detach().clone().requires_grad_()
     tiled_input = image.detach().clone().requires_grad_()
     torch.manual_seed(seed)
     native_output = native(native_input)
     torch.autograd.backward(native_output, upstream.clone())
-    reference = Result(native_output.detach(), native_input.grad,
-                       {name: p.grad for name, p in native.named_parameters()})
-    engine = StreamingCNN(
-        tiled, tile_shape=tile_shape, deterministic=True, saliency=False,
+    reference = Result(native_output.detach().clone(), native_input.grad.detach().clone() if native_input.grad is not None else None,
+                       {name: p.grad.detach().clone() if p.grad is not None else None
+                        for name, p in native.named_parameters()})
+    engine = StreamingEngine(
+        tiled, tile_shape=tile_shape, deterministic=True, saliency=True,
         copy_to_gpu=False, statistics_on_cpu=False, normalize_on_gpu=False,
     )
+    tiled.zero_grad(set_to_none=True)
     torch.manual_seed(seed)
     tiled_output = engine(tiled_input)
+    list(_leaves(reference.output, tiled_output, "output"))
     engine.backward(tiled_input, upstream.clone())
-    actual = Result(tiled_output.detach(), tiled_input.grad,
-                    {name: p.grad for name, p in tiled.named_parameters()})
+    actual = Result(tiled_output.detach().clone(), tiled_input.grad.detach().clone() if tiled_input.grad is not None else None,
+                    {name: p.grad.detach().clone() if p.grad is not None else None
+                     for name, p in tiled.named_parameters()})
     return reference, actual
 
 
@@ -106,7 +115,7 @@ def assert_equivalent(reference, actual, *, rtol, atol, tile_shape):
     for path, left, right in pairs:
         if left is None:
             continue
-        close = torch.isclose(left, right, rtol=rtol, atol=atol, equal_nan=False)
+        close = torch.isclose(right, left, rtol=rtol, atol=atol, equal_nan=False)
         if not bool(close.all()):
             indices = (~close).nonzero()
             coordinate = tuple(indices[0].tolist())
@@ -116,3 +125,5 @@ def assert_equivalent(reference, actual, *, rtol, atol, tile_shape):
                 f"{path}: mismatch at {coordinate}; max abs={difference.max().item():.6g}, "
                 f"max rel={relative.max().item():.6g}; tile_shape={tile_shape}"
             )
+
+
