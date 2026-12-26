@@ -11,9 +11,28 @@ Tests are grouped by the part of Lightstream they exercise:
 
 The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) records planned destinations and dispositions. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
 
-Stephan owns collection and execution. Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
+Stephan owns collection and execution except for the [explicitly authorized Sol listener](../planning/refactor/interactive-gpu.md). Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
 
 See [manual checks](../MANUAL_CHECKS.md) for the strict CUDA smoke and distributed selector gap.
+
+## FP64 verification
+
+The [tile matrix](equivalence/test_tile_matrix.py) compares independent full-image and streamed CUDA models. It checks outputs, input gradients and every named parameter gradient for a convolution, a residual network and a masked mean reducer. Each image uses one native reference across tile choices. Seeds, weights, masks and upstream gradients stay fixed.
+
+| Image | Square tile width | What it exercises |
+|---|---|---|
+| 12×12, 13×15 | 12 | Single tile and just beyond it |
+| 17×19 | 12, 16 | Same image with different seams |
+| 21×21, 22×22, 23×23 | 12 | Either side of the two-tile span for the padded 3×3 convolution |
+| 24×24, 33×35 | 12, plus 16 for 33×35 | Exact double and shifted final tiles beyond double |
+
+The full matrix has 24 pytest items and 30 comparisons. For a manual run on a CUDA machine use `python -m pytest -q -m cuda tests/equivalence/test_tile_matrix.py --maxfail=3`. Sol uses only the linked listener groups. For new network fixtures choose feasible sizes around their own valid stride and crop transitions. Defer unsupported FP64 cases such as NATTEN in this workflow.
+
+These small FP64 fixtures use the reference checks' fixed absolute and relative allowances of 1e-11 and 1e-9 respectively. These are fixture-specific regression thresholds. For other models justify tolerances independently. Inspect structural failures and nonfinite values first. For numerical failures, start with the coordinate with the largest error divided by its local allowance. Compare seams, crossings, borders and interior for spatial errors. A shifted pattern or missing gradient needs investigation.
+
+For a failing convolution weight, one replay compares spatial contributions and accurately sums the computed products with `math.fsum`. Equal maps and sums with differing raw gradients support an accumulation-order explanation. A large ratio of absolute term sum to absolute total indicates cancellation. Changed operands, moved contributions or unstable replay leave the cause unresolved. Keep failures visible in every case. Never increase a tolerance automatically.
+
+The [diagnostic cases](equivalence/test_diagnostics.py) exercise error ranking, nonfinite values and equal sums with displaced contributions. The [summary cases](equivalence/test_verification_summary.py) check the listener's interpretation of synthetic reports without launching a model or contacting the cluster.
 
 ## Additions outside the baseline
 
