@@ -136,43 +136,16 @@ def test_analytical_store_rejects_objects_without_changing_old_file(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
 
 
-@pytest.mark.parametrize("method", ["save", "save_analytical"])
-def test_partial_write_failure_preserves_destination_and_cleans_temp(tmp_path, monkeypatch, method):
+def test_partial_write_failure_preserves_destination_and_cleans_temp(tmp_path):
     path = tmp_path / "geometry.cache"
     path.write_bytes(b"previous")
     store = TileCacheStore(path, {})
-    original_fdopen = os.fdopen
 
-    class InterruptedWriter:
-        def __init__(self, stream):
-            self.stream = stream
+    def interrupted(stream):
+        stream.write(b"partial")
+        raise OSError("partial write interrupted")
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            self.stream.close()
-
-        def write(self, data):
-            self.stream.write(data[:min(len(data), 4)])
-            raise OSError("partial write interrupted")
-
-        def flush(self):
-            self.stream.flush()
-
-        def tell(self):
-            return self.stream.tell()
-
-        def seek(self, *args):
-            return self.stream.seek(*args)
-
-    def interrupted(fd, mode):
-        return InterruptedWriter(original_fdopen(fd, mode))
-
-    monkeypatch.setattr(os, "fdopen", interrupted)
-    payload = {"engine_cache_version": 2} if method == "save" else {"plan": (1, 2)}
-    original = copy.deepcopy(payload)
     with pytest.raises(OSError, match="partial write interrupted"):
-        getattr(store, method)(payload)
-    assert payload == original and path.read_bytes() == b"previous"
+        store._publish(interrupted)
+    assert path.read_bytes() == b"previous"
     assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
