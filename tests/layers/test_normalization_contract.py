@@ -1,4 +1,4 @@
-"""Installation contracts that do not execute a model forward."""
+"""Metadata-only installation checks and CUDA-only FP64 execution controls."""
 
 import pytest
 import torch
