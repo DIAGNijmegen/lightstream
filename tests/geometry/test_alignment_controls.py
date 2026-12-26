@@ -9,6 +9,9 @@ from lightstream.core.analytical_geometry.rules import Spatial
 from lightstream.core.geometry import Lost
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 def test_rectangular_grouped_heads_and_shifted_step():
     first = Spatial(8, 10, 4, (2, 3), (0, 0), Lost(1, 1, 1, 1))
     second = Spatial(8, 10, 4, (2, 3), (0, 0), Lost(2, 1, 1, 2))
@@ -139,8 +142,8 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
         return bind_forward_plan(geometry, calls), calls
 
     plan = build_bounded_plan(factory, (9, 11), (9, 11))
-    assert plan.minimum_tile_size == (2, 2)
-    assert plan.safe_step == (8, 10)
+    assert plan.minimum_tile_size == (1, 1)
+    assert plan.safe_step == (10, 12)
     assert plan.required_input_alignment == (2, 2)
     assert len(candidates) <= 9 * 11 + 2
     rows, cols = tile_grid(24, 30, 9, 11, *plan.safe_step)

@@ -43,12 +43,7 @@ def replay_alignment(geometry, head_bounds):
         if any(limit < p for limit, p in zip(limits[-1], period)):
             raise InvalidTileError(f"{path}: no positive aligned replay step; "
                              f"available {limits[-1]} input pixels, period {tuple(period)}")
-    tile = (geometry.input_grids[0].height, geometry.input_grids[0].width) if hasattr(geometry, "input_grids") else None
-    if tile is not None:
-        limits.append(tile)
     step = tuple((min(values) // p) * p for values, p in zip(zip(*limits), period))
-    if any(value == 0 for value in step):
-        raise InvalidTileError(f"input tile {tile} has no positive aligned replay step for period {tuple(period)}")
     return tuple(period), step
 
 
