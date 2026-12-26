@@ -43,7 +43,8 @@ def test_atomic_save_retains_format_and_does_not_mutate_supplied_geometry(tmp_pa
     assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
 
 
-@pytest.mark.parametrize("contents", [b"not a pickle", b"", b"PK\x03\x04broken archive"])
+@pytest.mark.parametrize("contents", [b"not a pickle", b"", b"PK\x03\x04broken archive",
+                                       b"\x80\x02K\x01.", b"\x80\x02K\x02."])
 def test_corrupt_cache_is_a_miss(tmp_path, contents):
     path = tmp_path / "geometry.cache"
     path.write_bytes(contents)
@@ -149,3 +150,24 @@ def test_partial_write_failure_preserves_destination_and_cleans_temp(tmp_path):
         store._publish(interrupted)
     assert path.read_bytes() == b"previous"
     assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
+
+
+def test_malformed_legacy_metadata_is_a_miss(tmp_path, monkeypatch):
+    from lightstream._tile_cache_store import engine_cache
+    path = tmp_path / "legacy.cache"
+    path.write_bytes(b"placeholder")
+    monkeypatch.setattr(torch, "load", lambda *args, **kwargs: {
+        "tile_cache_metadata": {"version": torch.tensor([2, 2])},
+    })
+    monkeypatch.setattr(engine_cache, "is_valid", lambda cache: True)
+    assert TileCacheStore(path, {"version": 2}).load() is None
+
+
+def test_legacy_unrelated_deserialization_runtime_error_propagates(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.cache"
+    path.write_bytes(b"placeholder")
+    def fail(*args, **kwargs):
+        raise RuntimeError("unrelated device failure")
+    monkeypatch.setattr(torch, "load", fail)
+    with pytest.raises(RuntimeError, match="unrelated device failure"):
+        TileCacheStore(path, {}).load()

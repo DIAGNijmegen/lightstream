@@ -39,12 +39,18 @@ class TileCacheStore:
             cache = None
         except RuntimeError as error:
             if not any(marker in str(error) for marker in
-                       ("PytorchStreamReader", "invalid header", "failed finding central directory")):
+                       ("PytorchStreamReader", "invalid header", "failed finding central directory",
+                        "Invalid magic number; corrupt file?", "Invalid protocol version")):
                 raise
             cache = None
-        if (engine_cache.is_valid(cache)
-                and cache.get("tile_cache_metadata") == self.metadata):
-            return cache
+        try:
+            if (engine_cache.is_valid(cache)
+                    and cache.get("tile_cache_metadata") == self.metadata):
+                return cache
+        except (TypeError, ValueError, KeyError, IndexError, RuntimeError):
+            # Deserialized legacy data may contain malformed values. This
+            # boundary excludes file reads and therefore never hides I/O errors.
+            pass
         print(f"Warning: ignoring stale or invalid tile cache {self.path}")
         return None
 
