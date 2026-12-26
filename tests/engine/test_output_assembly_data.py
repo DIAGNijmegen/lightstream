@@ -122,3 +122,47 @@ def test_dense_single_tile_clips_to_small_output():
     tile = torch.arange(20).reshape(1, 1, 4, 5)
     assembly._stitch_non_reducer_output(outputs, 0, tile, Box(0, -1, 0, -1, None))
     assert torch.equal(outputs[0], tile[..., :2, :3])
+
+
+def test_replay_shifted_asymmetric_edge_owns_last_gradient_once():
+    from lightstream.core.engine.tiled_backward import TiledBackwardMixin
+    from lightstream.core.geometry import Lost
+
+    class AssemblyReplay(ModelOutputsMixin, TiledBackwardMixin):
+        pass
+
+    engine = AssemblyReplay()
+    engine._forward_state = TiledForwardState()
+    engine.geometry = SimpleNamespace(
+        tile_output_shapes=[(1, 1, 3, 4)],
+        output_stride_per_output=[(1, 2, 2)],
+        tile_output_lost_all=[Lost(0, 0, 0, 0)],
+    )
+    engine.device = torch.device('cpu')
+    engine.tile_shape = (1, 1, 6, 8)
+    engine._backward_head_seen_indices = [Box(0, 0, 0, 0, None)]
+    gradient = torch.arange(24).reshape(1, 1, 4, 6)
+    context = SimpleNamespace(output_heights=[4], output_widths=[6], image=torch.empty((1, 1, 9, 13)))
+    owned = []
+    for y, x, height, width, sides in [
+        (0, 0, 3, 4, Sides(True, True, False, False)),
+        (0, 6, 3, 3, Sides(False, True, True, False)),
+        (4, 0, 2, 4, Sides(True, False, False, True)),
+        (4, 6, 2, 3, Sides(False, False, True, True)),
+    ]:
+        tile = torch.empty((1, 1, height, width))
+        _, tile_gradient = engine._build_head_backward_pair(
+            0, tile, [tile], gradient, y, x, sides, context,
+        )
+        owned.extend(tile_gradient.flatten().tolist())
+    assert sorted(owned) == list(range(24))
+    assert owned.count(gradient[0, 0, 3, 5].item()) == 1
+    assert engine._build_head_output_window(
+        0, 4, 6, Sides(False, False, True, True), [4], [6], gradient,
+        tile_output_shape=(1, 1, 2, 3),
+    )[:2] == (2, 3)
+    engine._forward_state.reducer_head_map[0] = object()
+    assert engine._build_head_output_window(
+        0, 4, 6, Sides(False, False, True, True), [4], [6], gradient,
+        tile_output_shape=(1, 1, 2, 3),
+    ) == (2, 3, True)

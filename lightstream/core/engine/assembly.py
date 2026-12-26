@@ -627,6 +627,7 @@ class ModelOutputsMixin:
         output_heights,
         output_widths,
         head_grad,
+        tile_output_shape=None,
     ):
         """Find the output-grid origin for a tile during gradient replay.
 
@@ -642,6 +643,9 @@ class ModelOutputsMixin:
             Full head dimensions for resolving reducer spatial domains.
         head_grad : torch.Tensor
             User gradient. Its spatial shape defines the domain of a spatial head.
+        tile_output_shape : sequence of int, optional
+            Actual replayed output shape. When supplied, use the same input-origin
+            mapping as forward; otherwise retain nominal edge snapping.
 
         Returns
         -------
@@ -652,9 +656,18 @@ class ModelOutputsMixin:
         is_reducer_head = head_idx in self._forward_state.reducer_head_map
         output_shape = ((output_heights[head_idx], output_widths[head_idx])
                         if is_reducer_head else head_grad.shape[-2:])
-        y, x = ImageTilePlan.head_output_window(tile_input_y, tile_input_x,
-                                  self.geometry.output_stride_per_output[head_idx],
-                                  self.geometry.tile_output_shapes[head_idx], sides, output_shape)
+        stride = self.geometry.output_stride_per_output[head_idx]
+        if tile_output_shape is None:
+            # Preserve the historical nominal-size entry point for temporary callers.
+            y, x = ImageTilePlan.head_output_window(
+                tile_input_y, tile_input_x, stride,
+                self.geometry.tile_output_shapes[head_idx], sides, output_shape,
+            )
+        else:
+            # Match forward placement: origins are floor-divided input pixels.
+            # The replayed extent may be smaller than the planned tile at an edge.
+            y = tile_input_y // int(stride[-2])
+            x = tile_input_x // int(stride[-1])
         return y, x, is_reducer_head
     def _slice_non_reducer_gradient(self, head_grad, head_output_y, head_output_x, head_tile_height, head_tile_width):
         """Select the replay window of a full spatial gradient.
