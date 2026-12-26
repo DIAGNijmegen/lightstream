@@ -21,7 +21,7 @@ This selection requires CUDA and real NATTEN, verifies that the backend executes
 
 ## Additions outside the baseline
 
-T02 added `tests/equivalence/test_reference.py`, covering shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
+T02 added `tests/equivalence/test_reference.py`, covering shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
 
 ## Device selection (T03)
 
@@ -35,10 +35,10 @@ remaining checks without deleting their assertions.
 
 ```sh
 python -m pip install -e '.[test]'
-python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference
+python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference tests/equivalence/test_reference.py::test_model_equivalence_rejects_missing_cuda_before_model_call tests/equivalence/test_reference.py::test_model_equivalence_rejects_cpu_data_before_model_call
 ```
 
-Expect 30 passed cases (and deselection of other cases in the named files). Explicit `-m cuda` and `-m natten` replace the default
+Expect 32 passed cases (and deselection of other cases in the named files). Explicit `-m cuda` and `-m natten` replace the default
 marker expression. They identify only the CUDA replay precision case (two
 parameters, bfloat16 may skip) and the real NATTEN smoke (one case). An
 explicit CUDA allocation and the preflight in `MANUAL_CHECKS.md` are required.
@@ -47,3 +47,10 @@ checking is for this manually requested case only. The other CUDA-marked legacy
 cases and the broader NATTEN module are not yet audited as safe selectors.
 No model should be run on CPU. An empty selection or a skip is not a pass.
 All selections and dependencies are **Runtime unverified — owner-run**.
+
+The two equivalence parity cases, tied-parameter copy case, and mixed-buffer
+negative are CUDA-only. After the CUDA preflight in MANUAL_CHECKS.md, select
+individual IDs with `-m cuda`; never run these models on CPU. The safe CPU
+selection includes missing-CUDA and CPU-input rejection checks. The measured
+constructor was inspected for `statistics_on_cpu=False`; runtime device
+behavior remains unverified.

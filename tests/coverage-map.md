@@ -14,7 +14,7 @@ The fused attention GeM test name says two payloads, but its source asserts six 
 
 ## Concurrent additions
 
-These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
+These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
 
 ## Known displaced checks
 
@@ -511,3 +511,10 @@ is not evidence of a passing run. **Runtime unverified — owner-run.**
 Default CPU collection ignores the three optional NATTEN modules before import;
 those cases are not counted as skips or deselections. Other marker selections
 retain their existing collection behavior. Runtime unverified — owner-run.
+
+The T02 native and tiled model parity controls and tied-parameter copy check
+require CUDA. The helper rejects unavailable CUDA, CPU input or upstream, and
+model parameters or buffers on a different device before a model forward.
+The two rejection cases use data only and join the CPU-safe selection. The
+mixed-buffer rejection case requires CUDA. All remain Runtime unverified —
+owner-run; CUDA availability alone does not establish a passing parity result.
