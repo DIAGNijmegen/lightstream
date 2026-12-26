@@ -56,7 +56,6 @@ class StreamingUpsample2dF(torch.autograd.Function):
     @custom_bwd(device_type="cuda")
     def backward(ctx, grad_output):
         (inpt,) = ctx.saved_tensors
-        sides = ctx.input_loc.sides
         upsample_backward_input_lost = (
             ctx.upsample_backward_input_lost
             if ctx.mode == "bilinear" and ctx.upsample_backward_input_lost is not None
@@ -79,6 +78,9 @@ class StreamingUpsample2dF(torch.autograd.Function):
             grad_in = None
 
         if grad_in is not None and ctx.mode != "bilinear":
+            sides = ctx.input_loc.sides
+            if sides is None:
+                raise RuntimeError("StreamingUpsample2d nearest backward requires begin_tile with boundary sides")
             # Nearest-neighbour interpolation has a one-to-one ownership map
             # (modulo replication), so its incomplete low-resolution border
             # can be removed directly. Bilinear interpolation is deliberately
@@ -185,6 +187,7 @@ class StreamingUpsample2d(nn.Module):
                      "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
             if hasattr(module, name):
                 setattr(layer, name, getattr(module, name))
+        layer._is_full_backward_hook = module._is_full_backward_hook
         layer.training = module.training
         # Bypass nn.Module registration: the held native layer is not a child.
         object.__setattr__(layer, "_reference_module", module)
@@ -201,6 +204,13 @@ class StreamingUpsample2d(nn.Module):
         module._buffers = self._buffers.copy()
         module._modules = self._modules.copy()
         module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(module, name, getattr(self, name))
+        module._is_full_backward_hook = self._is_full_backward_hook
         module.training = self.training
         return module
 
@@ -217,7 +227,7 @@ class StreamingUpsample2d(nn.Module):
         self.input_loc = Box(0, 0, 0, 0, None)
 
     def forward(self, inpt: torch.Tensor) -> torch.Tensor:
-        if self.input_loc.sides is None:
+        if hasattr(self, "_reference_module") and self.input_loc.sides is None:
             raise RuntimeError("StreamingUpsample2d requires begin_tile with boundary sides before forward")
         return upsample2d(
             inpt,

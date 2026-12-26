@@ -138,3 +138,34 @@ def test_missing_tile_context_has_actionable_error():
     layer = StreamingUpsample2d.from_reference(nn.Upsample(scale_factor=2, mode="nearest"), geometry("nearest"))
     with pytest.raises(RuntimeError, match="begin_tile.*boundary sides"):
         layer(torch.ones(1, 1, 3, 4, device="cuda"))
+
+
+@pytest.mark.cpu_safe
+def test_full_backward_hook_registered_after_installation_survives_restoration():
+    reference = nn.Upsample(scale_factor=2, mode="nearest")
+    assert reference._is_full_backward_hook is None
+    layer = StreamingUpsample2d.from_reference(reference, geometry("nearest"))
+    handle = layer.register_full_backward_hook(lambda module, grad_in, grad_out: None)
+    restored = layer.to_reference()
+    assert restored is reference and restored._is_full_backward_hook is True
+    assert restored._backward_hooks is layer._backward_hooks
+    handle.remove()
+    assert not restored._backward_hooks
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_standalone_nearest_forward_without_tile_context():
+    source = torch.ones(1, 1, 3, 4, device="cuda", dtype=torch.float64)
+    for layer in (StreamingUpsample2d(scale_factor=2, mode="nearest"),
+                  StreamingUpsample2d.from_torch_upsample(nn.Upsample(scale_factor=2, mode="nearest"))):
+        torch.testing.assert_close(layer(source), F.interpolate(source, scale_factor=2, mode="nearest"))
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_standalone_nearest_backward_requires_boundary_sides():
+    source = torch.ones(1, 1, 3, 4, device="cuda", requires_grad=True)
+    layer = StreamingUpsample2d(scale_factor=2, mode="nearest")
+    with pytest.raises(RuntimeError, match="nearest backward.*begin_tile.*boundary sides"):
+        layer(source).sum().backward()
