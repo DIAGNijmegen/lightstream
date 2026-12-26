@@ -65,7 +65,7 @@ def test_compatible_cache_skips_model_copy_and_callbacks():
     cache = first.get_tile_cache()
     first.restore_analytical()
     events = []
-    second = _prepare_analytical(model(), 4, supplied_cache=cache,
+    second = prepare(model(), supplied_cache=cache,
                                  constructor_options={"before_streaming_init_callbacks": [lambda _: events.append("before")],
                                                       "after_streaming_init_callbacks": [lambda _: events.append("after")]})
     assert events == []
