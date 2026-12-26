@@ -135,6 +135,8 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
         object.__setattr__(engine, "_analytical_reference", model)
         configure_analytical(engine, trace, bound, cache)
+        from lightstream.core.analytical_geometry.cache import _digest
+        engine._analytical_installed_plan_digest = _digest(cache["plan"])
         return engine
 
     def _initialize_runtime(
@@ -229,7 +231,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             # Reload is restricted to the already-installed plan. The saved
             # reference trace is used because tracing streaming layers would
             # describe different operators. Re-prepare after topology changes.
-            from lightstream.core.analytical_geometry.cache import decode_analytical_cache
+            from lightstream.core.analytical_geometry.cache import _digest, decode_analytical_cache
 
             transaction = self._analytical_installation
             if transaction is not None:
@@ -242,7 +244,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             bound = decode_analytical_cache(
                 state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
             )
-            if state["plan"] != self.analytical_cache["plan"]:
+            if _digest(state["plan"]) != self._analytical_installed_plan_digest:
                 raise ValueError("Analytical cache geometry differs from the installed plan")
             cache = deepcopy(state)
             if transaction is None:

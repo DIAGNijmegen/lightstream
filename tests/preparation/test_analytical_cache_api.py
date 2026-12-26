@@ -78,3 +78,34 @@ def test_reload_after_disable_reinstalls_and_failure_preserves_state(monkeypatch
     engine.load_tile_cache(cache)
     assert engine.stream_module is model and len(engine._hooks) == 1
     engine.restore_analytical()
+
+
+def test_reload_rejects_type_changed_stride_with_recomputed_digest():
+    from lightstream.core.analytical_geometry.cache import _digest
+    model = nn.Sequential(nn.Conv2d(3, 3, 1))
+    engine = _prepare_analytical(model, 4, constructor_options={"saliency": True})
+    cache = engine.get_tile_cache()
+    plan, hooks = engine.analytical_plan, tuple(engine._hooks)
+    payload = list(cache["plan"])
+    records = list(payload[0])
+    record = list(records[0])
+    metadata = list(record[4])
+    index = next(i for i, (name, _) in enumerate(metadata) if name == "size_metadata")
+    size = list(metadata[index][1])
+    size[1] = (float(size[1][0]), size[1][1])
+    size = tuple(size)
+    metadata[index] = ("size_metadata", size)
+    record[4] = tuple(metadata)
+    records[0] = tuple(record)
+    payload[0] = tuple(records)
+    transforms = list(payload[6])
+    instruction = list(transforms[1])
+    instruction[4] = size
+    transforms[1] = tuple(instruction)
+    payload[6] = tuple(transforms)
+    cache["plan"] = tuple(payload)
+    cache["digest"] = _digest((cache["schema"], cache["fingerprint"], cache["plan"]))
+    with pytest.raises(ValueError):
+        engine.load_tile_cache(cache)
+    assert engine.analytical_plan is plan and tuple(engine._hooks) == hooks
+    engine.restore_analytical()

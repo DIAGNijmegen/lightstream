@@ -375,7 +375,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     defaults.update(options)
     if not defaults["statistics_on_cpu"]:
         tensors = tuple(model.parameters()) + tuple(model.buffers())
-        if tensors and any(value.device.type != "cuda" for value in tensors):
+        if not tensors or any(value.device.type != "cuda" for value in tensors):
             raise ValueError("statistics_on_cpu=False requires a CUDA-placed model; move it to CUDA before preparation")
     tile = (tile_size, tile_size)
     trace = trace_calls(model, registry)

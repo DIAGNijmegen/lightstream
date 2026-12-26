@@ -321,11 +321,13 @@ def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
         captured.append(trace.calls[0].registration)
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
-    constructor = StreamingConstructor(model, 4, statistics_on_cpu=False, registry=registry)
+    constructor = StreamingConstructor(model, 4, registry=registry)
     constructor.add_modules_to_keep([nn.Identity])
     assert isinstance(constructor.prepare_streaming_model(), Engine)
     assert captured[0].leaf and captured[0].geometry is provider
     assert not registry.resolve_module(nn.Identity).leaf
+    with pytest.raises(ValueError, match="CUDA-placed model"):
+        StreamingConstructor(model, 4, statistics_on_cpu=False, registry=registry).prepare_streaming_model()
 
 
 def test_distributed_policy_mismatch_fails_before_preparation(monkeypatch):
@@ -403,13 +405,13 @@ def test_single_rank_rejects_nonboolean_cache_only(value):
         _prepare_analytical(SymbolicOnly(), 4, constructor_options={"cache_only": value})
 
 
-@pytest.mark.parametrize("kind", ["parameter", "buffer"])
+@pytest.mark.parametrize("kind", ["parameter", "buffer", "parameterless"])
 def test_explicit_gpu_preparation_requires_cuda_placement(kind):
     import torch
     model = SymbolicOnly()
     if kind == "parameter":
         model.register_parameter("extra", nn.Parameter(torch.ones(1)))
-    else:
+    elif kind == "buffer":
         model.register_buffer("extra", torch.ones(1))
     with pytest.raises(ValueError, match="CUDA-placed model"):
         _prepare_analytical(model, 4, constructor_options={"statistics_on_cpu": False})
