@@ -143,6 +143,7 @@ class StreamingLayerScale(nn.Module):
                      "_load_state_dict_post_hooks"):
             if hasattr(module, name):
                 setattr(mod, name, getattr(module, name))
+        mod._is_full_backward_hook = module._is_full_backward_hook
         mod._buffers = module._buffers.copy()
         mod._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
         for name, parameter in module._parameters.items():
@@ -161,6 +162,15 @@ class StreamingLayerScale(nn.Module):
         module.weight = self.weight
         module.shape = self.shape
         module.init_value = self.init_value
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs",
+                     "_forward_hooks_always_called", "_forward_pre_hooks",
+                     "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks",
+                     "_state_dict_pre_hooks", "_load_state_dict_pre_hooks",
+                     "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(module, name, getattr(self, name))
+        module._is_full_backward_hook = self._is_full_backward_hook
         module._buffers = self._buffers.copy()
         module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
         module._parameters = self._parameters.copy()

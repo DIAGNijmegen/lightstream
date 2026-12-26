@@ -114,3 +114,69 @@ def test_invalid_scale_broadcast_preserves_value_error_cause():
     with pytest.raises(ValueError, match="cannot broadcast") as error:
         scale(x)
     assert isinstance(error.value.__cause__, RuntimeError)
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("factory,streaming_type", [
+    (lambda: ChannelLayerNorm(4), StreamingChannelLayerNorm),
+    (lambda: LayerScale((1, 4, 1, 1)), StreamingLayerScale),
+])
+def test_full_backward_hook_state_round_trip(factory, streaming_type):
+    native = factory()
+    native.train()
+    if isinstance(native, ChannelLayerNorm):
+        native.norm.eval()
+    keys = set(native.state_dict())
+    count = len(list(native.parameters()))
+    first = native.register_full_backward_hook(lambda module, grad_in, grad_out: None)
+    converted = streaming_type.from_reference(native, None)
+    assert converted.training and converted._is_full_backward_hook is True
+    if isinstance(native, ChannelLayerNorm):
+        assert not converted.norm.training
+    assert set(converted.state_dict()) == keys
+    assert len(list(converted.parameters())) == count
+    first.remove()
+    assert not converted._backward_hooks
+    second = converted.register_full_backward_hook(lambda module, grad_in, grad_out: None)
+    restored = converted.to_reference()
+    assert restored._is_full_backward_hook is True
+    assert restored._backward_hooks is converted._backward_hooks
+    assert set(restored.state_dict()) == keys
+    assert len(list(restored.parameters())) == count
+    if isinstance(native, ChannelLayerNorm):
+        assert restored.training and not restored.norm.training
+    second.remove()
+    assert not restored._backward_hooks
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("kind", ["forward", "forward_pre", "backward", "backward_pre"])
+def test_child_hooks_rejected_before_installation(kind):
+    native = ChannelLayerNorm(4)
+    child = native.norm
+    hook = lambda *args: None
+    if kind == "forward":
+        handle = child.register_forward_hook(hook)
+    elif kind == "forward_pre":
+        handle = child.register_forward_pre_hook(hook)
+    elif kind == "backward":
+        handle = child.register_full_backward_hook(hook)
+    else:
+        handle = child.register_full_backward_pre_hook(hook)
+    with pytest.raises(ValueError, match="child hooks.*remove"):
+        StreamingChannelLayerNorm.from_reference(native, None)
+    assert native.norm is child
+    handle.remove()
+
+
+@pytest.mark.cpu_safe
+def test_custom_layer_norm_child_rejected_before_installation():
+    class CustomNorm(nn.LayerNorm):
+        pass
+
+    native = ChannelLayerNorm(4)
+    child = CustomNorm(4)
+    native.norm = child
+    with pytest.raises(TypeError, match="exact nn.LayerNorm.*subclasses"):
+        StreamingChannelLayerNorm.from_reference(native, None)
+    assert native.norm is child
