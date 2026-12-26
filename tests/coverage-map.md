@@ -44,6 +44,8 @@ T13 adds `tests/geometry/test_pooling_contract.py` for default pool stride, dila
 
 T17 adds `tests/geometry/test_trace_contract.py` for opaque roots, shared calls and masked reducer groups. Existing assertions remain in place.
 
+T28 adds `tests/layers/test_attention_layer_contract.py` for projection aliases and per-image query reset. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
