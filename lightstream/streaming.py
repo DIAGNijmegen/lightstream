@@ -27,7 +27,8 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
         Persistent cache path. No disk cache is used when omitted.
     tile_cache : dict, optional
         In-memory analytical geometry; invalid geometry is recomputed unless
-        ``cache_only`` is enabled.
+        ``cache_only`` is enabled. Retired measured caches are regenerated in
+        normal mode and rejected in cache-only mode.
     registry : OperatorRegistry, optional
         Explicit geometry and streaming-layer registrations.
     **constructor_options

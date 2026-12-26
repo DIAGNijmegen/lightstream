@@ -355,3 +355,43 @@ def test_rank_failure_formatter_handles_broken_message():
     assert _rank_error(1, "preparation", BrokenError()) == (
         "Rank 1 preparation: BrokenError: <message unavailable>"
     )
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
+    import torch
+    from lightstream import _streaming_setup
+    distributed = torch.distributed
+    monkeypatch.setattr(distributed, "is_available", lambda: True)
+    monkeypatch.setattr(distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(distributed, "get_rank", lambda: 0)
+    records = []
+    def gather(output, local):
+        records.append(local)
+        output[:] = [local, local]
+    monkeypatch.setattr(distributed, "all_gather_object", gather)
+    monkeypatch.setattr(distributed, "broadcast_object_list", lambda message, src: None)
+    supplied = {"engine_cache_version": 1, "old_tensor": torch.tensor([2, 3])}
+    original_tensor = supplied["old_tensor"]
+    events = []
+    class Engine:
+        analytical_cache = {"schema": 1}
+        _analytical_cache_generated = True
+        def restore_analytical(self):
+            events.append("restore")
+    def prepare(model, tile, cache_path, cache, **kwargs):
+        assert cache is supplied
+        events.append("prepare")
+        return Engine()
+    monkeypatch.setattr(_streaming_setup, "_prepare_analytical", prepare)
+    if strict:
+        with pytest.raises(RuntimeError, match="retired measured cache.*cache-only"):
+            _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
+        assert events == []
+    else:
+        assert isinstance(_streaming_setup.prepare(SymbolicOnly(), 4, None, supplied,
+                                                   {"cache_only": False}), Engine)
+        assert events == ["prepare"]
+        assert records[0][0][4] == "retired-measured-schema"
+    assert supplied["old_tensor"] is original_tensor

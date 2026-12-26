@@ -34,6 +34,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     preflight_error = None
     try:
         import json
+        from hashlib import sha256
         from lightstream._tile_cache_store import _encode_data
         from pathlib import Path
 
@@ -46,9 +47,17 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         source = "path" if cache_path is not None else ("supplied" if supplied_cache is not None else "missing")
         path = str(Path(cache_path).absolute()) if cache_path is not None else None
-        supplied = (json.dumps(_encode_data(supplied_cache), ensure_ascii=True,
-                               allow_nan=False, separators=(",", ":"))
-                    if supplied_cache is not None else None)
+        if (type(supplied_cache) is dict and
+                type(supplied_cache.get("engine_cache_version")) is int):
+            if strict:
+                raise ValueError("retired measured cache is invalid in cache-only mode")
+            supplied = "retired-measured-schema"
+        elif supplied_cache is not None:
+            encoded = json.dumps(_encode_data(supplied_cache), ensure_ascii=True,
+                                 allow_nan=False, separators=(",", ":"))
+            supplied = "analytical:" + sha256(encoded.encode("ascii")).hexdigest()
+        else:
+            supplied = None
         descriptor = (strict, source, tile_size, path, supplied)
     except Exception as error:
         preflight_error = _rank_error(rank, "cache preflight", error)
@@ -83,7 +92,8 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         try:
             engine = _prepare_analytical(model, tile_size, cache_path, supplied_cache,
                                         registry=registry, constructor_options=constructor_options,
-                                        _defer_publish=True)
+                                        _defer_publish=True,
+                                        _callback_state=entry[1] if entry[0] else None)
             message[0] = {"cache": engine.analytical_cache}
         except Exception as error:
             message[0] = {"error": _rank_error(rank, "preparation", error)}
@@ -309,7 +319,8 @@ def _restore_with_note(state, error):
 
 
 def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
-                        registry=None, cache_only=False, constructor_options=None, _defer_publish=False):
+                        registry=None, cache_only=False, constructor_options=None, _defer_publish=False,
+                        _callback_state=None):
     """Prepare through symbolic geometry without invoking tensor forwards.
 
     This inactive route is single-rank; public and distributed activation is
@@ -372,7 +383,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     engine = None
     generated = bound is None
     if bound is None:
-        state = _capture_callback_state(model) if before or after else None
+        state = (_callback_state if _callback_state is not None else _capture_callback_state(model)) if before or after else None
         try:
             for callback in before:
                 callback(model)
