@@ -294,16 +294,53 @@ class ModelConfigurationMixin:
 
     def disable(self):
         """Disable the streaming hooks"""
+        if self.analytical_plan is not None:
+            self.restore_analytical()
+            return
         self._remove_hooks()
         self.saliency_input_module = None
         self.stream_module = reset_converted_modules(self.stream_module, self.geometry)
 
     def enable(self):
         """Enable the streaming hooks"""
+        if self.analytical_plan is not None:
+            from .analytical_setup import install_analytical
+
+            install_analytical(self)
+            return
         self._remove_hooks()
         self._streaming_reducers = []
         self.stream_module = convert_modules_for_streaming(self.stream_module, self.geometry, self._streaming_reducers)
         self._register_input_saliency_hook()
+
+    def restore_analytical(self):
+        """Return the original root after disabling or aborting publication.
+
+        The transaction also restores child aliases when the specialized
+        root and the reference root are the same module. Repeated cleanup
+        after an installation failure is safe.
+        """
+        transaction = self._analytical_installation
+        if transaction is None:
+            return self.stream_module
+        try:
+            self._remove_hooks()
+            for module, mode in self._saliency_hook_modes.items():
+                if not module._backward_hooks:
+                    module._is_full_backward_hook = mode
+            self._saliency_hook_modes.clear()
+            self.saliency_input_module = None
+        finally:
+            try:
+                transaction.restore()
+            finally:
+                self.stream_module = transaction.original
+                self._analytical_installation = None
+                self.analytical_outputs = ()
+                self._streaming_reducers = []
+                self._forward_state.reducer_head_map.clear()
+                self._forward_state.reducer_input_indices.clear()
+        return self.stream_module
 
     def _add_hooks(
         self,

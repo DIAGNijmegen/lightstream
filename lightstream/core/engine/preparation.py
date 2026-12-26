@@ -175,7 +175,12 @@ class InstallationTransaction:
             adapter = None
             if leaf.op == "call_module":
                 target = str(leaf.target)
-                candidate = self.root if target == "root" and self.root is not self.original else self.root.get_submodule(target)
+                # FX wraps opaque roots even when no replacement is needed.
+                # A child genuinely named "root" still resolves on its parent.
+                opaque_root = (
+                    target == "root" and self.trace.graph.get_submodule(target) is self.original
+                )
+                candidate = self.root if opaque_root else self.root.get_submodule(target)
                 if isinstance(candidate, ReducerAdapter):
                     adapter = candidate
             expected = tuple(value.name for value in leaf.args) if adapter is not None else (leaf.name,)
