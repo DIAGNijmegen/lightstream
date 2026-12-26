@@ -25,6 +25,9 @@ class External(nn.Module):
 class ExtraBorder(GeometryOperator):
     version = 1
 
+    def __init__(self):
+        self.forbid_output_size = False
+
     def cache_fingerprint(self):
         return ("extra-border", 1)
 
@@ -38,20 +41,26 @@ class ExtraBorder(GeometryOperator):
                                                     Lost(0, 0, 0, 0)),))
 
     def output_size(self, input_sizes, metadata):
+        if self.forbid_output_size:
+            raise AssertionError("stale provider was reused")
         height, width = input_sizes[0]
         return height + metadata[0], width + metadata[1]
 
 
 def test_external_size_rule_round_trips_and_rebinds():
-    def trace():
+    def trace(provider):
         registry = default_registry()
-        registry.register_module(External, geometry=ExtraBorder(), leaf=True)
+        registry.register_module(External, geometry=provider, leaf=True)
         return trace_calls(External(), registry)
 
-    first = trace()
-    config = lambda call: ()
+    def config(call):
+        return ()
+
+    original = ExtraBorder()
+    first = trace(original)
     cache = encode_analytical_cache(first, bind_calls(first), (4, 5), 3, config)
-    second = trace()
+    original.forbid_output_size = True
+    second = trace(ExtraBorder())
     bound = decode_analytical_cache(cache, second, bind_calls(second), (4, 5), 3, config)
     assert bound.output_sizes((7, 11)) == ((8, 13),)
     assert bound.output_sizes((13, 5)) == ((14, 7),)

@@ -38,8 +38,15 @@ def test_three_convolutions_have_26_position_interior_and_step():
     widths = tuple(call.output.width - call.output.lost.left - call.output.lost.right
                    for call in bound.geometry.calls)
     assert widths == (30, 28, 26)
+    assert tuple(call.output.lost for call in bound.geometry.calls) == (
+        Lost(1, 1, 1, 1), Lost(2, 2, 2, 2), Lost(3, 3, 3, 3))
+    output = bound.geometry.output_grids[0]
+    assert (output.lost.top, output.height - output.lost.bottom) == (3, 29)
+    assert (output.lost.left, output.width - output.lost.right) == (3, 29)
     finished, _ = finalize_plan(bound, calls, (7, 7))
     assert finished.safe_step == (26, 26)
+    assert dict(finished.calls[-1].metadata)["dependency_loss"] == (3, 3, 3, 3)
+    assert finished.input_dependency[1] == (0, 0, 0, 0)
 
 
 def test_window_attention_and_interpolation_controls():
