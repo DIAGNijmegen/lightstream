@@ -4,6 +4,8 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 
 ## Which checks should I run?
 
+For optional Sol-managed FP64 smoke checks, follow [interactive GPU setup](planning/refactor/interactive-gpu.md). This requires your own running allocation and explicit handoff. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+
 | When | Section | Evidence |
 |---|---|---|
 | Quick check on a laptop | 1–2 | Installation, registry behavior and planning links |

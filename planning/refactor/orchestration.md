@@ -8,6 +8,8 @@ The specification defines technical requirements. GitHub owns live claims, block
 
 ## Execution policy
 
+**Optional exception for Sol only.** Follow [interactive GPU verification](interactive-gpu.md) only when Stephan supplies a live listener and explicitly authorizes that allocation. This takes precedence over manual-only instructions for the two named FP64 CUDA checks alone. Record each SHA and outcome in #373, never the session identifier. Preserve manual coverage for everything else, including NATTEN. Return to manual-only mode on expiry, revocation or loss of access. Never allocate resources or wait on results.
+
 Sol must relay this policy to every worker and reviewer, including existing sessions. It supersedes execution instructions in older issues, plans and skills. Continue writing tests and reviewing source, assertions, diffs and integration history. Stephan alone runs tests, collection, builds, compilation, examples, performance and runtime checks. Agents must not execute project code, even for a smoke check.
 
 Never run neural networks on CPU, especially NATTEN. Provide GPU-only instructions for model workloads with no CPU fallback. If no safe selection exists, describe the gap instead of suggesting a broad command. Inspect CI triggers before pushing or opening or updating PRs. Avoid triggering automatic runs that conflict with this policy. Flag conflicts and continue independent work without bypassing protections.

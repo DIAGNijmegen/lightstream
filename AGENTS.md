@@ -22,6 +22,8 @@ Open the relevant guides. They work as plain Markdown for other clients.
 
 ## Review expectations
 
+The only execution exception is [interactive GPU verification](planning/refactor/interactive-gpu.md). It overrides the manual-only rules solely for Sol after Stephan explicitly designates a live listener. Only the two approved CUDA FP64 cases may run. No NATTEN, other workers, new allocations or CPU model execution.
+
 Sol owns [MANUAL_CHECKS.md](MANUAL_CHECKS.md). Workers report changes to owner checks. Follow the [guide maintenance rule](planning/refactor/orchestration.md#keeping-manual-checks-current) before integration.
 
 Follow the [owner checkpoint schedule](MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](planning/refactor/orchestration.md#owner-checkpoints-and-regression-handling). Keep assignments focused, prefer completion notifications and request only relevant log excerpts. Leave environment setup, dependency installation and all execution to Stephan.
