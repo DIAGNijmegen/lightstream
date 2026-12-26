@@ -26,7 +26,10 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     tile_cache_path : str or pathlib.Path, optional
         Persistent cache path. No disk cache is used when omitted.
     tile_cache : dict, optional
-        In-memory engine geometry; invalid geometry is recomputed.
+        In-memory analytical geometry; invalid geometry is recomputed unless
+        ``cache_only`` is enabled.
+    registry : OperatorRegistry, optional
+        Explicit geometry and streaming-layer registrations.
     **constructor_options
         Options forwarded to :class:`StreamingConstructor`.
 
