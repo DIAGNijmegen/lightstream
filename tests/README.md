@@ -17,7 +17,7 @@ See the integrated [manual checks](../MANUAL_CHECKS.md) for owner selections and
 
 ```powershell
 $env:LIGHTSTREAM_REQUIRE_NATTEN = '1'
-python -m pytest -ra tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+python -m pytest -ra -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 ```
 
 This selection requires CUDA and real NATTEN, verifies that the backend executes on CUDA, and compares tiled and direct outputs, input and parameter gradients, and one SGD step. Missing prerequisites are errors when `LIGHTSTREAM_REQUIRE_NATTEN=1`. It does not cover the separate two-worker Gloo failure handshakes. A safe GPU-only selector for the broader baseline model suite remains to be established by T03 and T40; do not infer coverage from this smoke test.
@@ -25,3 +25,28 @@ This selection requires CUDA and real NATTEN, verifies that the backend executes
 ## Additions outside the baseline
 
 T02 added `tests/equivalence/test_reference.py`, covering shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
+
+## Device selection (T03)
+
+The default `cpu_safe` marker selects audited registry, diagnostic, layer-export,
+output-structure and device-selection checks. This is a conservative starting point, not the
+full CPU suite. Collection of the full tree can still expose missing optional
+or broken imports before marker filtering; until audited, use the exact paths
+below for the default owner check. Unclassified cases carry `legacy` for review and are not
+claimed as covered. T40 and the relevant test owners must classify or migrate
+remaining checks without deleting their assertions.
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/test_device_selection.py
+```
+
+Expect 21 passed cases (and deselection of other cases in the named files). After T04 is integrated, adding `tests/engine/test_shared_outputs.py` selects three additional data-only cases, for 24 total. Explicit `-m cuda` and `-m natten` replace the default
+marker expression. They identify only the CUDA replay precision case (two
+parameters, bfloat16 may skip) and the real NATTEN smoke (one case). An
+explicit CUDA allocation and the preflight in `MANUAL_CHECKS.md` are required.
+Use the exact GPU smoke command in that guide with `-m natten`; strict backend
+checking is for this manually requested case only. The other CUDA-marked legacy
+cases and the broader NATTEN module are not yet audited as safe selectors.
+No model should be run on CPU. An empty selection or a skip is not a pass.
+All selections and dependencies are **Runtime unverified — owner-run**.

@@ -9,50 +9,37 @@ on:
       - tests/**
       - pyproject.toml
       - .github/workflows/run_test.yaml
+  workflow_dispatch:
+    inputs:
+      run_natten:
+        description: Run the real NATTEN CUDA smoke on a GPU runner
+        type: boolean
+        default: false
 jobs:
-  test_natten:
-    # NATTEN's pinned production revision builds CUDA extensions and cannot be
-    # meaningfully validated on GitHub's CPU-only hosted runners.
-    name: Production NAT parity (real NATTEN backend)
-    runs-on: [self-hosted, linux, x64, gpu]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Lightstream with NATTEN
-        run: python -m pip install pytest --editable '.[nat]'
-
-      - name: Run neighborhood attention tests (skips are reported)
-        env:
-          # Turns the local import-or-skip behavior into a hard CI guard. This
-          # also verifies that the runner exposes the CUDA environment for
-          # which the pinned production backend was built.
-          LIGHTSTREAM_REQUIRE_NATTEN: "1"
-        run: python -m pytest -ra tests/layers/test_streamingneighborhoodattention.py
-
-  test_model:
-    name: CPU test suite (optional NATTEN tests may skip)
+  test_non_model:
+    if: github.event_name == 'pull_request'
+    name: Audited non-model checks
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout 
-        id: checkout
-        uses: actions/checkout@v2
-
-      - name: Environment setup
-        uses: actions/setup-python@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: 3.8
-
-      - name: Install Poetry
-        uses: snok/install-poetry@v1
-        
-      - name: Install packages
-        run: poetry install
-
-      - name: Run tests
-        run: poetry run pytest
+          python-version: "3.12"
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/test_device_selection.py
+  test_natten:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_natten
+    name: Manual real NATTEN CUDA smoke
+    runs-on: [self-hosted, linux, x64, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e '.[nat,test]' timm
+      - name: Require CUDA
+        run: python -c "import torch; assert torch.cuda.is_available(), 'CUDA required'"
+      - name: Run real-backend CUDA smoke
+        env:
+          LIGHTSTREAM_REQUIRE_NATTEN: "1"
+        run: python -m pytest -ra -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward

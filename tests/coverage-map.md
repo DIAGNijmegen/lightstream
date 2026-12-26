@@ -498,3 +498,13 @@ Each row identifies one baseline definition. The expectation is the observed bas
 | [`test_real_streaming_tensor_gradients`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L69) | Check gradients for a real streamed tensor. | CPU | tests/test_gradient_comparison_examples.py (T41); keep: example diagnostics. |
 | [`test_real_masked_multioutput_gradients`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L109) | Check real masked gradients for several outputs. | CPU | tests/test_gradient_comparison_examples.py (T41); keep: example diagnostics. |
 | [`test_nat_mapping_strict_gradients_and_optimizer_deltas`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L167) | Match attention parameters, gradients and optimizer changes. | CPU | tests/test_gradient_comparison_examples.py (T41); replace: absent comparison helper; preserve diagnostics and optimizer deltas. |
+
+### T03 device selection
+
+The default `cpu_safe` marker includes the inspected registry, diagnostics,
+layer-export, output-structure and selection definitions listed in
+`tests/conftest.py`, including the three T04 shared-output definitions after integration. Explicit `cuda` identifies the CUDA replay precision and
+real NATTEN smoke; `natten` identifies only the latter. Other definitions carry
+`legacy` pending device review. No baseline assertion was removed. Optional
+imports and full-tree collection require further audit. Marker classification
+is not evidence of a passing run. **Runtime unverified — owner-run.**
