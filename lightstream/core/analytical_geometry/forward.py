@@ -198,3 +198,21 @@ def bind_forward_plan(geometry, calls):
             raise ValueError(f"{call.call_id}: cached forward call identity mismatch")
         providers.append(call.registration.geometry)
     return BoundForwardPlan(geometry, tuple(providers))
+
+
+def plan_resolved_trace(trace, tile_size, channels, geometry=None):
+    """Prepare or rebind forward geometry from a resolved symbolic trace.
+
+    Returns the bound plan and normalized calls, including their registrations.
+    A supplied cached geometry must first be validated by the cache owner against
+    the trace and provider configurations. No model execution is performed.
+    """
+    from .binding import bind_calls
+
+    calls = bind_calls(trace)
+    if geometry is None:
+        geometry = build_forward_plan(
+            calls, trace.image, tile_size, channels, trace.heads, trace.paths,
+            trace.output_spec, trace.head_groups,
+        )
+    return bind_forward_plan(geometry, calls), calls

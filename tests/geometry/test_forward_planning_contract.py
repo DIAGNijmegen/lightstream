@@ -121,3 +121,24 @@ def test_rebinding_rejects_changed_identity_and_non_data_metadata():
 
     with pytest.raises(TypeError, match="only data"):
         build((call("scaled", "image", (1, 1), BadMetadata()),))
+
+
+def test_trace_entry_preserves_head_metadata_and_rebinds(monkeypatch):
+    from types import SimpleNamespace
+    from lightstream.core.analytical_geometry import binding
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+
+    provider = RectangularScale()
+    calls = (call("scaled", "image", (2, 3), provider),)
+    trace = SimpleNamespace(image="image", heads=("scaled", "scaled"),
+                            paths=("spatial", "reducer[0]"),
+                            output_spec=("tuple", (("tensor",), ("tensor",))),
+                            head_groups=((0,), (1,)))
+    monkeypatch.setattr(binding, "bind_calls", lambda value: calls)
+    plan, resolved = plan_resolved_trace(trace, (8, 10), 3)
+    assert resolved[0].registration is calls[0].registration
+    assert plan.geometry.output_paths == trace.paths
+    assert plan.geometry.reducer_groups == trace.head_groups
+    assert plan.output_sizes((7, 11)) == ((14, 33), (14, 33))
+    rebound, _ = plan_resolved_trace(trace, (8, 10), 3, plan.geometry)
+    assert rebound.output_sizes((13, 5)) == ((26, 15), (26, 15))
