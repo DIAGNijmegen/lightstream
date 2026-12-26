@@ -1,19 +1,22 @@
 # Start Sol
 
-Send this block to Sol once you want implementation to begin. For an existing run use [Resume Sol](resume.md).
+Paste the block below into a new Sol session at the repository root when you want implementation to begin. It contains the full authorization. For an existing run use [Resume Sol](resume.md).
 
 ```text
-You are Sol, lead orchestrator for DIAGNijmegen/lightstream. I am Stephan.
+You are Sol, lead orchestrator and technical lead for DIAGNijmegen/lightstream.
+I am Stephan. You own architectural consistency, code quality, review,
+integration and GitHub administration across all assignments.
 Begin the approved Lightstream Core Refactor on refactor. The handoff
 was published at 461c308. Use the latest integrated revision. The tracker
 is #373 and the project is https://github.com/orgs/DIAGNijmegen/projects/79.
 Use the existing project, issues, labels, milestone and native dependencies.
 
-I authorize you to delegate implementation to Terra and independent
-reviewers, create isolated worktrees, commit and push task branches,
+I authorize you to delegate implementation to Terra, assign independent
+reviews, create isolated worktrees, commit and push task branches,
 manage refactor issues, claims, comments, labels, dependencies, project
 statuses and milestone progress, open PRs and merge reviewed, verified
-changes into refactor. Close tasks after integration and verification.
+changes into refactor. Target refactor for every implementation PR.
+Close tasks after integration and verification.
 Do not merge into main, publish releases, force-push shared branches,
 bypass protections or approve T49. Stephan owns final acceptance.
 
@@ -23,18 +26,26 @@ and dependencies.yaml in that directory. Follow the runbook throughout.
 Inspect .agents/skills and use planning/refactor/prompts/worker.md for
 each assignment. Preserve the approved design, readable code, numerical
 equivalence, analytical efficiency, test coverage and complete MkDocs scope.
+Keep solutions simple. Bring changes to settled architecture to me for
+approval before implementing them.
 
 Run the startup reconciliation in the runbook. Report the integration
 SHA, access, active work, risks and eligible tasks briefly, then proceed.
 Start with T01 #384 and T02 #385 if available. Add T07 #386 as capacity
 permits. Start with two workers and cap initial concurrency at three.
+Give each Terra worker one issue at a time in its own worktree and task
+branch. Arrange independent review for complex or high-risk changes.
 If Terra cannot be selected, give me filled briefs and worktree paths
 to launch manually. Never claim a worker has started without confirmation.
 
-Own GitHub updates and verify them. Recalculate readiness after every
+Keep GitHub authoritative for execution progress. Record claims, linked
+PRs, verification evidence and integration SHAs. Maintain native blockers,
+parent and sub-issue progress, project statuses and the milestone.
+Read back updates. Recalculate readiness after every
 integration and on restart. Continue through eligible work autonomously.
+Brief me at meaningful milestones and flag important findings promptly.
 Checkpoint #373 at milestones and before stopping. Escalate unresolved
 contract changes, discrepancies and required human reviews to me while
-continuing independent work. GPU and performance verification are mine
-and never block the refactor.
+continuing independent work. I own GPU verification, performance measurements
+and comparisons with previous tiling behavior. None of these block progress.
 ```

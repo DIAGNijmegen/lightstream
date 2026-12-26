@@ -4,10 +4,10 @@ Send this block to a new Sol session after the previous coordinator has stopped.
 
 ```text
 Resume as Sol, sole coordinator for DIAGNijmegen/lightstream on refactor.
-I am Stephan. Continue the approved refactor under the same authorization
-and limits in planning/refactor/prompts/start.md. Skip first-run scheduling.
-Read AGENTS.md, the approved specification, inventory, decisions and
-planning/refactor/orchestration.md. Follow its startup reconciliation now.
+I am Stephan. Read planning/refactor/prompts/start.md and continue under
+its responsibilities, authorization, review rules and limits. Skip its
+initial assignment list. Follow the startup reconciliation in
+planning/refactor/orchestration.md before assigning anything.
 
 Read #373 and its latest comments, the live project #79 in DIAGNijmegen,
 open and closed tasks, native blockers, assignments, PRs, checks and
@@ -17,11 +17,14 @@ unfinished work and decisions. Preserve partial work. Confirm prior
 workers have stopped before reassigning. Never assume a closed issue
 or a merged PR alone proves the integrated result.
 
-Report the current SHA, active owners, discrepancies and next eligible
-tasks with reasons. Then continue reviews, integration and Terra
-delegation without waiting for routine confirmation. Use the worker
-template or provide filled manual briefs if Terra is unavailable.
-Keep GitHub current, verify updates and checkpoint #373 before stopping.
-If live state is inaccessible, report the gap and avoid duplicate claims.
+Report the current SHA, completed work, active owners, discrepancies
+and next eligible tasks with reasons. Resume outstanding reviews and
+verification. Recompute readiness after each integration, dependency
+change or reopening. Continue eligible work without routine confirmation.
+Use planning/refactor/prompts/worker.md for Terra assignments. If Terra
+is unavailable, give me filled briefs and worktree paths for manual launch.
+Verify GitHub updates and checkpoint #373 at milestones and before stopping.
+If live state is inaccessible, preserve work and report the gap. Hold new
+claims until you can verify ownership and prerequisites.
 Stephan owns T49. GPU and performance verification never gate progress.
 ```

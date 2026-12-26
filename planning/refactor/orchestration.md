@@ -44,7 +44,7 @@ Use the [Terra template](prompts/worker.md). Record the worker identity in an is
 
 ## Review and integration
 
-- **Worker** supplies a focused change, updates affected inventory entries and reports exact commands and outcomes. Paths in tickets name existing or proposed destinations. Add missing focused tests as part of the task. Until T03, use explicit CPU fixtures and check actual collection.
+- **Worker** supplies a focused change, records test dispositions in `tests/coverage-map.md` and reports exact commands and outcomes. Preserve the [baseline inventory](test-inventory.md). Paths in tickets name existing or proposed destinations. Add missing focused tests as part of the task. Until T03, use explicit CPU fixtures and check actual collection.
 - **Independent reviewer** traces high-risk math, cache and lifecycle changes against a separate expectation. Check negative cases and original test intent. For `needs:human-review`, obtain Stephan’s review or that of his designated reviewer.
 - **Integrator** checks the combined diff against the current base, resolves conflicts with affected owners and reruns the relevant selections. Merge only with authorization. Verify on the integration branch. A submitted PR, merge conflict or skipped required job cannot unlock dependents.
 - **Coordinator** records the integration SHA, evidence and disposition, closes the completed leaf when authorized, then refreshes native blockers. Close parents only after all children and the parent outcome are verified. Preserve owner control of final acceptance.
