@@ -348,7 +348,7 @@ Expect eight passes with no timeouts. Every worker should see each injected erro
 python -m pytest -ra -v -m cpu_safe tests/engine/test_forward_lifecycle.py
 ```
 
-Expect seven passes and three CUDA cases deselected. These controls use shapes and stand-ins. A rejected replay must preserve all four recorded starts. Closing the image must release reducer data even when head discovery fails. See [forward lifetime on CUDA](#forward-lifetime-on-cuda) for the real model.
+Expect seven passes and six CUDA cases deselected. These controls use shapes and stand-ins. A rejected replay must preserve all four recorded starts. Closing the image must release reducer data even when head discovery fails. See [forward lifetime on CUDA](#forward-lifetime-on-cuda) for the real model.
 
 ### T03 device selection
 
@@ -447,7 +447,7 @@ Run the section 3 preflight first in the same GPU allocation. Stop if CUDA is un
 python -m pytest -ra -v -m cuda tests/engine/test_forward_lifecycle.py
 ```
 
-Expect three passes and zero skips. On a 9 × 13 image with 8 × 8 tiles, look for a lost mask, duplicate callbacks at the shifted edges, changed FP64 dense or mean outputs, or a convolution weight gradient that differs from the direct CUDA reference. An injected hook failure should leave the next inference free to start. The CPU result option only moves completed outputs to host memory.
+Expect six passes and zero skips. On a 9 × 13 image with 8 × 8 tiles, look for a lost mask, duplicate callbacks at the shifted edges, changed FP64 dense or mean outputs, or a convolution weight gradient that differs from the direct CUDA reference. An injected hook failure should leave the next inference free to start. The CPU result option only moves completed outputs to host memory. Replay should reject changed inputs while accepting equal detached copies. A model edit must protect the pending pass. Two Lightning validation batches should run consecutively with inference mode disabled. This case uses the project’s Lightning dependency.
 
 ### Transaction controls on CUDA
 
