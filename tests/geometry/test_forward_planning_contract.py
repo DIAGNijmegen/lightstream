@@ -142,3 +142,41 @@ def test_trace_entry_preserves_head_metadata_and_rebinds(monkeypatch):
     assert plan.output_sizes((7, 11)) == ((14, 33), (14, 33))
     rebound, _ = plan_resolved_trace(trace, (8, 10), 3, plan.geometry)
     assert rebound.output_sizes((13, 5)) == ((26, 15), (26, 15))
+
+
+def test_symbolic_trace_to_rebound_plan_with_masked_reducer():
+    import copy
+    from torch import nn
+    from torch.fx import Proxy
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+    from lightstream.core.reducers import SoftmaxAttentionReducer
+
+    class SymbolicNetwork(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.project = nn.Conv2d(3, 3, 1, stride=(2, 3))
+            self.activation = nn.ReLU()
+            self.reducer = SoftmaxAttentionReducer()
+
+        def forward(self, image, mask=None):
+            if not isinstance(image, Proxy):
+                raise AssertionError("only symbolic tracing is allowed")
+            projected = self.project(image)
+            activated = self.activation(self.activation(projected))
+            return [activated, {"pool": self.reducer(activated, activated, mask=mask)}]
+
+    trace = trace_calls(SymbolicNetwork(), default_registry())
+    bound, calls = plan_resolved_trace(trace, (16, 18), 3)
+    assert trace.mask is not None
+    assert bound.geometry.output_paths == ("[0]", "[1].pool[0]", "[1].pool[1]")
+    assert bound.geometry.reducer_groups == ((0,), (1, 2))
+    assert bound.geometry.required_input_alignment == (2, 3)
+    assert len(calls) == 3
+    assert bound.output_sizes((17, 23)) == ((9, 8),) * 3
+    artifact = copy.deepcopy(bound.geometry)
+    rebound, rebound_calls = plan_resolved_trace(trace, (16, 18), 3, artifact)
+    assert len(rebound_calls) == 3
+    assert rebound.output_sizes((24, 31)) == ((12, 11),) * 3
+    assert artifact.output_size_transforms == bound.geometry.output_size_transforms
