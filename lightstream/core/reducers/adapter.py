@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from dataclasses import dataclass, field
 from lightstream.core.geometry import claim_output_region
-from .base import capture_spatial_inputs
+from .base import AdditiveReducer, capture_spatial_inputs
 
 
 @dataclass
@@ -23,6 +23,41 @@ class ReducerRunState:
 
 
 class ReducerAdapter(nn.Module):
+    """Retain a reducer while exposing ordered streaming payloads."""
+
+    reference_type = AdditiveReducer
+
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Bind a terminal reducer without copying its parameters."""
+        if not isinstance(module, AdditiveReducer):
+            raise TypeError("expected an AdditiveReducer reference")
+        adapter = cls(module)
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(adapter, name, getattr(module, name))
+        adapter._is_full_backward_hook = module._is_full_backward_hook
+        adapter.training = module.training
+        return adapter
+
+    def to_reference(self):
+        """Restore the same reducer object with current registered state."""
+        self.reducer._parameters = self._parameters.copy()
+        self.reducer._buffers = self._buffers.copy()
+        self.reducer._modules = self._modules.copy()
+        self.reducer._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(self.reducer, name, getattr(self, name))
+        self.reducer._is_full_backward_hook = self._is_full_backward_hook
+        self.reducer.training = self.training
+        return self.reducer
     def new_run_state(self):
         return ReducerRunState()
 
