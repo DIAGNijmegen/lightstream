@@ -154,7 +154,7 @@ class StreamingUpsample2d(nn.Module):
     def from_reference(cls, module, geometry):
         """Install from an Upsample and its call-local forward geometry.
 
-        ``geometry.size_metadata`` stores mode, scale, pre- and post-resample
+        ``geometry.forward.size_metadata`` stores mode, scale, pre- and post-resample
         strides in input pixels. Backward losses remain independently supplied.
         """
         if not isinstance(module, nn.Upsample):
