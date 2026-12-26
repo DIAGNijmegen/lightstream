@@ -15,6 +15,9 @@ from lightstream.core.analytical_geometry.spatial import Spatial as ContractSpat
 from lightstream.core.geometry import Lost
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 class ScaleGeometry(GeometryOperator):
     """Example: multiply dimensions by a call-local height-width factor."""
 
