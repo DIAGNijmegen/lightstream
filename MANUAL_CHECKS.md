@@ -317,7 +317,7 @@ Expect 3 passes and zero skips. For the three padded convolutions, check interio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 34 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 35 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Public preparation and cache reuse
 
@@ -325,7 +325,7 @@ Expect 34 passes without skips. A valid warm hit should skip geometry propagatio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/engine/test_constructor_failure_restore.py tests/preparation/test_analytical_cache_api.py tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py tests/extensions/test_comparison_options.py
 ```
 
-Expect 60 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend.
+Expect 62 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
 
 ### Two-rank preparation on data only
 
@@ -351,7 +351,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 375 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 377 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 

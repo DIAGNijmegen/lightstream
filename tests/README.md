@@ -36,7 +36,7 @@ The [diagnostic cases](equivalence/test_diagnostics.py) exercise error ranking, 
 
 ### Public setup controls
 
-[Public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) runs symbolic setup, rollback, defensive cache handling and CLI validation. [Two-rank preparation](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) uses two time-bounded Gloo workers. [Public CUDA output shapes](../MANUAL_CHECKS.md#public-cache-output-on-cuda) separates single-device shapes from dual-device prediction. The marked CUDA prediction requires its own opt-in. No optional attention backend is required. The 375 default cases include eight gated symbolic Gloo cases. Expect 367 runnable by source count before other environment-dependent skips. The four CUDA reference items at T22 remain owner-only except for the separately approved single dispatch in the `preparation` group.
+[Public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) runs symbolic setup, rollback, defensive cache handling and CLI validation. [Two-rank preparation](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) uses two time-bounded Gloo workers. [Public CUDA output shapes](../MANUAL_CHECKS.md#public-cache-output-on-cuda) separates single-device shapes from dual-device prediction. The marked CUDA prediction requires its own opt-in. No optional attention backend is required. The 377 default cases include eight gated symbolic Gloo cases. Expect 369 runnable by source count before other environment-dependent skips. The four CUDA reference items at T22 remain owner-only except for the separately approved single dispatch in the `preparation` group.
 
 ## Additions outside the baseline
 
