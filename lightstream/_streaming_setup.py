@@ -177,3 +177,126 @@ def _geometry_fingerprint(model):
     return tuple((name, f"{type(module).__module__}.{type(module).__qualname__}",
                   tuple((key, freeze(getattr(module, key))) for key in keys if hasattr(module, key)))
                  for name, module in model.named_modules())
+
+
+def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
+                        registry=None, cache_only=False, constructor_options=None):
+    """Prepare through symbolic geometry without invoking tensor forwards.
+
+    This inactive route is single-rank; public and distributed activation is
+    owned by the subsequent integration. Managed disk publication occurs only
+    after installation and callbacks succeed.
+    """
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.cache import decode_analytical_cache, encode_analytical_cache
+    from lightstream.core.analytical_geometry.cache_fingerprint import analytical_fingerprint
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.engine.preparation import _paths, _recover, _snapshot
+    from lightstream.core.engine.streaming_engine import StreamingEngine
+
+    if supplied_cache is not None and cache_path is not None:
+        raise ValueError("Pass either tile_cache or tile_cache_path, not both")
+    if type(tile_size) is not int or tile_size <= 0:
+        raise ValueError("tile_size must be a positive integer")
+    registry = production_registry() if registry is None else registry
+    options = dict(constructor_options or {})
+    before = tuple(options.pop("before_streaming_init_callbacks", ()) or ())
+    after = tuple(options.pop("after_streaming_init_callbacks", ()) or ())
+    allowed = {"verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
+               "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std"}
+    unknown = set(options) - allowed
+    if unknown:
+        raise ValueError(f"unsupported analytical constructor options: {sorted(unknown)}")
+    defaults = {"verbose": True, "deterministic": False, "saliency": False,
+                "diagnose_saliency_assembly": False, "copy_to_gpu": False,
+                "statistics_on_cpu": True, "normalize_on_gpu": True,
+                "mean": None, "std": None}
+    defaults.update(options)
+    tile = (tile_size, tile_size)
+    trace = trace_calls(model, registry)
+    calls = bind_calls(trace)
+    store = TileCacheStore(cache_path, {}) if cache_path is not None else None
+    cache = store.load_analytical() if store is not None else supplied_cache
+    bound = None
+    if cache is not None:
+        try:
+            bound = decode_analytical_cache(cache, trace, calls, tile, 3)
+        except ValueError:
+            if cache_only:
+                raise
+    elif cache_only:
+        raise ValueError("analytical cache required in cache-only mode")
+
+    engine = None
+    generated = bound is None
+    if bound is None:
+        snapshots = _snapshot(_paths(model))
+        tensors = [(value, value.detach().clone()) for module in model.modules()
+                   for value in (*module._parameters.values(), *module._buffers.values())
+                   if value is not None]
+        gradients = [(parameter, parameter.grad, None if parameter.grad is None else parameter.grad.detach().clone())
+                     for parameter in model.parameters()]
+        try:
+            for callback in before:
+                callback(model)
+            if before:
+                prepared_trace = trace_calls(model, registry)
+                prepared_calls = bind_calls(prepared_trace)
+            else:
+                prepared_trace, prepared_calls = trace, calls
+            cache = encode_analytical_cache(prepared_trace, prepared_calls, tile, 3)
+            prepared_key = analytical_fingerprint(prepared_trace, prepared_calls, tile, 3)
+        finally:
+            _recover(snapshots)
+            with torch.no_grad():
+                for value, saved in tensors:
+                    value.copy_(saved)
+                for parameter, reference, saved in gradients:
+                    parameter.grad = reference
+                    if reference is not None:
+                        reference.copy_(saved)
+        restored_trace = trace_calls(model, registry) if before else trace
+        restored_calls = bind_calls(restored_trace) if before else calls
+        if analytical_fingerprint(restored_trace, restored_calls, tile, 3) != prepared_key:
+            raise ValueError("preparation callbacks changed the analytical graph or configuration")
+        trace, calls = restored_trace, restored_calls
+        bound = decode_analytical_cache(cache, trace, calls, tile, 3)
+        try:
+            for callback in after:
+                callback(model)
+            if after:
+                checked_trace = trace_calls(model, registry)
+                checked_calls = bind_calls(checked_trace)
+                bound = decode_analytical_cache(cache, checked_trace, checked_calls, tile, 3)
+                trace = checked_trace
+        except BaseException:
+            _recover(snapshots)
+            with torch.no_grad():
+                for value, saved in tensors:
+                    value.copy_(saved)
+                for parameter, reference, saved in gradients:
+                    parameter.grad = reference
+                    if reference is not None:
+                        reference.copy_(saved)
+            raise
+    try:
+        engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
+        if store is not None and generated:
+            store.save_analytical(cache)
+        return engine
+    except BaseException:
+        try:
+            if engine is not None:
+                engine.restore_analytical()
+        finally:
+            if generated:
+                _recover(snapshots)
+                with torch.no_grad():
+                    for value, saved in tensors:
+                        value.copy_(saved)
+                    for parameter, reference, saved in gradients:
+                        parameter.grad = reference
+                        if reference is not None:
+                            reference.copy_(saved)
+        raise
