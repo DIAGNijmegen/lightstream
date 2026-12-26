@@ -48,17 +48,31 @@ class TileGeometryMeasurementMixin:
         )
 
     def _compute_internal_safe_input_step(self):
-        """Delegate the live calculation to the standalone planner."""
-        return planning.compute_internal_safe_input_step(self.tile_shape, self.geometry, self.stream_module.modules())
+        """Return the backward-safe step in input pixels."""
+        return planning.compute_internal_safe_input_step(
+            self.tile_shape, self.geometry, self.stream_module.modules()
+        )
+
     def _module_alignment_stats(self, module):
-        """Delegate the live calculation to the standalone planner."""
+        """Return upstream and local spatial stride vectors."""
         return planning.module_alignment_stats(self.geometry, module)
+
     def _compute_internal_alignment(self):
-        """Delegate the live calculation to the standalone planner."""
-        return planning.compute_internal_alignment(self.stream_module.modules(), self._module_alignment_stats)
-    def _compute_multi_output_input_step(self, valid_output_heights, valid_output_widths, include_grad_safe=True):
-        """Delegate the live calculation to the standalone planner."""
-        return planning.compute_multi_output_input_step(self.geometry, valid_output_heights, valid_output_widths, self._compute_internal_safe_input_step, self._compute_internal_alignment, include_grad_safe)
+        """Return the internal sampling lattice in input pixels."""
+        return planning.compute_internal_alignment(
+            self.stream_module.modules(), self._module_alignment_stats
+        )
+
+    def _compute_multi_output_input_step(
+        self, valid_output_heights, valid_output_widths, include_grad_safe=True
+    ):
+        """Return the joint head step in input pixels."""
+        return planning.compute_multi_output_input_step(
+            self.geometry, valid_output_heights, valid_output_widths,
+            self._compute_internal_safe_input_step, self._compute_internal_alignment,
+            include_grad_safe,
+        )
+
     def _non_max_border_amount(self, tensor):
         # Sum over the channels, useful for networks that treat certain channels
         # different (e.g., DenseNet)
@@ -87,15 +101,23 @@ class TileGeometryMeasurementMixin:
             torch.tensor([*tensor.size()], dtype=torch.long, device=self.device) - non_zero.max(dim=0)[0] - 1
         )
         return Lost(int(top), int(left), int(bottom), int(right))
+
     def _compute_valid_output_sizes(self):
-        """Delegate the live calculation to the standalone planner."""
+        """Return valid tile extents in each output head's pixels."""
         return planning.compute_valid_output_sizes(self.geometry)
+
     def _compute_full_output_sizes(self, image):
-        """Delegate the live calculation to the standalone planner."""
+        """Return full image extents in each output head's pixels."""
         return planning.compute_full_output_sizes(self.geometry, self.tile_shape, image)
+
     def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
-        """Delegate the live calculation to the standalone planner."""
-        return planning.compute_valid_input_step(self.geometry, valid_output_heights, valid_output_widths, self._compute_multi_output_input_step, self._compute_internal_safe_input_step, self._compute_internal_alignment)
+        """Return the aligned tile step in input pixels."""
+        return planning.compute_valid_input_step(
+            self.geometry, valid_output_heights, valid_output_widths,
+            self._compute_multi_output_input_step,
+            self._compute_internal_safe_input_step, self._compute_internal_alignment,
+        )
+
     def _compute_tile_grid(
         self,
         image_height,

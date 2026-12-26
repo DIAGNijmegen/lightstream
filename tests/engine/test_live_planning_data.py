@@ -33,7 +33,7 @@ def test_joint_periods_round_to_lcm():
     geometry = SimpleNamespace(tile_output_shapes=[(1, 1, 20, 20)] * 2,
                                output_stride_per_output=[(1, 2, 3), (1, 3, 2)])
     step = compute_multi_output_input_step(
-        geometry, [10, 8], [8, 10], lambda: (19, 19), lambda: (4, 4)
+        geometry, [10, 8], [8, 10], lambda: (18, 18), lambda: (4, 4)
     )
     assert step == (12, 12)
 

@@ -3,11 +3,12 @@
 The compatibility callers still supply measured data; later analytical sizing
 can provide the same inputs without running the measurement hooks.
 
-Forward uses valid and full output sizes, input step, grid and aligned
-origins. Multi-head backward uses the same helpers; single-head backward
-retains its own gradient-grid sizing and uses internal alignment. Configuration
-and cache restoration also request internal alignment. Edge origins and flags
-remain in ImageTilePlan, while the shared tile_grid supplies grid counts.
+Forward uses output sizes, input step, grid and aligned origins. Normal
+backward replay uses recorded forward origins. When those are unavailable,
+multi-head backward recomputes planning; single-head backward uses its own
+gradient-grid sizing and internal alignment. Configuration and cache
+restoration also request internal alignment. Edge origins and flags remain in
+ImageTilePlan, while the shared tile_grid supplies grid counts.
 """
 import math
 
@@ -204,7 +205,10 @@ def compute_internal_alignment(modules, alignment_stats):
     return align_h, align_w
 
 
-def compute_multi_output_input_step(geometry, valid_output_heights, valid_output_widths, safe_step, internal_alignment, include_grad_safe=True):
+def compute_multi_output_input_step(
+    geometry, valid_output_heights, valid_output_widths, safe_step,
+    internal_alignment, include_grad_safe=True,
+):
     """Choose an input step compatible with all measured output heads.
 
     Parameters
@@ -342,7 +346,10 @@ def compute_full_output_sizes(geometry, input_tile_shape, image):
     return output_heights, output_widths
 
 
-def compute_valid_input_step(geometry, valid_output_heights, valid_output_widths, multi_step, safe_step, internal_alignment):
+def compute_valid_input_step(
+    geometry, valid_output_heights, valid_output_widths, multi_step,
+    safe_step, internal_alignment,
+):
     """Choose a step between adjacent input tiles from measured support.
 
     Parameters
