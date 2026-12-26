@@ -28,6 +28,8 @@ T30 adds `tests/engine/test_lifecycle_data.py` for binding callbacks once, infer
 
 T08 adds `tests/geometry/test_operator_contract.py` for per-call size metadata, scalar and keyword operand resolution, repeated references and actionable binding errors. All baseline checks stay in place.
 
+T11 adds `tests/geometry/test_window_contract.py` for asymmetric windows, half-pixel centers and replay bounds. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.

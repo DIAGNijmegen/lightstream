@@ -30,7 +30,12 @@ Use focused source excerpts and relevant inventory rows. Leave dependency
 setup and execution to Stephan. For risky changes include the smallest
 check that would expose a regression and describe its failure signature.
 Flag known defects and the downstream behavior they affect promptly.
-Write tests and inspect code statically. Stephan alone runs tests,
+Follow tests/README.md section "FP64 verification". For applicable changes
+write CUDA FP64 comparisons covering near-tile, irregular, shifted and
+at least double-size images across multiple valid tiles. Reuse fixtures.
+Report which existing group covers the change or identify a gap. Do not
+run the listener, expand its allowlist or tune tolerances to pass.
+Write tests and inspect code statically. Outside the Sol listener groups, Stephan runs tests,
 collection, builds, compilation, examples and runtime checks. Do not
 execute project code or trigger CI. Never run neural networks on CPU,
 especially NATTEN. For model checks propose GPU-only commands without
