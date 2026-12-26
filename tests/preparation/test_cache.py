@@ -21,14 +21,14 @@ pytestmark = pytest.mark.cpu_safe
 
 
 def fixture():
-    registration = OperatorRegistration("module", nn.Identity, PointwiseGeometry())
-    args = (Operand("image"),)
-    calls = (ForwardCall("out", "layer", args, (), ("image",), None, registration),)
-    raw = (TraceCall("out", "layer", "call_module", args, (), registration),)
-    trace = SimpleNamespace(calls=raw, image="image", mask=None, heads=("out",),
-                            paths=("output",), output_spec=("tensor",), head_groups=((0,),))
-    plan = build_forward_plan(calls, "image", (8, 10), 3, trace.heads, trace.paths,
-                              trace.output_spec, trace.head_groups)
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    trace = trace_calls(nn.Sequential(nn.Identity()), default_registry())
+    bound, calls = plan_resolved_trace(trace, (8, 10), 3)
+    plan, _ = finalize_plan(bound, calls, (1, 1))
     return trace, calls, plan
 
 
@@ -41,6 +41,9 @@ def test_data_round_trip_rebinds_sizes_and_rejects_stale_identity():
     cache = encode_analytical_cache(trace, calls, plan, (8, 10), 3, config)
     bound = decode_analytical_cache(cache, trace, calls, (8, 10), 3, config)
     assert bound.output_sizes((11, 13)) == ((11, 13),)
+    assert bound.geometry.minimum_tile_size == (1, 1)
+    assert bound.geometry.safe_step == (8, 10)
+    assert bound.geometry.input_dependency == (trace.image, (0, 0, 0, 0))
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, trace, calls, (9, 10), 3, config)
     with pytest.raises(ValueError, match="schema"):
@@ -52,7 +55,8 @@ def test_provider_version_and_unverifiable_configuration_rejected():
     for provider in (ConvolutionGeometry(), InterpolationGeometry(), NeighborhoodAttentionGeometry()):
         assert provider.version == 1
     registration = OperatorRegistration("module", nn.Identity, object())
-    trace.calls = (TraceCall("out", "layer", "call_module", (Operand("image"),), (), registration),)
+    from dataclasses import replace
+    trace = replace(trace, calls=(replace(trace.calls[0], registration=registration),))
     with pytest.raises(ValueError, match="provider version"):
         analytical_fingerprint(trace, calls, (8, 10), 3, config)
     trace, calls, _ = fixture()
@@ -63,7 +67,7 @@ def test_cache_rejects_corruption_types_and_recomputed_malformed_plan():
     from lightstream.core.analytical_geometry.cache import _digest
     trace, calls, plan = fixture()
     cache = encode_analytical_cache(trace, calls, plan, (8, 10), 3, config)
-    changed = dict(cache, plan=cache["plan"][:-1] + (("image", (0, 0, 0, 1)),))
+    changed = dict(cache, plan=cache["plan"][:-1] + ((trace.image, (0, 0, 0, 1)),))
     with pytest.raises(ValueError, match="digest"):
         decode_analytical_cache(changed, trace, calls, (8, 10), 3, config)
     malformed = list(cache["plan"])
