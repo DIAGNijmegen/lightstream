@@ -244,11 +244,15 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
 
 
 def decode_analytical_cache(cache, trace, calls, tile_size, channels, configuration=None):
-    """Validate data and fresh graph bindings, then bind live size providers."""
+    """Validate data and bind providers resolved from the current trace.
+
+    ``calls`` is retained for API compatibility. Decoding ignores those
+    potentially stale bindings and derives its bindings from ``trace``.
+    """
     if type(cache) is not dict or set(cache) != {"schema", "fingerprint", "plan", "digest"} or type(cache["schema"]) is not int or cache["schema"] != ANALYTICAL_SCHEMA:
         raise ValueError("invalid or stale analytical cache schema")
-    calls = tuple(calls)
-    expected = analytical_fingerprint(trace, calls, tile_size, channels, configuration)
+    fresh_calls = bind_calls(trace)
+    expected = analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)
     try:
         _check_data(expected)
         _check_data(cache["fingerprint"])
@@ -259,6 +263,6 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
     if type(cache["digest"]) is not str or cache["digest"] != _digest((ANALYTICAL_SCHEMA, expected, cache["plan"])):
         raise ValueError("analytical cache plan digest mismatch")
     try:
-        return _decode_plan(cache["plan"], trace, calls, tile_size, channels)
+        return _decode_plan(cache["plan"], trace, fresh_calls, tile_size, channels)
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error

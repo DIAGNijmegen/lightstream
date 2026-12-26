@@ -212,6 +212,8 @@ def test_fresh_external_provider_is_rebound_without_propagation():
     fresh_trace, fresh_calls = make(True)
     restored = decode_analytical_cache(cache, fresh_trace, fresh_calls, (8, 10), 3)
     assert restored.output_sizes((11, 13)) == ((11, 13),)
+    rebound = decode_analytical_cache(cache, fresh_trace, first_calls, (8, 10), 3)
+    assert rebound.output_sizes((11, 13)) == ((11, 13),)
     missing = default_registry()
     missing._modules.pop(nn.Identity)
     with pytest.raises(ValueError, match="Unsupported FX node"):
