@@ -157,7 +157,10 @@ class StreamingUpsample2d(nn.Module):
         """
         if not isinstance(module, nn.Upsample):
             raise TypeError("Expected torch.nn.Upsample")
-        mode, scale, pre_stride, post_stride = geometry.size_metadata
+        if not all(hasattr(geometry, name) for name in ("forward", "backward_valid_lost", "upsample_backward_input_lost")):
+            raise ValueError("Upsampling requires forward geometry and explicit reverse losses")
+        forward = geometry.forward
+        mode, scale, pre_stride, post_stride = forward.size_metadata
         reference_scale = module.scale_factor
         reference_scale = (reference_scale, reference_scale) if isinstance(reference_scale, (int, float)) else reference_scale
         if reference_scale is None or tuple(reference_scale) != tuple(scale) or module.size is not None:
@@ -169,8 +172,20 @@ class StreamingUpsample2d(nn.Module):
         layer.pre_upsample_output_stride = torch.tensor((1, *pre_stride))
         layer.output_stride = torch.tensor((1, *post_stride))
         layer.post_upsample_output_stride = layer.output_stride
-        layer.upsample_forward_output_lost = geometry.output.lost
-        layer.train(module.training)
+        layer.upsample_forward_output_lost = forward.output.lost
+        layer.backward_valid_lost = geometry.backward_valid_lost
+        layer.upsample_backward_input_lost = geometry.upsample_backward_input_lost if mode == "bilinear" else None
+        layer._parameters = module._parameters.copy()
+        layer._buffers = module._buffers.copy()
+        layer._modules = module._modules.copy()
+        layer._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(layer, name, getattr(module, name))
+        layer.training = module.training
         # Bypass nn.Module registration: the held native layer is not a child.
         object.__setattr__(layer, "_reference_module", module)
         return layer
@@ -182,7 +197,11 @@ class StreamingUpsample2d(nn.Module):
             module = self.to_torch_upsample()
         for name in ("size", "scale_factor", "mode", "align_corners", "recompute_scale_factor"):
             setattr(module, name, getattr(self, name))
-        module.train(self.training)
+        module._parameters = self._parameters.copy()
+        module._buffers = self._buffers.copy()
+        module._modules = self._modules.copy()
+        module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        module.training = self.training
         return module
 
     def begin_pass(self, plan, phase):
@@ -198,6 +217,8 @@ class StreamingUpsample2d(nn.Module):
         self.input_loc = Box(0, 0, 0, 0, None)
 
     def forward(self, inpt: torch.Tensor) -> torch.Tensor:
+        if self.input_loc.sides is None:
+            raise RuntimeError("StreamingUpsample2d requires begin_tile with boundary sides before forward")
         return upsample2d(
             inpt,
             self.size,

@@ -20,7 +20,9 @@ def geometry(mode):
     context = OperatorContext("resize", "resize_1", (Operand("x"),), (),
                               (SpatialOperand("x", grid),),
                               (mode, 2, None if mode == "nearest" else False))
-    return InterpolationGeometry().forward(context)
+    return SimpleNamespace(forward=InterpolationGeometry().forward(context),
+                           backward_valid_lost=Lost(1, 2, 3, 4),
+                           upsample_backward_input_lost=Lost(2, 1, 0, 3))
 
 
 @pytest.mark.cpu_safe
@@ -34,8 +36,9 @@ def test_installation_preserves_reference_and_stride_metadata(mode, corners):
     assert layer.scale_factor_hw == (2, 2)
     assert layer.pre_upsample_output_stride.tolist() == [1, 4, 4]
     assert layer.post_upsample_output_stride.tolist() == [1, 2, 2]
-    assert layer.upsample_forward_output_lost == result.output.lost
-    assert layer.backward_valid_lost == Lost(0, 0, 0, 0)
+    assert layer.upsample_forward_output_lost == result.forward.output.lost
+    assert layer.backward_valid_lost == Lost(1, 2, 3, 4)
+    assert layer.upsample_backward_input_lost == (Lost(2, 1, 0, 3) if mode == "bilinear" else None)
     assert not layer.training
     assert layer.to_reference() is reference
     assert reference.mode == mode and reference.align_corners == corners
@@ -97,3 +100,41 @@ def test_cuda_fp64_shifted_bilinear_shared_input_gradients(width, tile):
         left, right = 2 * (boundaries[index] - start), 2 * (boundaries[index + 1] - start)
         output[..., left:right].backward(upstream[..., 2 * boundaries[index]:2 * boundaries[index + 1]])
     torch.testing.assert_close(streamed.grad, reference.grad, atol=1e-11, rtol=1e-9)
+
+
+@pytest.mark.cpu_safe
+def test_missing_reverse_geometry_and_preserved_module_state():
+    reference = nn.Upsample(scale_factor=2, mode="nearest")
+    reference.register_buffer("extra", torch.tensor(1), persistent=False)
+    child = nn.Identity().eval()
+    reference.add_module("child", child)
+    handle = reference.register_forward_hook(lambda module, args, output: None)
+    with pytest.raises(ValueError, match="explicit reverse losses"):
+        StreamingUpsample2d.from_reference(reference, geometry("nearest").forward)
+    layer = StreamingUpsample2d.from_reference(reference, geometry("nearest"))
+    assert layer.extra is reference.extra and layer.child is child
+    assert not layer.child.training
+    assert layer._forward_hooks is reference._forward_hooks
+    handle.remove()
+    assert not layer._forward_hooks
+    assert layer.to_reference() is reference and not child.training
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_nearest_shifted_tile_masks_interior_not_true_edge():
+    source = torch.ones(1, 1, 3, 4, device="cuda", dtype=torch.float64, requires_grad=True)
+    layer = StreamingUpsample2d.from_reference(nn.Upsample(scale_factor=2, mode="nearest"), geometry("nearest"))
+    layer.backward_valid_lost = Lost(0, 1, 0, 1)
+    layer.begin_tile(SimpleNamespace(input_box=Box(0, 3, 5, 4, Sides(False, True, True, True))))
+    layer(source).sum().backward()
+    assert torch.all(source.grad[..., 0] == 0)
+    assert torch.all(source.grad[..., 1:] == 4)
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_missing_tile_context_has_actionable_error():
+    layer = StreamingUpsample2d.from_reference(nn.Upsample(scale_factor=2, mode="nearest"), geometry("nearest"))
+    with pytest.raises(RuntimeError, match="begin_tile.*boundary sides"):
+        layer(torch.ones(1, 1, 3, 4, device="cuda"))
