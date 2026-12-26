@@ -154,11 +154,13 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
             raise ValueError("output heads require NCHW layout")
         for index in group[1:]:
             other = outputs[index]
-            if (other.layout != "NCHW" or
-                    (other.height, other.width, other.stride) !=
-                    (source.height, source.width, source.stride) or
+            if (other.layout != "NCHW" or other.stride != source.stride or
                     (other.origin != source.origin and not (other.resampled or source.resampled))):
                 raise ValueError("reducer payloads require aligned NCHW grids")
+            if (other.height, other.width) != (source.height, source.width):
+                if other.resampled or source.resampled:
+                    raise InvalidTileError(f"{paths[index]}: resampled reducer payload extents differ; choose an aligned tile size")
+                raise ValueError("reducer payloads require matching extents")
     return ModelGeometry(tuple(records), (initial,), outputs, paths, output_spec,
                          groups, ((image_id, heads), *instructions),
                          required_input_alignment=alignment)

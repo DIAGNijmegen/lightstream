@@ -394,7 +394,7 @@ def propagate_backward(bound_plan, calls):
         seen = set()
         for dependency in result.dependencies:
             name, border = dependency.binding_id, dependency.lost
-            if name not in call.input_ids or name in seen:
+            if type(name) is not str or name not in call.input_ids or name in seen:
                 raise ValueError(f"{call.call_id}: invalid backward operand {name!r}")
             if type(border) is not Lost or any(type(getattr(border, side)) is not int or
                     getattr(border, side) < 0 for side in ("top", "left", "bottom", "right")):

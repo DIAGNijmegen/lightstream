@@ -7,7 +7,7 @@ A static channel scale is represented by its shape tuple, never tensor data.
 from dataclasses import replace
 from math import prod
 
-from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
     OperandDependency,
@@ -60,6 +60,14 @@ class MergeGeometry(GeometryOperator):
         bindings = [context.resolve(value) for value in values]
         spatial = [binding for binding in bindings if binding is not None]
         if len(spatial) == 2:
+            a, b = (binding.grid for binding in spatial)
+            structural = ((a.channels, a.stride, a.layout) != (b.channels, b.stride, b.layout)
+                          or (a.origin != b.origin and not (a.resampled or b.resampled)))
+            if (not structural and (a.resampled or b.resampled)
+                    and (a.height, a.width) != (b.height, b.width)):
+                raise UnsupportedTileError(context.target, context.call_id,
+                    "resampled merge inputs have different tile extents",
+                    "choose a tile size aligned to the resampling period")
             try:
                 output = merge_geometry(spatial[0].grid, spatial[1].grid)
             except ValueError as error:

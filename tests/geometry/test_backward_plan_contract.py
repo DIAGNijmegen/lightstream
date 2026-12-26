@@ -204,3 +204,22 @@ def test_provider_dependency_outside_valid_support_is_contract_error():
     with pytest.raises(ValueError, match="bad.*misses valid") as error:
         propagate_backward(bind_forward_plan(geometry, calls), calls)
     assert not isinstance(error.value, InvalidTileError)
+
+
+def test_resampled_merge_extent_is_tile_error_but_stride_is_structural():
+    from dataclasses import replace
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+    from lightstream.core.analytical_geometry.operators.structural import MergeGeometry
+    from lightstream.core.analytical_geometry.rules import Spatial
+
+    grid = Spatial(1, 1, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    def context(other):
+        return OperatorContext("add", "join", (Operand("a"), Operand("b")), (),
+                               (SpatialOperand("a", grid), SpatialOperand("b", other)))
+    with pytest.raises(InvalidTileError, match="join"):
+        MergeGeometry("add").forward(context(replace(grid, height=2, resampled=True)))
+    with pytest.raises(UnsupportedGeometryError) as error:
+        MergeGeometry("add").forward(context(replace(grid, height=2, stride=(2, 1), resampled=True)))
+    assert not isinstance(error.value, InvalidTileError)
