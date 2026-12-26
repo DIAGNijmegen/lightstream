@@ -80,6 +80,8 @@ See [reverse geometry and alignment](../MANUAL_CHECKS.md#reverse-geometry-and-al
 
 See [analytical cache identity and reuse](../MANUAL_CHECKS.md#analytical-cache-identity-and-reuse) for cache identity, rejection and rebinding without running a model.
 
+See [atomic cache storage](../MANUAL_CHECKS.md#atomic-cache-storage) for atomic replacement, isolated file handling and recovery of stored data.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
