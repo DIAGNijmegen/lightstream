@@ -10,6 +10,9 @@ from lightstream.core.engine.tiled_forward_state import TiledForwardState
 from lightstream.core.geometry import Box, Sides
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 def test_shifted_rectangles_and_small_image_have_one_owner():
     for height, width, boxes in [
         (5, 7, [(0, 3, 0, 4), (0, 3, 3, 7), (2, 5, 0, 4), (2, 5, 3, 7)]),
