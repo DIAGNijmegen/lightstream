@@ -6,6 +6,9 @@ import torch
 from examples.saliency_diagnostics import compare_saliency_candidates
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 def test_candidate_summary_uses_gradient_tolerance_for_errors(capsys):
     reference = torch.tensor(
         [[[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]], dtype=torch.float64

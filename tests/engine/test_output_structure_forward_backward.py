@@ -8,6 +8,7 @@ import torch
 from lightstream.core.scnn.utils import Box, Sides
 from lightstream.core.layers import StreamingConv2d
 
+@pytest.mark.cpu_safe
 def test_flatten_output_paths_preserve_nested_order_and_names():
     scnn = _metadata_only_scnn(nn.Identity())
     output = {
@@ -20,6 +21,7 @@ def test_flatten_output_paths_preserve_nested_order_and_names():
     assert paths == ["loss_components[0][0]", "loss_components[0][1]", "p_fused"]
     assert [tensor.numel() for tensor in flat] == [1, 2, 1]
 
+@pytest.mark.cpu_safe
 def test_named_output_strides_provides_immutable_path_lookup():
     scnn = _metadata_only_scnn(nn.Identity())
     scnn.geometry.output_metadata = (

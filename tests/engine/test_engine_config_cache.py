@@ -150,6 +150,7 @@ def test_internal_alignment_uses_lcm_not_numerical_maximum():
 
     assert scnn._compute_internal_alignment() == (12, 12)
 
+@pytest.mark.cuda
 @pytest.mark.cuda_integration
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
 @pytest.mark.parametrize(

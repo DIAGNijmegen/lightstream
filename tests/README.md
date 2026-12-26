@@ -38,10 +38,10 @@ remaining checks without deleting their assertions.
 
 ```sh
 python -m pip install -e '.[test]'
-python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/test_device_selection.py
+python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
 ```
 
-Expect 21 passed cases (and deselection of other cases in the named files). After T04 is integrated, adding `tests/engine/test_shared_outputs.py` selects three additional data-only cases, for 24 total. Explicit `-m cuda` and `-m natten` replace the default
+Expect 24 passed cases (and deselection of other cases in the named files). Explicit `-m cuda` and `-m natten` replace the default
 marker expression. They identify only the CUDA replay precision case (two
 parameters, bfloat16 may skip) and the real NATTEN smoke (one case). An
 explicit CUDA allocation and the preflight in `MANUAL_CHECKS.md` are required.

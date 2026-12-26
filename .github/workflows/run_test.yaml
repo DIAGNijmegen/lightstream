@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e '.[test]'
-      - run: python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/test_device_selection.py
+      - run: python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
   test_natten:
     if: github.event_name == 'workflow_dispatch' && inputs.run_natten
     name: Manual real NATTEN CUDA smoke

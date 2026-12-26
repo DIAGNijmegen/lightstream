@@ -8,6 +8,8 @@ import torch
 from torch import nn
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 @pytest.mark.cuda_integration
 def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
     required = os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1"

@@ -502,8 +502,7 @@ Each row identifies one baseline definition. The expectation is the observed bas
 ### T03 device selection
 
 The default `cpu_safe` marker includes the inspected registry, diagnostics,
-layer-export, output-structure and selection definitions listed in
-`tests/conftest.py`, including the three T04 shared-output definitions after integration. Explicit `cuda` identifies the CUDA replay precision and
+layer-export, output-structure and selection definitions marked in their source modules, including the three T04 shared-output definitions. Explicit `cuda` identifies the CUDA replay precision and
 real NATTEN smoke; `natten` identifies only the latter. Other definitions carry
 `legacy` pending device review. No baseline assertion was removed. Optional
 imports and full-tree collection require further audit. Marker classification
