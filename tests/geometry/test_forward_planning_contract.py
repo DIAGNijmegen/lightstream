@@ -211,3 +211,30 @@ def test_provider_grid_rejects_spatial_subclass():
 
     with pytest.raises(TypeError, match="exact Spatial"):
         build((call("scaled", "image", (1, 1), InvalidGrid()),))
+
+
+def test_stateful_tuple_is_rejected_at_size_boundary():
+    class StatefulTuple(tuple):
+        pass
+
+    tile = StatefulTuple((8, 10))
+    tile.provider = RectangularScale()
+    with pytest.raises(ValueError, match="tile_size"):
+        build_forward_plan((), "image", tile, 3, ("image",), ("output",),
+                           ("tensor",), ((0,),))
+
+
+def test_provider_cannot_mutate_another_call_or_input_grid():
+    class MutatingProvider(RectangularScale):
+        def forward(self, context):
+            source = context.resolve(context.args[0]).grid
+            source.lost.left = 2
+            return ForwardGeometry(replace(source, lost=type(source.lost)(0, 0, 0, 0)))
+
+    mutating = call("first", "image", (1, 1), MutatingProvider())
+    sibling = call("second", "image", (1, 1), RectangularScale())
+    plan = build((mutating, sibling), ("first", "second"), ("a", "b"), ((0,), (1,)))
+    assert plan.input_grids[0].lost.left == 0
+    assert plan.calls[0].inputs[0].lost.left == 0
+    assert plan.calls[1].inputs[0].lost.left == 0
+    assert plan.output_grids[1].lost.left == 0

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import lcm
 
 from lightstream.core.geometry import Lost
-from .model_geometry import CallGeometry, ModelGeometry, _require_data
+from .model_geometry import CallGeometry, ModelGeometry, _require_data, _snapshot_grid
 from .operators.base import Operand, OperatorContext, SpatialOperand
 from .rules import Spatial
 
@@ -46,7 +46,7 @@ def _references(value):
 
 
 def _pair(value, description):
-    if (not isinstance(value, tuple) or len(value) != 2
+    if (type(value) is not tuple or len(value) != 2
             or any(type(item) is not int or item <= 0 for item in value)):
         raise ValueError(f"{description} must be a positive integer height-width pair")
     return value
@@ -130,7 +130,7 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
         identity = call.registration.cache_identity
         _require_data(identity)
         context = OperatorContext(call.target, call.call_id, call.args, call.kwargs,
-                                  tuple(SpatialOperand(name, values[name]) for name in references),
+                                  tuple(SpatialOperand(name, _snapshot_grid(values[name])) for name in references),
                                   call.configuration)
         result = call.registration.geometry.forward(context)
         _valid_grid(result.output, call.call_id)
@@ -142,7 +142,7 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
                                     (("size_metadata", result.size_metadata),
                                      ("alignment", local_alignment))))
         instructions.append((call.call_id, call.target, references, identity, result.size_metadata))
-        values[call.call_id] = result.output
+        values[call.call_id] = _snapshot_grid(result.output)
     if any(head not in values for head in heads):
         raise ValueError("unbound output head")
     outputs = tuple(values[head] for head in heads)
