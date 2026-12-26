@@ -220,6 +220,14 @@ python -m pytest -ra -v -m cpu_safe tests/layers/test_attention_layer_contract.p
 
 Expect three metadata passes. The shared projection should stay in evaluation mode even when the wrapper is training. Mutating the first tile must leave its saved coordinates intact. A second pass starts with a cleared cursor. This stand-in needs no attention backend. Real CUDA attention remains outside the fixed groups and deferred to section 4.
 
+### Normalization and scaling
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers/test_normalization_contract.py
+```
+
+Expect 13 passes from object inspection. A training wrapper can contain an evaluation child. Check hook removal after restoration and the original parameter, state keys and scale references. A child hook must be handled or rejected explicitly before replacement.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -229,7 +237,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 160 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 173 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -252,6 +260,16 @@ python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.
 ```
 
 Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Normalization and scaling on CUDA
+
+After the section 3 preflight, Stephan can run this selection outside the fixed groups.
+
+```sh
+python -m pytest -ra -v -m cuda tests/layers/test_normalization_contract.py
+```
+
+Expect 6 passes and zero skips. Five FP64 image sizes compare normalization and scaling on two branches. The final control must reject an invalid channel count with the original error attached. Whole-layer checks leave shifted multi-tile equivalence open.
 
 ### Replay precision
 
