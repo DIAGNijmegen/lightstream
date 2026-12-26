@@ -164,3 +164,68 @@ def test_custom_provider_hook_option_changes_fingerprint_at_same_version():
         return analytical_fingerprint(trace, bind_calls(trace), (16, 20), 3)
 
     assert fingerprint(1) != fingerprint(2)
+
+
+def test_batchnorm_missing_running_stat_changes_identity():
+    class Network(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.norm = nn.BatchNorm2d(3)
+
+        def forward(self, image):
+            return self.norm(image)
+
+    model = Network().eval()
+    before = key(model)
+    model.norm.running_mean = None
+    assert key(model) != before
+
+
+def test_provider_version_change_changes_identity():
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    class Versioned(PointwiseGeometry):
+        def __init__(self, version):
+            super().__init__()
+            self.version = version
+
+        def cache_fingerprint(self):
+            return ()
+
+    class Network(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.activation = nn.Identity()
+
+        def forward(self, image):
+            return self.activation(image)
+
+    def fingerprint(version):
+        registry = default_registry()
+        registry.register_module(nn.Identity, geometry=Versioned(version), leaf=True, replace=True)
+        trace = trace_calls(Network(), registry)
+        return analytical_fingerprint(trace, bind_calls(trace), (16, 20), 3)
+
+    assert fingerprint(1) != fingerprint(2)
+
+
+def test_opaque_external_module_configuration_hook_changes_identity():
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    class External(nn.Module):
+        def __init__(self, option):
+            super().__init__()
+            self.option = option
+
+        def forward(self, image):
+            raise AssertionError("opaque module must not execute")
+
+    def fingerprint(option):
+        registry = default_registry()
+        registry.register_module(External, geometry=PointwiseGeometry(), leaf=True)
+        trace = trace_calls(External(option), registry)
+        calls = bind_calls(trace)
+        return analytical_fingerprint(trace, calls, (16, 20), 3,
+                                      lambda call: ("option", call.configuration.option))
+
+    assert fingerprint(1) != fingerprint(2)
