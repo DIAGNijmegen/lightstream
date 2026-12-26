@@ -148,6 +148,65 @@ class StreamingChannelLayerNorm(nn.Module):
             self.input_loc,
         )
 
+    reference_type = ChannelLayerNorm
+
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install while retaining the original normalization and its parameters."""
+        if not isinstance(module, ChannelLayerNorm) or type(module.norm) is not nn.LayerNorm:
+            raise TypeError("channel normalization requires an exact nn.LayerNorm child; replace custom subclasses before installation")
+        norm = module.norm
+        if any(getattr(norm, name, None) for name in (
+                "_forward_hooks", "_forward_pre_hooks", "_backward_hooks", "_backward_pre_hooks")):
+            raise ValueError("channel normalization child hooks are unsupported; remove them before installation")
+        if tuple(norm.normalized_shape) != (module.num_channels,):
+            raise ValueError("channel normalization requires normalized_shape equal to num_channels")
+        mod = cls(module.num_channels, norm.eps, norm.elementwise_affine)
+        mod.norm = norm
+        # Share hook registries so existing removable handles remain valid.
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs",
+                     "_forward_hooks_always_called", "_forward_pre_hooks",
+                     "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks",
+                     "_state_dict_pre_hooks", "_load_state_dict_pre_hooks",
+                     "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(mod, name, getattr(module, name))
+        mod._is_full_backward_hook = module._is_full_backward_hook
+        mod._buffers = module._buffers.copy()
+        mod._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name, parameter in module._parameters.items():
+            mod._parameters[name] = parameter
+        for name, child in module._modules.items():
+            mod._modules[name] = child
+        mod.training = module.training
+        object.__setattr__(mod, "_reference_module", module)
+        return mod
+
+    def to_reference(self):
+        """Restore the original wrapper and retain current child and mode."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = ChannelLayerNorm(self.num_channels, self.eps, self.elementwise_affine)
+        module.norm = self.norm
+        module.num_channels = self.num_channels
+        module.eps = self.eps
+        module.elementwise_affine = self.elementwise_affine
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs",
+                     "_forward_hooks_always_called", "_forward_pre_hooks",
+                     "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks",
+                     "_state_dict_pre_hooks", "_load_state_dict_pre_hooks",
+                     "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(module, name, getattr(self, name))
+        module._is_full_backward_hook = self._is_full_backward_hook
+        module._buffers = self._buffers.copy()
+        module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        module._parameters = self._parameters.copy()
+        module._modules = self._modules.copy()
+        module.training = self.training
+        return module
     @classmethod
     def from_channel_layer_norm(cls, module: ChannelLayerNorm) -> "StreamingChannelLayerNorm":
         if not isinstance(module.norm, nn.LayerNorm):

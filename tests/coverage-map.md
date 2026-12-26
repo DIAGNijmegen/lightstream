@@ -46,6 +46,8 @@ T17 adds `tests/geometry/test_trace_contract.py` for opaque roots, shared calls 
 
 T28 adds `tests/layers/test_attention_layer_contract.py` for projection aliases and per-image query reset. Existing assertions remain in place.
 
+T27 adds `tests/layers/test_normalization_contract.py` for hook types, normalization children, aliases and placement. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
