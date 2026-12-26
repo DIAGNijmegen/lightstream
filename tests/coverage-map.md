@@ -30,6 +30,10 @@ T08 adds `tests/geometry/test_operator_contract.py` for per-call size metadata, 
 
 T11 adds `tests/geometry/test_window_contract.py` for asymmetric windows, half-pixel centers and replay bounds. Existing assertions remain in place.
 
+T10 adds `tests/geometry/test_pointwise_contract.py` for activation geometry, feature counts and evaluation mode. Existing assertions remain in place.
+
+T14 adds `tests/geometry/test_interpolation_contract.py` for interpolation phase, alignment and shared input dependencies. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
