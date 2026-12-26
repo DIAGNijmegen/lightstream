@@ -6,6 +6,8 @@ The initial publication from [461c308](https://github.com/DIAGNijmegen/lightstre
 
 ## Views and status
 
+The added [agent review queue](https://github.com/DIAGNijmegen/lightstream/issues?q=is%3Aopen+label%3Aneeds%3Aagent-review) covers seven tasks. The open Human review view is reserved for T49. T08 retains its historical label.
+
 [Workflow](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) · [Ready](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) · [Blocked backlog](https://github.com/orgs/DIAGNijmegen/projects/79/views/4) · [Active claims](https://github.com/orgs/DIAGNijmegen/projects/79/views/5) · [Human review](https://github.com/orgs/DIAGNijmegen/projects/79/views/6) · [Epic progress](https://github.com/orgs/DIAGNijmegen/projects/79/views/7)
 
 | Status | When Sol sets it on a task |
@@ -13,7 +15,7 @@ The initial publication from [461c308](https://github.com/DIAGNijmegen/lightstre
 | Backlog | Prerequisites or decisions are outstanding. Maintain native blockers separately. |
 | Ready | All direct prerequisites have been reviewed and integrated. The task is available. |
 | In progress | A worker has a recorded claim. |
-| Review | A PR is ready for review. Obtain required human reviews. |
+| Review | A PR is ready for review. Record independent review and Sol approval where required. |
 | Verification | Confirm the reviewed diff landed. Record unrun checks without waiting for owner results. |
 | Done | Record the integration evidence and close the completed issue. T49 requires Stephan’s decision. |
 

@@ -184,7 +184,7 @@ issues:
     file: issues/T19.md
     parent: "E04"
     blocked_by: ["T18"]
-    labels: ["type:refactor","area:geometry","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:refactor","area:geometry","risk:high","priority:P0","needs:agent-review"]
   T20:
     title: "Encode and validate analytical plans"
     file: issues/T20.md
@@ -202,13 +202,13 @@ issues:
     file: issues/T22.md
     parent: "E05"
     blocked_by: ["T03","T21","T29","T30","T36"]
-    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:agent-review"]
   T23:
     title: "Activate analytical preparation for public and distributed callers"
     file: issues/T23.md
     parent: "E05"
     blocked_by: ["T22"]
-    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:refactor","area:cache","risk:high","priority:P0","needs:agent-review"]
   T24:
     title: "Define the specialized layer contract"
     file: issues/T24.md
@@ -244,7 +244,7 @@ issues:
     file: issues/T29.md
     parent: "E06"
     blocked_by: ["T09","T17","T25","T26","T27","T28"]
-    labels: ["type:refactor","area:layers","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:refactor","area:layers","risk:high","priority:P0","needs:agent-review"]
   T30:
     title: "Implement six optional callbacks and stable tile contexts"
     file: issues/T30.md
@@ -280,7 +280,7 @@ issues:
     file: issues/T35.md
     parent: "E07"
     blocked_by: ["T34"]
-    labels: ["type:refactor","area:engine","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:refactor","area:engine","risk:high","priority:P0","needs:agent-review"]
   T36:
     title: "Rebuild mathematical and external extension tests"
     file: issues/T36.md
@@ -352,13 +352,13 @@ issues:
     file: issues/T47.md
     parent: "E10"
     blocked_by: ["T37","T38","T39"]
-    labels: ["type:cleanup","area:integration","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:cleanup","area:integration","risk:high","priority:P0","needs:agent-review"]
   T48:
     title: "Verify the integrated branch and prepare release evidence"
     file: issues/T48.md
     parent: "E10"
     blocked_by: ["T46"]
-    labels: ["type:verification","area:integration","risk:high","priority:P0","needs:human-review"]
+    labels: ["type:verification","area:integration","risk:high","priority:P0","needs:agent-review"]
   T49:
     title: "Review integration evidence and approve completion"
     file: issues/T49.md
