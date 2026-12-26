@@ -14,11 +14,13 @@ The fused attention GeM test name says two payloads, but its source asserts six 
 
 ## Concurrent additions
 
-These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CPU residual outputs, input and named parameter gradients, and diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
+These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
 
 T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid input steps, transform replay and size fallback. It uses synthetic geometry. All baseline tiling checks remain in their original files.
 
 T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` covering model and call identity, grid units, dependency direction, legacy import identity, duplicate names, live metadata and snapshots. No original checks moved.
+
+T24 adds `tests/layers/test_layer_contract.py` for round-trip identity, lifecycle opt-in and direct or decorated extension lookup. All baseline checks stay in place.
 
 ## Known displaced checks
 
@@ -502,3 +504,11 @@ Each row identifies one baseline definition. The expectation is the observed bas
 | [`test_real_streaming_tensor_gradients`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L69) | Check gradients for a real streamed tensor. | CPU | tests/test_gradient_comparison_examples.py (T41); keep: example diagnostics. |
 | [`test_real_masked_multioutput_gradients`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L109) | Check real masked gradients for several outputs. | CPU | tests/test_gradient_comparison_examples.py (T41); keep: example diagnostics. |
 | [`test_nat_mapping_strict_gradients_and_optimizer_deltas`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L167) | Match attention parameters, gradients and optimizer changes. | CPU | tests/test_gradient_comparison_examples.py (T41); replace: absent comparison helper; preserve diagnostics and optimizer deltas. |
+
+### T03 device selection
+
+The `cpu_safe` group covers non-model diagnostics, structure and aliases, layer exports, registry operations, marker controls, T05 grid planning and T06 data snapshots. T04 adds `tests/engine/test_shared_outputs.py` for FX and runtime head paths, sorted containers and the root leaf. T03 adds `tests/test_device_selection.py` for synthetic selection. The two T02 negative input checks use sentinels. Both must fail before a model call.
+
+The four CUDA-only T02 controls retain strict native and tiled comparisons, tied parameters and the mixed-device rejection. The replay probe now locates its own class before checking precision. Two replay parameters and one real NATTEN GPU smoke bring the audited `cuda` selection to seven. The `natten` marker selects that smoke only. The device column describes the historical source. Unclassified checks are tagged `legacy` pending migration. Three modules with eager optional attention imports are excluded from default collection and retain all assertions. See [test selection](README.md#device-selection-t03).
+
+**Runtime unverified — owner-run.**

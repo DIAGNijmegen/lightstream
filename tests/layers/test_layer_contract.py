@@ -1,10 +1,14 @@
 """Static-shape contract checks that do not execute a network."""
 
+import pytest
 import torch
 from torch import nn
 
 from lightstream.core.layers.base import StreamingLayer
 from lightstream.core.registry import OperatorRegistry
+
+
+pytestmark = pytest.mark.cpu_safe
 
 
 class ExternalReference(nn.Module):

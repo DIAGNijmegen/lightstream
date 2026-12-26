@@ -1,6 +1,6 @@
-"""Independent native-versus-streaming CPU reference and diagnostics.
+"""Independent native-versus-streaming CUDA reference and diagnostics.
 
-Use a deterministic CPU model and supply the same upstream gradient for both
+Use a deterministic CUDA model and supply the same upstream gradient for both
 paths. Deep copies preserve parameter ties within each model while leaving the
 native oracle untouched by streaming installation. Callers choose tolerances
 appropriate to the dtype and operation; the helper never adjusts them.
@@ -25,8 +25,8 @@ class Result:
 
 def _copy_models(model, training):
     """Copy the native model twice, preserving sharing within each copy."""
-    return (copy.deepcopy(model).cpu().train(training),
-            copy.deepcopy(model).cpu().train(training))
+    return (copy.deepcopy(model).train(training),
+            copy.deepcopy(model).train(training))
 
 
 def _snapshot(tensor):
@@ -41,14 +41,14 @@ def _preflight(reference, actual, path, tile_shape):
 
 
 def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
-    """Run independent full-image and tiled models on identical CPU data.
+    """Run independent full-image and tiled models on identical CUDA data.
 
     Parameters
     ----------
     model : torch.nn.Module
         Uninstalled native model; shared parameters are retained in each copy.
     image, upstream : torch.Tensor
-        CPU input and matching output gradient. Values are cloned per execution.
+        CUDA input and matching output gradient on the model device. Values are cloned per execution.
     tile_shape : tuple
         Streaming tile shape in NCHW units, included in mismatch diagnostics.
     seed : int
@@ -61,6 +61,13 @@ def run_pair(model, image, upstream, *, tile_shape, seed=0, training=False):
     tuple of Result
         Native oracle and streamed results, respectively.
     """
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is required for model equivalence")
+    if image.device.type != "cuda" or upstream.device != image.device:
+        raise ValueError("image and upstream must share a CUDA device")
+    for value in list(model.parameters()) + list(model.buffers()):
+        if value.device != image.device:
+            raise ValueError("model parameters and buffers must share the CUDA input device")
     native, tiled = _copy_models(model, training)
     native_input = image.detach().clone().requires_grad_()
     tiled_input = image.detach().clone().requires_grad_()

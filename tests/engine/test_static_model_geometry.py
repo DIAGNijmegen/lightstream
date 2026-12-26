@@ -13,6 +13,9 @@ from lightstream.core.geometry import Lost
 from lightstream.core.legacy_tile_schema import LEGACY_TILE_CACHE_VERSION
 
 
+pytestmark = pytest.mark.cpu_safe
+
+
 def test_static_plan_distinguishes_shared_target_calls_and_grid_strides():
     input_grid = GridGeometry(32, 32, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0), "NCHW")
     output_grid = GridGeometry(16, 16, 3, (2, 2), (0, 0), Lost(1, 1, 1, 1), "NCHW")

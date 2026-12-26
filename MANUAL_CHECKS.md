@@ -39,11 +39,9 @@ If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at 
 
 ### What about GitHub Actions?
 
-At this revision [the workflow](.github/workflows/run_test.yaml) ignores PRs targeting `refactor` and has no manual dispatch trigger. Run checks on your machine or GPU allocation. No Actions button is needed. The workflow contains two jobs. Neither builds the distribution or the documentation.
+[The workflow](.github/workflows/run_test.yaml) excludes PRs targeting `refactor`. For other PR targets, the Python 3.12 job selects reviewed non-model cases. The real NATTEN job requires a manual dispatch with `run_natten` enabled on a compatible self-hosted GPU runner. The local commands below work independently of Actions.
 
-- The historical CPU job uses Python 3.8 and unrestricted pytest. [Lightstream requires Python 3.10+](pyproject.toml). The current suite includes CPU model tests. Avoid bare pytest, `make tests` and the full test directory.
-- The GPU job selects the entire attention test file. Some tests create model inputs on CPU even with CUDA visible. The strict NATTEN environment flag checks backend availability but does not move tensors. Section 4 covers one real CUDA case, **not the full CI suite**.
-- Only `cuda_integration` is registered at this revision. Do not assume future `cuda` or `natten` markers work yet. A marker alone does not enforce device placement.
+Avoid unrestricted selections. Some legacy tests still create models on CPU even with CUDA visible. The NATTEN environment flag checks backend availability. Section 4 also verifies CUDA placement.
 
 ## 1. Prepare a separate checkout
 
@@ -81,38 +79,51 @@ Create the environment once. Reactivate it in each new terminal. On a GPU machin
 
 ```sh
 python --version
-python -m pip install -e . pytest numpy PyYAML
+python -m pip install -e '.[test]'
 python -m pip check
 ```
 
 ## 2. Quick non-model checks
 
-These registry cases look up operator types without executing a network. The planning validator checks the handoff files and dependency graph, not model correctness or live GitHub status.
+Run the registry, structured output and marker controls on an workstation with the general environment. The FX case constructs a graph from nodes without a model forward. The validator checks the handoff files and their original dependency graph.
 
 ```sh
-python -m pytest -ra -v tests/preparation/test_registry.py::test_exact_inherited_and_ambiguous tests/preparation/test_registry.py::test_copy_replacement_and_atomic_bulk tests/preparation/test_registry.py::test_decorators_and_separate_target_kinds
+python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
 python planning/refactor/validate.py
 ```
 
-Expect three passing cases and a validator summary. For T04, also check nested output reconstruction and root tensor handling without a model forward pass.
-
-```sh
-python -m pytest -ra -v tests/engine/test_shared_outputs.py::test_nested_output_round_trip_and_compatibility_aliases tests/engine/test_shared_outputs.py::test_root_tensor_path_and_round_trip
-```
-
-Expect two more passing cases. These checks do not establish numerical equivalence or validate T02's model reference helper.
+Expect 13 passes (8 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
 
 ### Planning and model geometry without a forward pass
 
 From the same checkout, check the last row and column of a shifted grid and the common step across heads.
 
 ```sh
-python -m pytest -ra -v tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
 ```
 
 Expect 11 passes across the two files. Four cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
 
 Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
+
+### Specialized layer conversion
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers/test_layer_contract.py
+```
+
+Expect 3 passes and no skips. The wrapper should round-trip with the same parameter and buffer objects, preserve evaluation mode and expose no unused lifecycle callbacks. A fresh parameter breaks existing optimizer references. These checks inspect objects without a model forward. Specialized gradients still need GPU parity coverage.
+
+### T03 device selection
+
+Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
+
+```sh
+python -m pytest --collect-only -q
+python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
+```
+
+At the T03 integration the default selected 43 cases by source count. Expect 46 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -125,11 +136,34 @@ python -c "import torch, sys; print(torch.__version__, torch.version.cuda); sys.
 
 **Stop unless a CUDA device name is printed.** CUDA visibility alone cannot make arbitrary tests GPU-only. The selected case explicitly places its module and inputs on CUDA.
 
+### Inspect the CUDA selection
+
+On a CUDA host, after the preflight, inspect the exact paths before running a model. These two commands collect cases only.
+
 ```sh
-python -m pytest -ra -v tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision
+python -m pytest --collect-only -q -m cuda tests/equivalence/test_reference.py tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+```
+
+Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Replay precision
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision
 ```
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
+
+### Reference gradients on CUDA
+
+After the preflight, compare a shifted residual and a root convolution against full-image PyTorch. The two other cases cover copying tied parameters and rejecting mixed-device buffers before a forward.
+
+```sh
+python -m pytest -ra -v -m cuda tests/equivalence/test_reference.py
+```
+
+Expect four passes on CUDA. A missing named gradient, a shifted-edge mismatch or an undetected perturbation indicates a regression. If any case skips, record the missing coverage and stop. These cases do not establish parity for all layers. The wider legacy model suite still lacks a verified GPU-only selector.
 
 ## 4. Real NATTEN on CUDA
 
@@ -138,7 +172,7 @@ Use a separate Linux GPU environment with Git and a compatible CUDA build toolch
 ```bash
 python3.12 -m venv ../lightstream-nat-venv
 source ../lightstream-nat-venv/bin/activate
-python -m pip install -e '.[nat]' pytest numpy timm
+python -m pip install -e '.[nat,test]' timm
 python -m pip check
 ```
 
@@ -146,7 +180,7 @@ Repeat the **CUDA preflight in section 3**. Stop on failure. Then check the inst
 
 ```bash
 python -c "import natten; print(natten.__version__)"
-LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 ```
 
 For an already configured PowerShell GPU environment, restore the previous flag after the run.
@@ -155,7 +189,7 @@ For an already configured PowerShell GPU environment, restore the previous flag 
 $previous = $env:LIGHTSTREAM_REQUIRE_NATTEN
 try {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = '1'
-    python -m pytest -ra -v tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+    python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 } finally {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = $previous
 }
