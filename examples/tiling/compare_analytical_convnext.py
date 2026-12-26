@@ -3,18 +3,10 @@
 import argparse
 import os
 
-import torch
-from timm import create_model, list_models
-from torch import nn
-
-from lightstream.core.normalization import freeze_normalization_layers
-
 if __package__:
-    from ._comparison import add_comparison_arguments, comparison_options, run_comparisons
-    from ._probes import add_weight_probe_argument, parse_weight_probe
+    from ._options import add_comparison_arguments, comparison_options, require_cuda
 else:
-    from _comparison import add_comparison_arguments, comparison_options, run_comparisons
-    from _probes import add_weight_probe_argument, parse_weight_probe
+    from _options import add_comparison_arguments, comparison_options, require_cuda
 
 
 ARCHITECTURES = (
@@ -38,6 +30,11 @@ def make_model(arch="atto"):
         Stem and all four stages, with frozen normalization affine parameters
         and layer scale initialized to one before any backend makes a copy.
     """
+    from timm import create_model
+    from torch import nn
+
+    from lightstream.core.normalization import freeze_normalization_layers
+
     backbone = create_model(f"convnext_{arch}", pretrained=False, ls_init_value=1.0)
     model = nn.Sequential(backbone.stem, backbone.stages).eval().double()
     freeze_normalization_layers(model)
@@ -45,15 +42,11 @@ def make_model(arch="atto"):
 
 
 def main():
-    """Run the selected comparisons on CPU or CUDA."""
+    """Run the selected comparisons on CUDA."""
     parser = argparse.ArgumentParser(description=__doc__)
-    add_comparison_arguments(parser)
-    add_weight_probe_argument(parser)
-    installed = set(list_models("convnext_*"))
-    architectures = tuple(arch for arch in ARCHITECTURES if f"convnext_{arch}" in installed)
-    parser.add_argument("--arch", choices=architectures, default="atto",
+    add_comparison_arguments(parser, trace_weight=True)
+    parser.add_argument("--arch", choices=ARCHITECTURES, default="atto",
                         help="ConvNeXt architecture (default: %(default)s)")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--tile-size", type=int, default=3200)
     parser.add_argument("--image-height", type=int, default=3200)
     parser.add_argument("--image-width", type=int, default=3328)
@@ -65,13 +58,23 @@ def main():
         parser.error("image dimensions must be multiples of 32 and at least the tile size")
     if (height, width) == (args.tile_size, args.tile_size):
         parser.error("at least one image dimension must exceed the tile size")
-    if args.device == "cuda" or args.legacy_cache_device == "cuda":
-        # Linear layers use cuBLAS and need a workspace setting in deterministic mode.
-        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    if args.device == "cuda":
-        if not torch.cuda.is_available():
-            parser.error("--device cuda requires an available CUDA device")
-    options = comparison_options(parser, args, weight_probe=parse_weight_probe(parser, args.trace_weight))
+    options = comparison_options(parser, args)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    require_cuda(parser)
+
+    import torch
+    from timm import list_models
+
+    if __package__:
+        from ._comparison import run_comparisons
+        from ._probes import parse_weight_probe
+    else:
+        from _comparison import run_comparisons
+        from _probes import parse_weight_probe
+
+    options["weight_probe"] = parse_weight_probe(parser, args.trace_weight)
+    if f"convnext_{args.arch}" not in list_models("convnext_*"):
+        parser.error(f"your timm installation does not provide convnext_{args.arch}")
 
     torch.backends.cudnn.benchmark = False
     torch.use_deterministic_algorithms(True)

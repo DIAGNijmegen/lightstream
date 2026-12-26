@@ -4,16 +4,13 @@ from dataclasses import dataclass
 from math import inf
 
 import torch
-from lightstream.core.engine.output_helpers import _flatten_output_structure
+from lightstream.core.outputs import _flatten_output_structure
 
 
 @dataclass(frozen=True)
 class TilePlan:
-    """Input step bounds, grid shape, and ordered spatial replay windows."""
+    """Input steps, grid shape, and ordered spatial replay windows."""
 
-    forward_bound: tuple[int, int]
-    backward_bound: tuple[int, int]
-    alignment: tuple[int, int]
     step: tuple[int, int]
     grid: tuple[int, int]
     tile_height: int
@@ -155,104 +152,39 @@ def compare_results(actual_name, reference_name, actual, reference, *, atol, rto
     )
 
 
-def report_cache_geometry(caches, *, layer_order, per_layer):
-    """Print available cache fields in legacy and analytical order."""
-    print("\nCache geometry (" + " | ".join(caches) + ")")
-    for field in ("tile_output_lost", "tile_gradient_lost", "required_input_alignment"):
-        print(f"  {field}: " + " | ".join(str(cache.get(field)) for cache in caches.values()))
-    if "legacy" in caches:
-        print("  Legacy tile_gradient_lost measures cumulative backward loss on the input tile.")
-    analytical = caches.get("analytical", {})
-    if "analytical_input_dependency_lost" in analytical:
-        print("  Analytical tile_gradient_lost encodes the backward step bound in input pixels.")
-        print(f"  analytical_input_dependency_lost: {analytical['analytical_input_dependency_lost']} "
-              "(dependency envelope, diagnostic only)")
-    for name in layer_order:
-        losses = [cache["net_stats"].get(name, {}).get("backward_valid_lost") for cache in caches.values()]
-        if all(loss is not None for loss in losses):
-            print(f"  First layer with backward stats in each cache ({name or '<root>'}) "
-                  "backward_valid_lost: " + " | ".join(map(str, losses)))
-            break
+def report_geometry(geometry, *, per_layer):
+    """Report the installed FX plan in input pixels and local grid positions."""
+    print("\nAnalytical geometry (height, width in input pixels)")
+    print(f"  Minimum tile: {geometry.minimum_tile_size}")
+    print(f"  Required alignment: {geometry.required_input_alignment}")
+    print(f"  Safe step: {geometry.safe_step}")
+    print(f"  Input dependency (top, left, bottom, right): {geometry.input_dependency}")
     if per_layer:
-        names = sorted({name for cache in caches.values() for name in cache["net_stats"]})
-        print("  Per-layer cache fields")
-        for name in names:
-            for field in ("lost", "grad_lost", "backward_valid_lost"):
-                values = [cache["net_stats"].get(name, {}).get(field) for cache in caches.values()]
-                marker = "  DIFFERENT" if len(values) == 2 and values[0] != values[1] else ""
-                print(f"    {name} {field}: " + " | ".join(map(str, values)) + marker)
+        for call in geometry.calls:
+            grid = call.output
+            dependency = dict(call.metadata).get("dependency_loss")
+            print(f"    {call.call_id} ({call.target}) grid {grid.height}×{grid.width} "
+                  f"stride {grid.stride} lost {grid.lost} dependency loss {dependency}")
 
 
-def _report_step_calculation(plan, cache, cache_name):
-    """Explain the applied step and show per-head coverage on shared plans."""
-    if len(cache["tile_output_shapes"]) > 1:
-        _report_shared_step_calculation(plan, cache)
-        return
-    head_shape = cache["tile_output_shapes"][0]
-    head_stride = cache["output_stride_per_output"][0]
-    forward_lost = cache["tile_output_lost_all"][0]
-    backward_lost = cache["tile_gradient_lost"]
-    if cache_name == "legacy":
-        print(f"    tile_output_lost: {forward_lost} (legacy forward probe at the output)")
-        print(f"    tile_gradient_lost: {backward_lost} "
-              "(legacy backward probe at the original input, cumulative across layers)")
-    else:
-        print(f"    tile_output_lost: {forward_lost} (FX forward validity at the output)")
-        print(f"    tile_gradient_lost: {backward_lost} (derived from the forward bound in input pixels)")
-        forward_h, forward_w = plan.forward_bound
-        print("    Analytical encoding: top and left = 0, "
-              f"bottom = max(0, {plan.tile_height} − {forward_h}) = {int(backward_lost.bottom)}, "
-              f"right = max(0, {plan.tile_width} − {forward_w}) = {int(backward_lost.right)}")
-        if "analytical_input_dependency_lost" in cache:
-            print(f"    analytical_input_dependency_lost: {cache['analytical_input_dependency_lost']} "
-                  "(reverse FX dependency envelope, diagnostic only)")
-    sides = ((forward_lost.top, forward_lost.bottom, backward_lost.top, backward_lost.bottom),
-             (forward_lost.left, forward_lost.right, backward_lost.left, backward_lost.right))
-    for axis, (label, tile, losses) in enumerate(zip(("H", "W"), (plan.tile_height, plan.tile_width), sides)):
-        before, after, grad_before, grad_after = map(int, losses)
-        stride = int(head_stride[-2 + axis])
-        extent = int(head_shape[-2 + axis])
-        forward = max(1, plan.forward_bound[axis])
-        backward = plan.backward_bound[axis]
-        global_backward = tile - grad_before - grad_after
-        alignment = plan.alignment[axis]
-        limit = min(forward, backward)
-        print(f"    {label} forward bound from tile_output_lost: "
-              f"({extent} − {before} − {after}) × {stride} = {forward}")
-        print(f"    {label} global backward bound from tile_gradient_lost: "
-              f"{tile} − {grad_before} − {grad_after} = {global_backward}")
-        print(f"    {label} backward bound after per-layer constraints: {backward}")
-        print(f"    {label} step: min({forward}, {backward}) = {limit}, "
-              f"max({alignment}, floor({limit} / {alignment}) × {alignment}) "
-              f"= {plan.step[axis]} input pixels")
-
-
-def _report_shared_step_calculation(plan, cache):
-    head_bounds = {}
-    for metadata, shape, stride, lost in zip(
-        cache["output_metadata"], cache["tile_output_shapes"],
-        cache["output_stride_per_output"], cache["tile_output_lost_all"],
-    ):
-        height, width = map(int, shape[-2:])
-        h, w = map(int, stride[-2:])
-        path = metadata["path"]
-        bounds = ((height - lost.top - lost.bottom) * h, (width - lost.left - lost.right) * w)
-        head_bounds[path] = bounds
-        print(f"    Head {path} tile {height}×{width} | stride {h}×{w} | tile_output_lost {lost} "
-              f"| forward bound {bounds[0]}×{bounds[1]} input pixels")
-    lost = cache["tile_gradient_lost"]
-    source = "tightest FX forward head" if "analytical_input_dependency_lost" in cache else "legacy input probe"
-    print(f"    tile_gradient_lost: {lost} ({source})")
+def _report_step_calculation(plan, geometry):
+    """Identify the limiting head for each axis before alignment in input pixels."""
+    bounds = []
+    for path, grid in zip(geometry.output_paths, geometry.output_grids):
+        height = (grid.height - grid.lost.top - grid.lost.bottom) * grid.stride[0]
+        width = (grid.width - grid.lost.left - grid.lost.right) * grid.stride[1]
+        bounds.append((path, height, width))
+        print(f"    Head {path} tile {grid.height}×{grid.width} | stride {grid.stride} "
+              f"| lost {grid.lost} | forward bound {height}×{width} input pixels")
     for axis, label in enumerate(("H", "W")):
-        forward, backward = plan.forward_bound[axis], plan.backward_bound[axis]
-        heads = ", ".join(path for path, bounds in head_bounds.items() if bounds[axis] == forward)
-        alignment = plan.alignment[axis]
-        print(f"    {label} tightest forward head(s) {heads}: {forward} | backward bound: {backward}")
-        print(f"    {label} step: max({alignment}, floor(min({forward}, {backward}) / {alignment}) "
-              f"× {alignment}) = {plan.step[axis]} input pixels")
+        limit = min(head[axis + 1] for head in bounds)
+        heads = ", ".join(head[0] for head in bounds if head[axis + 1] == limit)
+        alignment = geometry.required_input_alignment[axis]
+        print(f"    {label} tightest forward head(s) {heads}: {limit} | "
+              f"floor({limit} / {alignment}) × {alignment} = {plan.step[axis]} input pixels")
 
 
-def report_tile_plans(results, caches, *, verbose):
+def report_tile_plans(results, geometry, *, verbose):
     """Display actual tile steps, their bounds, output shapes, and replay counts."""
     print("\nTile plans")
     for name, result in results.items():
@@ -267,8 +199,7 @@ def report_tile_plans(results, caches, *, verbose):
         replayed = len(plan.origins) if plan.replayed else "skipped"
         print(f"    Step {step} input pixels | {len(plan.origins)} forward tiles ({grid}) "
               f"| backward replay {replayed}")
-        if name in caches:
-            _report_step_calculation(plan, caches[name], name)
+        _report_step_calculation(plan, geometry)
         if verbose:
             print(f"    Tile origins: {[(y, x) for y, x, _ in plan.origins]}")
         if result.issue:
@@ -338,12 +269,12 @@ def report_summary(name, comparisons, results, *, strict):
         print(f"  {item.actual + ' vs ' + item.reference:<34} {forward:<19} "
               f"{input_grad:<19} {parameters}")
     tiles = [f"{label} {len(result.plan.origins)}" for label, result in results.items()
-             if result.plan and label != "legacy repeat"]
+             if result.plan]
     if tiles:
         print("  Forward tiles: " + " | ".join(tiles))
     for issue in dict.fromkeys(issue for item in comparisons for issue in item.execution_issues):
         print(f"  Execution error: {issue}")
-    failed = any(item.failed(strict and item.actual != "legacy repeat") for item in comparisons)
+    failed = any(item.failed(strict) for item in comparisons)
     outside = any(_status(fields) == "outside tolerance" for item in comparisons
                   for fields in (item.outputs, (item.input_gradient,), item.parameters))
     verdict = "passed"
