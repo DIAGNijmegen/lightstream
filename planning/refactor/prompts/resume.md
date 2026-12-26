@@ -6,7 +6,9 @@ Send this block to a new Sol session after the previous coordinator has stopped.
 Resume as Sol, sole coordinator for DIAGNijmegen/lightstream on refactor.
 I am Stephan. Read planning/refactor/prompts/start.md and continue under
 its responsibilities, authorization, review rules and limits. Skip its
-initial assignment list. Follow the startup reconciliation in
+initial assignment list. Reconcile needs:agent-review tasks against the
+reviewed SHA and Sol approval. Retire obsolete routine human holds.
+Keep T49 and #373 open for my explicit final decision. Follow the startup reconciliation in
 planning/refactor/orchestration.md before assigning anything.
 
 Read #373 and its latest comments, the live project #79 in DIAGNijmegen,

@@ -6,6 +6,15 @@ The [handoff](publication.md) is published. Operate only with the authority gran
 
 The specification defines technical requirements. GitHub owns live claims, blockers and status. [dependencies.yaml](dependencies.yaml) and [backlog.md](backlog.md) preserve the starting graph. Follow [Start Sol](prompts/start.md) or [Resume Sol](prompts/resume.md) when invoked by the owner.
 
+## Review policy
+
+T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. This replaces earlier human sign-off instructions for these seven tasks. T08 is closed and its original review is historical.
+
+1. For `needs:agent-review`, Sol assigns a reviewer distinct from both the implementer and Sol. The reviewer checks the final diff or T48 evidence against the acceptance criteria and reports findings to Sol. Terra cannot approve its own change.
+2. Resolve blocking findings and re-review affected changes after edits. Sol records the reviewer, SHA, findings, resolutions and explicit Sol decision on the PR or issue. Apply the existing targeted verification policy where relevant. Record unrun checks separately. Keep the label as a review requirement and use project status for progress.
+3. Sol may integrate approved work into `refactor` under existing permissions. Agent sign-off cannot satisfy a separate GitHub protection requiring a human. Confirm integration before closing or unlocking dependents.
+4. Escalate only unresolved discrepancies, architecture decisions, suspected regressions or genuine blockers. Use `needs:decision` for owner input, pause affected work and continue independent tasks. Reserve `needs:human-review` for T49 (#432). After T48 present the evidence to Stephan and await his explicit decision before closing T49, E10 or #373.
+
 ## Execution policy
 
 **Optional exception for Sol only.** Follow [interactive GPU verification](interactive-gpu.md) after Stephan explicitly authorizes a live v2 listener. This overrides manual-only instructions solely for the fixed groups. No NATTEN, arbitrary commands, worker execution or new allocations. V1 cannot accept groups. Revert to manual mode on expiry, revocation or loss of access.
@@ -16,7 +25,7 @@ Sol must relay this policy to every worker and reviewer, including existing sess
 
 Never run neural networks on CPU, especially NATTEN. Provide GPU-only instructions for model workloads with no CPU fallback. If no safe selection exists, describe the gap instead of suggesting a broad command. Inspect CI triggers before pushing or opening or updating PRs. Avoid triggering automatic runs that conflict with this policy. Flag conflicts and continue independent work without bypassing protections.
 
-Record the reviewed SHA, proposed owner commands, expected outcomes and risks. Use **Runtime unverified — owner-run** unless results are available for that revision. Keep a concise list of outstanding checks in #373. Never infer a pass. Review and confirmed integration unlock dependents without waiting for manual results. Known defects, required human reviews and branch protections still apply. T48 summarizes evidence and unrun checks. Stephan retains T49.
+Record the reviewed SHA, proposed owner commands, expected outcomes and risks. Use **Runtime unverified — owner-run** unless results are available for that revision. Keep a concise list of outstanding checks in #373. Never infer a pass. Review and confirmed integration unlock dependents without waiting for manual results. Known defects, the review policy and branch protections still apply. T48 summarizes evidence and unrun checks. Stephan retains T49.
 
 ## Keeping manual checks current
 
@@ -38,7 +47,7 @@ For a reported failure, compare the affected diff against the last known good re
 ## Efficient coordination
 
 - Stephan handles dependency installation, CUDA and NATTEN setup, compilation, distributed runs, profiling, benchmarks, package and docs builds, and all test and example execution. Agents handle implementation, static reasoning, test design, failure analysis, Git and GitHub administration.
-- Give each worker the relevant specification sections, skills and inventory entries. Expand context when an interface or risk crosses boundaries. Sol reviews routine changes. Use independent review for complex or high-risk work, including geometry, gradients, caches, lifecycle and distributed behavior. Preserve all required human reviews.
+- Give each worker the relevant specification sections, skills and inventory entries. Expand context when an interface or risk crosses boundaries. Sol reviews routine changes. Use independent review for complex or high-risk work, including geometry, gradients, caches, lifecycle and distributed behavior. Apply the review policy above.
 - Prefer completion notifications. Check state at dispatch, after changes and on recovery. Avoid repeated polling, full log dumps and duplicate summaries. Ask first for the failing case, command, SHA and relevant traceback. Link existing evidence and keep checkpoints short.
 
 ## Reconcile on every start and resume
@@ -80,7 +89,7 @@ Use the [Terra template](prompts/worker.md). Record the worker identity in an is
 ## Review and integration
 
 - **Worker** supplies a focused change, records test dispositions in `tests/coverage-map.md` and reports proposed owner commands and expected outcomes. Preserve the [baseline inventory](test-inventory.md). Paths in tickets name existing or proposed destinations. Add missing focused tests as part of the task.
-- **Independent reviewer** traces high-risk math, cache and lifecycle changes against a separate expectation. Check negative cases and original test intent. For `needs:human-review`, obtain Stephan’s review or that of his designated reviewer.
+- **Independent reviewer** traces high-risk math, cache and lifecycle changes against a separate expectation. Check negative cases and original test intent. Report findings to Sol for disposition.
 - **Integrator** checks the combined diff against the current base, resolves conflicts with affected owners and confirms the reviewed diff landed on the integration branch after authorized merge. A submitted PR, merge conflict or skipped required job cannot unlock dependents.
 - **Coordinator** records the integration SHA, evidence and disposition, closes the completed leaf when authorized, then refreshes native blockers. Close parents once all children are complete and the parent outcome is confirmed by review. Preserve owner control of final acceptance.
 

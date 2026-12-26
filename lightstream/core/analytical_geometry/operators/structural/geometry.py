@@ -1,0 +1,146 @@
+"""Geometry for elementwise merges and spatial axis permutations.
+
+Contexts bind binary arguments as ``input`` and ``other`` or positionally.
+A static channel scale is represented by its shape tuple, never tensor data.
+"""
+
+from dataclasses import replace
+from math import prod
+
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.operators.base import (
+    BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
+    OperandDependency,
+)
+from lightstream.core.analytical_geometry.rules import merge_geometry
+
+
+def _error(context, assumption, remedy):
+    raise UnsupportedGeometryError(context.target, context.call_id, assumption, remedy)
+
+
+def _binary(context):
+    keywords = dict(context.kwargs)
+    if len(keywords) != len(context.kwargs) or any(k not in ("input", "other") for k in keywords):
+        _error(context, "invalid merge arguments", "bind input and other once")
+    if len(context.args) > 2:
+        _error(context, "invalid merge arguments", "bind exactly two operands")
+    values = []
+    for index, name in enumerate(("input", "other")):
+        if index < len(context.args):
+            if name in keywords:
+                _error(context, "duplicate merge argument", "bind each argument once")
+            values.append(context.args[index])
+        elif name in keywords:
+            values.append(keywords[name])
+        else:
+            _error(context, "missing merge argument", "bind input and other")
+    return values
+
+
+class MergeGeometry(GeometryOperator):
+    """Merge two aligned grids, or a grid and a supported constant.
+
+    Parameters
+    ----------
+    mode : {"add", "multiply"}
+        Addition accepts the zero summation seed; multiplication accepts
+        numeric scalars and static shapes broadcasting only over channels.
+    """
+
+    version = 1
+
+    def __init__(self, mode):
+        if mode not in ("add", "multiply"):
+            raise ValueError("mode must be add or multiply")
+        self.mode = mode
+
+    def forward(self, context):
+        values = _binary(context)
+        bindings = [context.resolve(value) for value in values]
+        spatial = [binding for binding in bindings if binding is not None]
+        if len(spatial) == 2:
+            try:
+                output = merge_geometry(spatial[0].grid, spatial[1].grid)
+            except ValueError as error:
+                raise UnsupportedGeometryError(
+                    context.target, context.call_id, str(error),
+                    "use matching shapes, channels, layout and aligned spatial grids",
+                ) from error
+        elif len(spatial) == 1:
+            output = spatial[0].grid
+            constant = values[bindings.index(None)]
+            if self.mode == "add":
+                valid = type(constant) is int and constant == 0
+            elif type(constant) in (int, float):
+                valid = True
+            elif isinstance(constant, tuple):
+                allowed = tuple(output.channels if axis == "C" else 1 for axis in output.layout)
+                valid = len(constant) <= len(allowed) and all(
+                    type(size) is int and size in (1, limit)
+                    for size, limit in zip(reversed(constant), reversed(allowed))
+                )
+            else:
+                valid = False
+            if not valid:
+                _error(context, "unsupported merge constant or broadcast",
+                       "use zero for addition or a scalar or channel-only multiplication scale")
+        else:
+            _error(context, "merge needs a spatial operand", "bind at least one spatial input")
+        return ForwardGeometry(output)
+
+    def backward(self, context, forward, output_lost):
+        bindings = (context.resolve(value) for value in _binary(context))
+        ids = dict.fromkeys(binding.binding_id for binding in bindings if binding is not None)
+        return BackwardGeometry(tuple(OperandDependency(key, output_lost) for key in ids))
+
+    def output_size(self, input_sizes, metadata):
+        if not input_sizes or any(size != input_sizes[0] for size in input_sizes):
+            raise ValueError("Merge requires matching spatial input sizes")
+        return input_sizes[0]
+
+
+class PermuteGeometry(GeometryOperator):
+    """Permute the four named axes while preserving the spatial grid.
+
+    Configuration contains the resolved axis permutation. Height and width
+    remain semantic grid dimensions; lost borders remain on their own axes.
+    """
+
+    version = 1
+
+    def forward(self, context):
+        values = context.args + tuple(value for _, value in context.kwargs)
+        refs = [value for value in values if isinstance(value, Operand)]
+        if len(refs) != 1 or len(context.operands) != 1:
+            _error(context, "permutation requires one spatial input", "bind one spatial operand")
+        source = context.resolve(refs[0]).grid
+        axes = context.configuration
+        if not isinstance(axes, (tuple, list)) or len(axes) != 4 or any(type(axis) is not int for axis in axes) or sorted(axes) != [0, 1, 2, 3]:
+            _error(context, "expected a static 4D axis permutation", "provide each axis from 0 to 3 once")
+        return ForwardGeometry(replace(source, layout="".join(source.layout[axis] for axis in axes)))
+
+    def backward(self, context, forward, output_lost):
+        refs = [value for value in context.args + tuple(value for _, value in context.kwargs)
+                if isinstance(value, Operand)]
+        binding = context.resolve(refs[0])
+        return BackwardGeometry((OperandDependency(binding.binding_id, output_lost),))
+
+
+def reshape_constant(context, shape, dimensions):
+    """Infer a static constant shape without allocating a tensor.
+
+    A single -1 may infer an integral size. This helper is for nonspatial
+    constants only; reshaping a spatial grid can mix tile positions.
+    """
+    if len(dimensions) == 1 and isinstance(dimensions[0], (tuple, list)):
+        dimensions = tuple(dimensions[0])
+    if any(type(size) is not int or size < -1 for size in dimensions) or dimensions.count(-1) > 1:
+        _error(context, "expected a static tensor reshape", "supply integer dimensions with at most one -1")
+    known = prod(size for size in dimensions if size != -1)
+    total = prod(shape)
+    if -1 in dimensions and known > 0 and total % known == 0:
+        return tuple(total // known if size == -1 else size for size in dimensions)
+    if -1 not in dimensions and known == total:
+        return tuple(dimensions)
+    _error(context, "incompatible static tensor reshape", "preserve the number of constant elements")
