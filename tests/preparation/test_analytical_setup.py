@@ -1,0 +1,300 @@
+"""Symbolic preparation orchestration without model forward execution."""
+
+import pytest
+from torch import nn
+
+from lightstream._streaming_setup import _prepare_analytical
+from lightstream.core.engine.streaming_engine import StreamingEngine
+
+pytestmark = pytest.mark.cpu_safe
+
+
+class SymbolicOnly(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = nn.Identity()
+
+    def forward(self, image):
+        from torch.fx import Proxy
+        if not isinstance(image, Proxy):
+            raise AssertionError("tensor forward forbidden")
+        return self.layer(image)
+
+
+def test_cold_warm_and_stale_callbacks_without_tensor_forward(monkeypatch, tmp_path):
+    events = []
+    class Engine:
+        def __init__(self, trace, bound, cache):
+            self.analytical_trace = trace
+            self.analytical_plan = bound
+            self.analytical_cache = cache
+        def restore_analytical(self):
+            events.append("restore")
+    def install(cls, model, tile, trace, bound, cache, **options):
+        events.append("install")
+        return Engine(trace, bound, cache)
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    options = {"before_streaming_init_callbacks": [lambda model: events.append("before")],
+               "after_streaming_init_callbacks": [lambda model: events.append("after")]}
+    path = tmp_path / "plan.json"
+    first = _prepare_analytical(model, 4, path, constructor_options=options)
+    assert events == ["before", "after", "install"]
+    events.clear()
+    second = _prepare_analytical(model, 4, path, constructor_options=options)
+    assert events == ["install"]
+    assert second.analytical_plan.geometry == first.analytical_plan.geometry
+    events.clear()
+    _prepare_analytical(model, 5, path, constructor_options=options)
+    assert events == ["before", "after", "install"]
+
+
+def test_strict_missing_and_exclusive_inputs_fail(tmp_path):
+    model = SymbolicOnly()
+    with pytest.raises(ValueError, match="cache required"):
+        _prepare_analytical(model, 4, cache_only=True)
+    with pytest.raises(ValueError, match="either"):
+        _prepare_analytical(model, 4, tmp_path / "plan", supplied_cache={})
+
+
+def test_before_callback_graph_change_restores_registration():
+    model = SymbolicOnly()
+    original = model.layer
+    def change(module):
+        module.layer = nn.ReLU()
+    with pytest.raises(ValueError, match="callbacks changed"):
+        _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [change]})
+    assert model.layer is original
+
+def test_warm_hit_skips_generation_and_callbacks(monkeypatch, tmp_path):
+    from lightstream.core.analytical_geometry import cache as cache_module
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    path = tmp_path / "plan.json"
+    _prepare_analytical(model, 4, path)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("warm hit regenerated geometry")
+    monkeypatch.setattr(cache_module, "encode_analytical_cache", forbidden)
+    _prepare_analytical(model, 4, path, constructor_options={
+        "before_streaming_init_callbacks": [forbidden],
+        "after_streaming_init_callbacks": [forbidden],
+    })
+
+
+def test_install_failure_does_not_publish_or_retry(monkeypatch, tmp_path):
+    model = SymbolicOnly()
+    original = model.layer
+    calls = []
+    def fail(cls, model, tile, trace, bound, cache, **options):
+        calls.append("install")
+        raise RuntimeError("installation failed")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(fail), raising=False)
+    path = tmp_path / "plan.json"
+    with pytest.raises(RuntimeError, match="installation failed"):
+        _prepare_analytical(model, 4, path)
+    assert calls == ["install"] and model.layer is original and not path.exists()
+
+
+def test_unsupported_trace_fails_without_install(monkeypatch):
+    model = nn.Sequential(nn.AdaptiveAvgPool2d((1, 1)))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected installation")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", forbidden, raising=False)
+    with pytest.raises(ValueError, match="Unsupported FX node"):
+        _prepare_analytical(model, 4)
+
+
+def test_callback_state_restored_before_after_and_on_callback_failure(monkeypatch):
+    import torch
+    model = SymbolicOnly()
+    model.register_buffer("marker", torch.tensor([3.0]))
+    observed = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    def before(module):
+        module.marker.fill_(9)
+    def after(module):
+        observed.append(module.marker.item())
+    _prepare_analytical(model, 4, constructor_options={
+        "before_streaming_init_callbacks": [before], "after_streaming_init_callbacks": [after]})
+    assert observed == [3.0]
+    def fail(module):
+        module.marker.fill_(8)
+        raise RuntimeError("callback failure")
+    with pytest.raises(RuntimeError, match="callback failure"):
+        _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [fail]})
+    assert model.marker.item() == 3.0
+
+
+def test_publish_failure_restores_engine_and_never_retries(monkeypatch, tmp_path):
+    from lightstream._tile_cache_store import TileCacheStore
+    events = []
+    class Engine:
+        def restore_analytical(self):
+            events.append("restore")
+    def install(cls, model, tile, trace, bound, cache, **options):
+        events.append("install")
+        return Engine()
+    def fail(self, cache):
+        raise OSError("publication failed")
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    monkeypatch.setattr(TileCacheStore, "save_analytical", fail)
+    with pytest.raises(OSError, match="publication failed"):
+        _prepare_analytical(SymbolicOnly(), 4, tmp_path / "plan")
+    assert events == ["install", "restore"]
+
+
+def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
+    from lightstream.core.defaults import production_registry
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
+    with pytest.raises(ValueError, match="add_keep_modules"):
+        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
+
+
+def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypatch):
+    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.streaming import prepare_streaming
+
+    class CustomProvider(PointwiseGeometry):
+        version = 1
+        def cache_fingerprint(self):
+            return ("private",)
+
+    registry = production_registry()
+    registry.register_module(nn.Identity, geometry=CustomProvider(), leaf=True, replace=True)
+    captured = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        captured.append(trace.calls[0].registration.geometry)
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    constructor = StreamingConstructor(SymbolicOnly(), 4, registry=registry)
+    assert isinstance(constructor._prepare_analytical(), Engine)
+    assert isinstance(captured[0], CustomProvider)
+    with pytest.raises(ValueError, match="explicit registry"):
+        constructor.prepare_streaming_model()
+    with pytest.raises(ValueError, match="explicit registry"):
+        prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry)
+
+
+def test_before_callback_failure_restores_mode_registration_and_hooks():
+    model = SymbolicOnly()
+    child = model.layer
+    handle = child.register_forward_hook(lambda module, args, output: None)
+    original_hooks = child._forward_hooks
+    def change(module):
+        module.eval()
+        module.layer = nn.ReLU()
+        child.register_forward_hook(lambda module, args, output: None)
+        raise RuntimeError("callback failure")
+    with pytest.raises(RuntimeError, match="callback failure"):
+        _prepare_analytical(model, 4, constructor_options={"before_streaming_init_callbacks": [change]})
+    assert model.training and model.layer is child and child.training
+    assert child._forward_hooks is original_hooks and len(child._forward_hooks) == 1
+    handle.remove()
+
+
+def test_private_registry_change_rejects_stale_supplied_cache_without_mutation(monkeypatch):
+    import copy
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    class CustomProvider(PointwiseGeometry):
+        version = 1
+        def __init__(self, value):
+            super().__init__()
+            self.value = value
+        def cache_fingerprint(self):
+            return (self.value,)
+
+    def registry(value):
+        result = production_registry()
+        result.register_module(nn.Identity, geometry=CustomProvider(value), leaf=True, replace=True)
+        return result
+    class Engine:
+        def __init__(self, cache):
+            self.analytical_cache = cache
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine(cache)
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    saved = _prepare_analytical(model, 4, registry=registry("one")).analytical_cache
+    original = copy.deepcopy(saved)
+    with pytest.raises(ValueError, match="fingerprint"):
+        _prepare_analytical(model, 4, supplied_cache=saved, registry=registry("two"), cache_only=True)
+    assert saved == original
+
+
+def test_callback_free_cold_keeps_parameter_version_and_storage(monkeypatch):
+    import torch
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    model.register_parameter("extra", nn.Parameter(torch.ones(1)))
+    parameter = model.extra
+    version, storage = parameter._version, parameter.untyped_storage().data_ptr()
+    _prepare_analytical(model, 4)
+    assert model.extra is parameter and parameter._version == version
+    assert parameter.untyped_storage().data_ptr() == storage
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail):
+    import torch
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    model = SymbolicOnly()
+    model.register_parameter("extra", nn.Parameter(torch.ones(2)))
+    parameter = model.extra
+    gradient = torch.ones_like(parameter)
+    parameter.grad = gradient
+    storage = parameter.untyped_storage().data_ptr()
+    gradient_storage = gradient.untyped_storage().data_ptr()
+    observed = []
+    def before(module):
+        module.requires_grad_(False)
+        module.double()
+        if fail:
+            raise RuntimeError("before failed")
+    def after(module):
+        observed.append((module.extra.dtype, module.extra.requires_grad, module.extra.grad is gradient))
+    options = {"before_streaming_init_callbacks": [before], "after_streaming_init_callbacks": [after]}
+    if fail:
+        with pytest.raises(RuntimeError, match="before failed"):
+            _prepare_analytical(model, 4, constructor_options=options)
+    else:
+        _prepare_analytical(model, 4, constructor_options=options)
+        assert observed == [(torch.float32, True, True)]
+    assert model.extra is parameter and parameter.dtype == torch.float32 and parameter.requires_grad
+    assert parameter.grad is gradient
+    assert parameter.untyped_storage().data_ptr() == storage
+    assert gradient.untyped_storage().data_ptr() == gradient_storage

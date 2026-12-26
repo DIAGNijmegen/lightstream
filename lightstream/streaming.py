@@ -13,7 +13,7 @@ from lightstream.core.engine.streaming_engine import StreamingEngine
 
 def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
                       tile_size: int, tile_cache_path: str | Path | None = None,
-                      tile_cache: dict | None = None, **constructor_options) -> StreamingEngine:
+                      tile_cache: dict | None = None, registry=None, **constructor_options) -> StreamingEngine:
     """Prepare a model for tiled forward and backward execution.
 
     Parameters
@@ -49,6 +49,8 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     error = None
     model = None
     try:
+        if registry is not None:
+            raise ValueError("explicit registry requires the inactive analytical preparation route")
         if tile_cache is not None and tile_cache_path is not None:
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         cache_path = Path(tile_cache_path) if tile_cache_path is not None else None

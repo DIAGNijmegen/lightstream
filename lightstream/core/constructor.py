@@ -45,6 +45,7 @@ class StreamingConstructor:
         before_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
         after_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
         cache_only: bool = False,
+        *, registry=None,
     ):
         """Initialize a streaming model constructor.
 
@@ -89,6 +90,8 @@ class StreamingConstructor:
         self.std = std
         self.tile_cache = tile_cache
         self.cache_only = cache_only
+        self.registry = registry
+        self._analytical_add_keep_modules = add_keep_modules
 
         self.before_streaming_init_callbacks = before_streaming_init_callbacks or []
         self.after_streaming_init_callbacks = after_streaming_init_callbacks or []
@@ -138,6 +141,8 @@ class StreamingConstructor:
 
     def prepare_streaming_model(self) -> nn.Module:
         """Prepare streaming and restore the caller's model if setup fails."""
+        if self.registry is not None:
+            raise ValueError("explicit registry requires the inactive analytical preparation route")
         original = [(module, dict(module._modules), dict(module._parameters),
                      dict(module._buffers), module.training)
                     for module in self.model.modules()]
@@ -163,6 +168,21 @@ class StreamingConstructor:
                     with torch.no_grad():
                         gradient_ref.copy_(gradient_value)
             raise
+
+    def _prepare_analytical(self, *, cache_path=None):
+        """Use the inactive analytical delegate with constructor options."""
+        from lightstream._streaming_setup import _prepare_analytical
+
+        options = {name: getattr(self, name) for name in (
+            "verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
+            "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
+            "before_streaming_init_callbacks", "after_streaming_init_callbacks",
+        )}
+        if self._analytical_add_keep_modules is not None:
+            options["add_keep_modules"] = self._analytical_add_keep_modules
+        return _prepare_analytical(self.model, self.tile_size, cache_path,
+                                   self.tile_cache, registry=self.registry,
+                                   cache_only=self.cache_only, constructor_options=options)
 
     def _prepare_streaming_model(self, original_state: dict) -> nn.Module:
         """Run tile setup; compatible caches skip callbacks, while fresh setups run

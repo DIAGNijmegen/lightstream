@@ -293,7 +293,7 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py
 ```
 
-Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. Public setup follows at T22.
+Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 adds private setup. Public activation follows in T23.
 
 ### Atomic cache storage
 
@@ -311,6 +311,14 @@ python -m pytest -ra -v -m cpu_safe tests/geometry/test_local_controls.py tests/
 
 Expect 3 passes and zero skips. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
 
+### Analytical setup and installation
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
+```
+
+Expect 22 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes switch at T23. The two symbolic files are outside the listener groups.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -320,7 +328,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 300 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 322 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -373,6 +381,16 @@ python -m pytest -ra -v -m cuda tests/layers/test_upsampling_contract.py
 ```
 
 Expect 7 passes and zero skips. Three shifted bilinear sizes should match the native FP64 input gradients across seams. Nearest replay must give zero in the clipped first column and four elsewhere. Standalone nearest forward works with no tile. Missing sides must raise a diagnostic on backward. These controls cover local interpolation and leave whole-model replay open.
+
+### Preparation against direct CUDA outputs
+
+Run the section 3 preflight in the same GPU allocation first. Stop on failure or a missing device. Use the same Python environment as the preflight.
+
+```sh
+python -m pytest -ra -v -m cuda tests/preparation/test_analytical_setup_cuda.py
+```
+
+Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls.
 
 ### Transaction controls on CUDA
 
