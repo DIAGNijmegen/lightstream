@@ -1,5 +1,6 @@
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
 """Regression checks for tile ownership without full-slide coverage storage."""
+
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 
 import torch
 import pytest
@@ -39,6 +40,7 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
     assert not hasattr(reducer, "_backward_seen_mask")
 
 
+@pytest.mark.cpu_safe
 def test_prepared_masks_are_shared_by_equivalent_heads():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn._forward_state = TiledForwardState()
