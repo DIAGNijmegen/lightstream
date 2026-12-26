@@ -95,7 +95,7 @@ streaming_layer_scale = StreamingLayerScaleF.apply
 
 
 class StreamingLayerScale(nn.Module):
-    """Streaming variant of :class:`LayerScale` with compatible ``scale`` state dict keys."""
+    """Streaming variant of :class:`LayerScale` with compatible ``weight`` state dict keys."""
 
     def __init__(
         self, shape: int | Iterable[int] | torch.Size, init_value: float = 0.0
@@ -123,8 +123,31 @@ class StreamingLayerScale(nn.Module):
                 self.input_loc,
             )
         except RuntimeError as error:
-            raise _broadcast_error(type(self).__name__, x, self.scale) from error
+            raise _broadcast_error(type(self).__name__, x, self.weight) from error
 
+    reference_type = LayerScale
+
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install while retaining the parameter and optimizer bindings."""
+        if not isinstance(module, LayerScale):
+            raise TypeError("streaming layer scale requires a LayerScale reference")
+        mod = cls(module.weight.shape, module.init_value)
+        mod.weight = module.weight
+        mod.training = module.training
+        object.__setattr__(mod, "_reference_module", module)
+        return mod
+
+    def to_reference(self):
+        """Restore the original wrapper with the current parameter and mode."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = LayerScale(self.weight.shape, self.init_value)
+        module.weight = self.weight
+        module.shape = self.shape
+        module.init_value = self.init_value
+        module.training = self.training
+        return module
     @classmethod
     def from_layer_scale(cls, module: LayerScale) -> "StreamingLayerScale":
         if not isinstance(module, LayerScale):

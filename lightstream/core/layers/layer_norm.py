@@ -148,6 +148,33 @@ class StreamingChannelLayerNorm(nn.Module):
             self.input_loc,
         )
 
+    reference_type = ChannelLayerNorm
+
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Install while retaining the original normalization and its parameters."""
+        if not isinstance(module, ChannelLayerNorm) or not isinstance(module.norm, nn.LayerNorm):
+            raise TypeError("channel normalization requires an nn.LayerNorm child")
+        norm = module.norm
+        if tuple(norm.normalized_shape) != (module.num_channels,):
+            raise ValueError("channel normalization requires normalized_shape equal to num_channels")
+        mod = cls(module.num_channels, norm.eps, norm.elementwise_affine)
+        mod.norm = norm
+        mod.training = module.training
+        object.__setattr__(mod, "_reference_module", module)
+        return mod
+
+    def to_reference(self):
+        """Restore the original wrapper and retain current child and mode."""
+        module = getattr(self, "_reference_module", None)
+        if module is None:
+            module = ChannelLayerNorm(self.num_channels, self.eps, self.elementwise_affine)
+        module.norm = self.norm
+        module.num_channels = self.num_channels
+        module.eps = self.eps
+        module.elementwise_affine = self.elementwise_affine
+        module.training = self.training
+        return module
     @classmethod
     def from_channel_layer_norm(cls, module: ChannelLayerNorm) -> "StreamingChannelLayerNorm":
         if not isinstance(module.norm, nn.LayerNorm):
