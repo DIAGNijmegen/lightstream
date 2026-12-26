@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from dataclasses import dataclass, field
 from lightstream.core.geometry import claim_output_region
-from .base import capture_spatial_inputs
+from .base import AdditiveReducer, capture_spatial_inputs
 
 
 @dataclass
@@ -23,6 +23,27 @@ class ReducerRunState:
 
 
 class ReducerAdapter(nn.Module):
+    """Retain a reducer while exposing ordered streaming payloads."""
+
+    reference_type = AdditiveReducer
+
+    @classmethod
+    def from_reference(cls, module, geometry):
+        """Bind a terminal reducer without copying its parameters."""
+        if not isinstance(module, AdditiveReducer):
+            raise TypeError("expected an AdditiveReducer reference")
+        adapter = cls(module)
+        adapter.training = module.training
+        return adapter
+
+    def to_reference(self):
+        """Restore the same reducer object with current registered state."""
+        self.reducer._parameters = self._parameters.copy()
+        self.reducer._buffers = self._buffers.copy()
+        self.reducer._modules = self._modules.copy()
+        self.reducer._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        self.reducer.training = self.training
+        return self.reducer
     def new_run_state(self):
         return ReducerRunState()
 

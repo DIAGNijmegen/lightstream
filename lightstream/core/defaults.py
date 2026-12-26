@@ -136,3 +136,33 @@ def default_registry():
     register_spatial(registry)
     register_structural(registry)
     return registry
+
+
+def production_registry():
+    """Return fresh analytical defaults with explicit installation bindings.
+
+    This factory does not activate installation. Existing registries remain
+    independent, and opaque module boundaries retain their original geometry.
+    """
+    from lightstream.core.layers import (
+        LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
+        StreamingLayerScale, StreamingNeighborhoodAttention2D, StreamingUpsample2d,
+    )
+    from lightstream.core.reducers.adapter import ReducerAdapter
+
+    registry = default_registry()
+    layers = (
+        (StreamingConv2d, ConvolutionGeometry(), False),
+        (StreamingUpsample2d, InterpolationGeometry(), False),
+        (StreamingNeighborhoodAttention2D, NeighborhoodAttentionGeometry(), False),
+        (StreamingChannelLayerNorm, PointwiseGeometry(validate_channel_layer_norm), False),
+        (StreamingLayerScale, PointwiseGeometry(), False),
+        (StreamingMerge, _ModuleMergeGeometry(), False),
+        (ReducerAdapter, _TerminalReducerGeometry(), True),
+    )
+    for layer, geometry, subclasses in layers:
+        registry.register_streaming_layer(
+            layer, geometry=geometry, leaf=True, include_subclasses=subclasses,
+            replace=layer.reference_type is not LayerScale,
+        )
+    return registry
