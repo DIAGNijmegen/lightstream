@@ -26,6 +26,8 @@ class InterpolationGeometry(GeometryOperator):
     scales cannot supply a fixed tile-local size transform.
     """
 
+    version = 1
+
     def forward(self, context):
         source = self._source(context)
         try:
