@@ -1,4 +1,15 @@
-"""Compatibility export for the statistics measurement probe."""
-from lightstream.core.engine.statistics_probe import StatisticsProbe
+"""Provide an identity module that marks a location for statistics collection.
 
-__all__ = ["StatisticsProbe"]
+
+"""
+
+import torch
+
+
+class StatisticsProbe(torch.nn.Identity):
+    """Expose an otherwise module-free tensor to streaming statistics hooks.
+
+    The probe is an identity during ordinary execution.  StreamingEngine recognizes
+    it as a spatially preserving pointwise module while it gathers tile support,
+    allowing support on both sides of Python arithmetic to remain visible.
+    """

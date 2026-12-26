@@ -5,8 +5,10 @@ they do not trace a model or evaluate an image size. Runtime bindings, images,
 callbacks, activations and gradients belong to the engine, not this plan.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
+
+from lightstream.core.geometry import Lost
 
 from .rules import Spatial
 
@@ -15,7 +17,7 @@ def _require_data(value):
     """Reject live objects in extensible plan metadata and transforms."""
     if value is None or type(value) in (bool, int, float, str):
         return
-    if isinstance(value, tuple):
+    if type(value) is tuple:
         for item in value:
             _require_data(item)
         return
@@ -29,6 +31,11 @@ def _freeze_output_spec(value):
     _require_data(value)
     return value
 
+
+def _snapshot_grid(grid):
+    """Copy mutable border data without changing the shared Spatial API."""
+    lost = grid.lost
+    return replace(grid, lost=Lost(lost.top, lost.left, lost.bottom, lost.right))
 
 # The analytical rules and this plan share the same grid representation.
 # Retain a descriptive alias for consumers of the static plan.
@@ -53,6 +60,8 @@ class CallGeometry:
     metadata: tuple[tuple[str, Any], ...] = ()
 
     def __post_init__(self):
+        object.__setattr__(self, "inputs", tuple(_snapshot_grid(grid) for grid in self.inputs))
+        object.__setattr__(self, "output", _snapshot_grid(self.output))
         _require_data(self.metadata)
 
 
@@ -80,6 +89,8 @@ class ModelGeometry:
     safe_step: tuple[int, int] | None = None
 
     def __post_init__(self):
+        object.__setattr__(self, "input_grids", tuple(_snapshot_grid(grid) for grid in self.input_grids))
+        object.__setattr__(self, "output_grids", tuple(_snapshot_grid(grid) for grid in self.output_grids))
         call_ids = tuple(call.call_id for call in self.calls)
         if len(set(call_ids)) != len(call_ids):
             raise ValueError("Geometry call IDs must be unique")

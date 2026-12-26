@@ -17,7 +17,7 @@ def test_static_plan_distinguishes_shared_target_calls_and_grid_strides():
     input_grid = GridGeometry(32, 32, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0), "NCHW")
     output_grid = GridGeometry(16, 16, 3, (2, 2), (0, 0), Lost(1, 1, 1, 1), "NCHW")
     first = CallGeometry("shared", "block.conv", (input_grid,), output_grid)
-    second = CallGeometry("shared_1", "block.conv", (output_grid,), output_grid)
+    second = CallGeometry("shared_1", "block.conv", (input_grid,), output_grid)
     plan = ModelGeometry(
         calls=(first, second),
         input_grids=(input_grid,),
@@ -77,3 +77,29 @@ def test_output_spec_is_snapshotted_from_existing_list_representation():
     plan = ModelGeometry((), (grid,), (grid,), ("[0]",), ("list", children))
     children.append(("tensor", None))
     assert plan.output_spec == ("list", (("tensor", None),))
+
+
+def test_plan_snapshots_input_border_values():
+    lost = Lost(1, 2, 3, 4)
+    grid = GridGeometry(8, 8, 1, (1, 1), (0, 0), lost)
+    call = CallGeometry("call", "target", (grid,), grid)
+    plan = ModelGeometry((call,), (grid,), (grid,), ("output",), ("tensor", None))
+    lost.top = 7
+    assert plan.input_grids[0].lost.top == 1
+    assert plan.calls[0].inputs[0].lost.top == 1
+
+
+def test_probe_compatibility_export_and_layer_import_boundary():
+    from lightstream.core.engine.statistics_probe import StatisticsProbe as engine_probe
+    from lightstream.core.layers.statisticsprobe import StatisticsProbe as layer_probe
+
+    assert engine_probe is layer_probe
+    root = Path(__file__).resolve().parents[2] / "lightstream" / "core" / "layers"
+    for path in root.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert all(not alias.name.startswith("lightstream.core.engine") for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("lightstream.core.engine")
+                assert not (node.level >= 2 and (node.module or "").startswith("engine"))
