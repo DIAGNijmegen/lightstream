@@ -11,7 +11,7 @@ from torch.fx import GraphModule, Node, Tracer
 
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
-from lightstream.core.engine.output_helpers import _flatten_output_structure
+from lightstream.core.outputs import _flatten_output_structure
 from lightstream.core.reducers import AdditiveReducer
 from .rules import (Spatial, avg_pool2d_geometry, bilinear_geometry, bilinear_scale, conv2d_geometry,
                     max_pool2d_geometry, merge_geometry, neighborhood_attention_geometry, pair)
