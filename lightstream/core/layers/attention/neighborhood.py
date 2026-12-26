@@ -109,6 +109,8 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
     from retained queries continue to flow through every key and value.
     """
 
+    reference_type = NeighborhoodAttention2D
+
     def __init__(self, dim=None, *, attention=None, **kwargs):
         super().__init__(dim, attention=attention, **kwargs)
         self.grad_lost = self.directional_spatial_support
@@ -116,17 +118,52 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
         self.reset()
 
     @classmethod
-    def from_reference(cls, module: NeighborhoodAttention2D):
+    def from_reference(cls, module: NeighborhoodAttention2D, geometry=None):
+        """Share the backend and install optional directional geometry.
+
+        ``geometry`` is a mapping with optional ``grad_lost`` and
+        ``output_stride`` entries, in feature positions and input-pixel stride
+        respectively. The one-argument form remains valid for legacy callers.
+        """
         converted = cls(attention=module.attention)
         converted.attention_backend = module.attention_backend
         converted.train(module.training)
+        object.__setattr__(converted, "_reference", module)
+        if geometry is not None:
+            converted.grad_lost = geometry.get("grad_lost", converted.grad_lost)
+            converted.output_stride = geometry.get("output_stride", converted.output_stride)
         return converted
 
     def to_reference(self) -> NeighborhoodAttention2D:
-        converted = NeighborhoodAttention2D(attention=self.attention)
+        """Restore the original wrapper and shared backend when available."""
+        converted = getattr(self, "_reference", None)
+        if converted is None:
+            converted = NeighborhoodAttention2D(attention=self.attention)
+        converted.attention = self.attention
         converted.attention_backend = self.attention_backend
         converted.train(self.training)
         return converted
+
+    def begin_image(self, plan):
+        """Start a new image with no prior query cursor or tile location."""
+        self.reset()
+
+    def end_image(self, plan):
+        """Clear image-local query state after all passes complete."""
+        self.reset()
+
+    def begin_pass(self, plan, phase):
+        """Start each traversal with an empty query cursor."""
+        self.reset()
+
+    def begin_tile(self, context):
+        """Snapshot input-image coordinates for this tile's replay."""
+        box = context.input_box
+        self.input_loc = Box(box.y, box.height, box.x, box.width, box.sides)
+
+    def end_tile(self, context):
+        """Drop the current tile location without changing saved snapshots."""
+        self.input_loc = None
 
     def reset(self):
         self.seen_indices = Box(0, 0, 0, 0, None)
@@ -213,4 +250,3 @@ __all__ = [
     "StreamingNeighborhoodAttention",
     "StreamingNeighborhoodAttention2D",
 ]
-
