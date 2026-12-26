@@ -19,6 +19,8 @@ See [manual checks](../MANUAL_CHECKS.md) for the strict CUDA smoke and distribut
 
 T02 added `tests/equivalence/test_reference.py`, covering shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. T07 added `tests/preparation/test_registry.py`, covering isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. These concurrent additions are integrated on `refactor`, do not displace baseline checks, and have no runtime result asserted here. Check the actual integrated revision before relying on their paths.
 
+The specialized layer contract can be checked without a model forward: `python -m pytest -ra -m cpu_safe tests/layers/test_layer_contract.py`. It checks reference conversion, parameter identity, optional callbacks and registry inference; it does not exercise engine dispatch.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

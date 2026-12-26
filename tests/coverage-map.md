@@ -20,6 +20,8 @@ T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid inp
 
 T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` covering model and call identity, grid units, dependency direction, legacy import identity, duplicate names, live metadata and snapshots. No original checks moved.
 
+T24 adds `tests/layers/test_layer_contract.py` for round-trip identity, lifecycle opt-in and direct or decorated extension lookup. All baseline checks stay in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
