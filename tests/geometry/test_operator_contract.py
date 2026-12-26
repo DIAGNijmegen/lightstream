@@ -19,7 +19,7 @@ class ScaleGeometry(GeometryOperator):
     """Example: multiply dimensions by a call-local height-width factor."""
 
     def forward(self, context):
-        source = context.operands[0].grid
+        source = context.resolve(context.args[0]).grid
         factors = context.configuration
         return ForwardGeometry(
             replace(source, height=source.height * factors[0],
@@ -28,10 +28,11 @@ class ScaleGeometry(GeometryOperator):
         )
 
     def backward(self, context, forward, output_lost):
-        return BackwardGeometry(tuple(
-            OperandDependency(operand.binding_id, output_lost)
-            for operand in context.operands
-        ))
+        assert context.configuration == (1, 1)
+        values = context.args + tuple(value for _, value in context.kwargs)
+        resolved = (context.resolve(value) for value in values)
+        ids = dict.fromkeys(item.binding_id for item in resolved if item is not None)
+        return BackwardGeometry(tuple(OperandDependency(key, output_lost) for key in ids))
 
     def output_size(self, input_sizes, metadata):
         height, width = input_sizes[0]
@@ -61,11 +62,11 @@ def test_scalar_and_two_spatial_operands_route_dependencies():
     provider = ScaleGeometry()
     x, y = SpatialOperand("x", grid()), SpatialOperand("y", grid())
     scalar = OperatorContext("add", "add_1", (Operand("x"), 3), (), (x,), (1, 1))
-    pair = OperatorContext("add", "add_2", (Operand("x"),),
-                           (("other", Operand("y")),), (x, y), (1, 1))
+    pair = OperatorContext("add", "add_2", (Operand("x"), Operand("x")),
+                           (("other", Operand("y")), ("again", Operand("x"))), (x, y), (1, 1))
     lost = Lost(1, 2, 3, 4)
     assert scalar.args[1] == 3
-    assert pair.kwargs == (("other", Operand("y")),)
+    assert pair.kwargs == (("other", Operand("y")), ("again", Operand("x")))
     assert provider.backward(scalar, provider.forward(scalar), lost).dependencies == (
         OperandDependency("x", lost),
     )
@@ -75,6 +76,9 @@ def test_scalar_and_two_spatial_operands_route_dependencies():
 
 
 def test_actionable_error_names_call_assumption_and_remedy():
-    with pytest.raises(UnsupportedGeometryError, match="alignment") as error:
-        raise UnsupportedGeometryError("add", "add_2", "alignment differs", "align input grids")
-    assert all(part in str(error.value) for part in ("add", "add_2", "alignment differs", "align input grids"))
+    context = OperatorContext("add", "add_2", (Operand("missing"),), (), ())
+    with pytest.raises(UnsupportedGeometryError) as error:
+        ScaleGeometry().forward(context)
+    assert all(part in str(error.value) for part in (
+        "add", "add_2", "exactly one spatial binding", "supply a unique binding",
+    ))

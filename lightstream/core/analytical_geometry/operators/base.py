@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lightstream.core.geometry import Lost
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.spatial import Spatial
 
 
@@ -45,13 +46,26 @@ class OperatorContext:
     operands: tuple[SpatialOperand, ...]
     configuration: Any = None
 
+    def resolve(self, value: Any) -> SpatialOperand | None:
+        """Resolve an operand reference; constants have no spatial binding."""
+        if not isinstance(value, Operand):
+            return None
+        matches = tuple(item for item in self.operands if item.binding_id == value.binding_id)
+        if len(matches) != 1:
+            raise UnsupportedGeometryError(
+                self.target, self.call_id,
+                f"operand {value.binding_id!r} must have exactly one spatial binding",
+                "supply a unique binding for each spatial operand",
+            )
+        return matches[0]
+
 
 @dataclass(frozen=True)
 class ForwardGeometry:
     """Output grid, local size metadata and input-pixel alignment requirements.
 
     Grid borders are positions on that grid. Alignment is a height-width pair
-    in input pixels. Metadata must be serializable data suitable for a cache;
+    in input pixels. Metadata uses T06 data values: None, bool, int, float, str, or nested tuples of those values;
     the provider interprets it when evaluating output_size after preparation.
     """
 
