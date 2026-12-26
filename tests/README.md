@@ -62,6 +62,8 @@ See [pooling windows](../MANUAL_CHECKS.md#pooling-windows) for default pool stri
 
 See [symbolic call binding](../MANUAL_CHECKS.md#symbolic-call-binding) for opaque roots, shared calls and masked reducer groups.
 
+See [attention conversion](../MANUAL_CHECKS.md#attention-conversion) for projection aliases and per-image query reset.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
