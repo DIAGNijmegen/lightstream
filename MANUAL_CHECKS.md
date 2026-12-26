@@ -102,15 +102,17 @@ python -m pytest -ra -v tests/engine/test_shared_outputs.py::test_nested_output_
 
 Expect two more passing cases. These checks do not establish numerical equivalence or validate T02's model reference helper.
 
-### Tile planning without a model
+### Planning and model geometry without a forward pass
 
 From the same checkout, check the last row and column of a shifted grid and the common step across heads.
 
 ```sh
-python -m pytest -ra -v tests/engine/test_live_planning_data.py
+python -m pytest -ra -v tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
 ```
 
-Expect four passes. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+Expect 11 passes across the two files. Four cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+
+Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
 
 ## 3. CUDA engine check
 
