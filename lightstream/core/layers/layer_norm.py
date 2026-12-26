@@ -160,6 +160,21 @@ class StreamingChannelLayerNorm(nn.Module):
             raise ValueError("channel normalization requires normalized_shape equal to num_channels")
         mod = cls(module.num_channels, norm.eps, norm.elementwise_affine)
         mod.norm = norm
+        # Share hook registries so existing removable handles remain valid.
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs",
+                     "_forward_hooks_always_called", "_forward_pre_hooks",
+                     "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks",
+                     "_state_dict_pre_hooks", "_load_state_dict_pre_hooks",
+                     "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(mod, name, getattr(module, name))
+        mod._buffers = module._buffers.copy()
+        mod._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name, parameter in module._parameters.items():
+            mod._parameters[name] = parameter
+        for name, child in module._modules.items():
+            mod._modules[name] = child
         mod.training = module.training
         object.__setattr__(mod, "_reference_module", module)
         return mod
@@ -173,6 +188,10 @@ class StreamingChannelLayerNorm(nn.Module):
         module.num_channels = self.num_channels
         module.eps = self.eps
         module.elementwise_affine = self.elementwise_affine
+        module._buffers = self._buffers.copy()
+        module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        module._parameters = self._parameters.copy()
+        module._modules = self._modules.copy()
         module.training = self.training
         return module
     @classmethod
