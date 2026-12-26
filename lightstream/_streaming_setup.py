@@ -53,9 +53,15 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
                 raise ValueError("retired measured cache is invalid in cache-only mode")
             supplied = "retired-measured-schema"
         elif supplied_cache is not None:
-            encoded = json.dumps(_encode_data(supplied_cache), ensure_ascii=True,
-                                 allow_nan=False, separators=(",", ":"))
-            supplied = "analytical:" + sha256(encoded.encode("ascii")).hexdigest()
+            try:
+                encoded = json.dumps(_encode_data(supplied_cache), ensure_ascii=True,
+                                     allow_nan=False, separators=(",", ":"))
+            except (ValueError, TypeError, OverflowError, RecursionError):
+                if strict:
+                    raise ValueError("invalid supplied cache in cache-only mode") from None
+                supplied = "invalid-supplied-cache"
+            else:
+                supplied = "analytical:" + sha256(encoded.encode("ascii")).hexdigest()
         else:
             supplied = None
         descriptor = (strict, source, tile_size, path, supplied)
@@ -353,6 +359,8 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                              include_subclasses=rule.include_subclasses,
                              streaming_layer=rule.streaming_layer, replace=True)
     cache_only = options.pop("cache_only", cache_only)
+    if type(cache_only) is not bool:
+        raise ValueError("cache_only must be a bool")
     before = tuple(options.pop("before_streaming_init_callbacks", ()) or ())
     after = tuple(options.pop("after_streaming_init_callbacks", ()) or ())
     allowed = {"verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
@@ -365,6 +373,10 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                 "statistics_on_cpu": True, "normalize_on_gpu": True,
                 "mean": None, "std": None}
     defaults.update(options)
+    if not defaults["statistics_on_cpu"]:
+        tensors = tuple(model.parameters()) + tuple(model.buffers())
+        if tensors and any(value.device.type != "cuda" for value in tensors):
+            raise ValueError("statistics_on_cpu=False requires a CUDA-placed model; move it to CUDA before preparation")
     tile = (tile_size, tile_size)
     trace = trace_calls(model, registry)
     calls = bind_calls(trace)

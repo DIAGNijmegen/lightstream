@@ -132,6 +132,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         # Both routes call nn.Module.__init__ in _initialize_runtime. The
         # measured constructor also owns cache loading and probe selection.
         engine = cls.__new__(cls)
+        engine._analytical_reference = model
         engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
         configure_analytical(engine, trace, bound, cache)
         return engine
@@ -231,16 +232,22 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             from lightstream.core.analytical_geometry.cache import decode_analytical_cache
 
             transaction = self._analytical_installation
-            if transaction is None or any(
-                    parent._modules.get(name) is not replacement
-                    for parent, name, _, replacement in transaction._changes):
-                raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
+            if transaction is not None:
+                if (self.stream_module is not transaction.root or any(
+                        parent._modules.get(name) is not replacement
+                        for parent, name, _, replacement in transaction._changes)):
+                    raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
+            elif self.stream_module is not self._analytical_reference:
+                raise ValueError("Analytical model root changed; restore and re-prepare the model")
             bound = decode_analytical_cache(
                 state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
             )
             if state["plan"] != self.analytical_cache["plan"]:
                 raise ValueError("Analytical cache geometry differs from the installed plan")
             cache = deepcopy(state)
+            if transaction is None:
+                # install_analytical rolls back partial installation on failure.
+                self.enable()
             self.analytical_plan = bound
             self.analytical_cache = cache
             return None
