@@ -91,7 +91,7 @@ class StreamingConstructor:
         self.tile_cache = tile_cache
         self.cache_only = cache_only
         self.registry = registry
-        self._analytical_add_keep_modules = add_keep_modules
+        self._analytical_add_keep_modules = []
 
         self.before_streaming_init_callbacks = before_streaming_init_callbacks or []
         self.after_streaming_init_callbacks = after_streaming_init_callbacks or []
@@ -117,11 +117,6 @@ class StreamingConstructor:
         if add_keep_modules is not None:
             self.add_modules_to_keep(add_keep_modules)
 
-        if not self.statistics_on_cpu:
-            # Move to cuda manually if statistics are computed on gpu
-            device = torch.device("cuda")
-            self.model.to(device)
-
 
     def _print_verbose(self, *args: object, **kwargs: object) -> None:
         if self.verbose:
@@ -138,6 +133,7 @@ class StreamingConstructor:
         """
 
         self.keep_modules.extend(module_list)
+        self._analytical_add_keep_modules.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
         """Prepare streaming and restore the caller's model if setup fails."""
@@ -148,7 +144,7 @@ class StreamingConstructor:
             "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
             "before_streaming_init_callbacks", "after_streaming_init_callbacks", "cache_only",
         )}
-        if self._analytical_add_keep_modules is not None:
+        if self._analytical_add_keep_modules:
             options["add_keep_modules"] = self._analytical_add_keep_modules
         return prepare(self.model, self.tile_size, None, self.tile_cache, options,
                        registry=self.registry)
@@ -162,7 +158,7 @@ class StreamingConstructor:
             "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
             "before_streaming_init_callbacks", "after_streaming_init_callbacks",
         )}
-        if self._analytical_add_keep_modules is not None:
+        if self._analytical_add_keep_modules:
             options["add_keep_modules"] = self._analytical_add_keep_modules
         return _prepare_analytical(self.model, self.tile_size, cache_path,
                                    self.tile_cache, registry=self.registry,

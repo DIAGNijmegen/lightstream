@@ -22,7 +22,13 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     entry = None
     capture_failure = None
     try:
-        entry = _capture_callback_state(model)
+        callbacks = (constructor_options.get("before_streaming_init_callbacks") or
+                     constructor_options.get("after_streaming_init_callbacks"))
+        if rank == 0 and callbacks:
+            entry = (True, _capture_callback_state(model))
+        else:
+            from lightstream.core.engine.preparation import _paths, _snapshot
+            entry = (False, _snapshot(_paths(model)))
     except Exception as error:
         capture_failure = f"Rank {rank} snapshot: {type(error).__name__}: {error}"
     capture_failures = [None] * torch.distributed.get_world_size()
@@ -75,7 +81,11 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         except Exception as error:
             rollback_messages.append(f"Rank {rank} installation rollback: {type(error).__name__}: {error}")
         try:
-            _restore_callback_state(entry)
+            if entry[0]:
+                _restore_callback_state(entry[1])
+            else:
+                from lightstream.core.engine.preparation import _recover
+                _recover(entry[1])
         except Exception as error:
             rollback_messages.append(f"Rank {rank} state rollback: {type(error).__name__}: {error}")
         rollback = "; ".join(rollback_messages) if rollback_messages else None
@@ -280,6 +290,18 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         raise ValueError("tile_size must be a positive integer")
     registry = production_registry() if registry is None else registry
     options = dict(constructor_options or {})
+    keep = options.pop("add_keep_modules", ()) or ()
+    if keep:
+        registry = registry.copy()
+        for target in keep:
+            if not isinstance(target, type) or not issubclass(target, torch.nn.Module):
+                raise TypeError("add_keep_modules entries must be module types")
+            rule = registry.resolve_module(target)
+            if rule is None:
+                raise ValueError(f"{target.__module__}.{target.__qualname__}: register geometry in the registry before using add_keep_modules")
+            registry._insert("module", (target,), rule.geometry, leaf=True,
+                             include_subclasses=rule.include_subclasses,
+                             streaming_layer=rule.streaming_layer, replace=True)
     cache_only = options.pop("cache_only", cache_only)
     before = tuple(options.pop("before_streaming_init_callbacks", ()) or ())
     after = tuple(options.pop("after_streaming_init_callbacks", ()) or ())

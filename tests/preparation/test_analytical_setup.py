@@ -162,8 +162,10 @@ def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
-    with pytest.raises(ValueError, match="add_keep_modules"):
-        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
+    class Unregistered(nn.Module):
+        pass
+    with pytest.raises(ValueError, match="Unregistered.*register geometry"):
+        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": [Unregistered]})
 
 
 def test_public_and_constructor_private_registry_delegate(monkeypatch):
@@ -297,3 +299,30 @@ def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail
     assert parameter.grad is gradient
     assert parameter.untyped_storage().data_ptr() == storage
     assert gradient.untyped_storage().data_ptr() == gradient_storage
+
+
+def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
+    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.defaults import production_registry
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+
+    registry = production_registry()
+    provider = PointwiseGeometry()
+    registry.register_module(nn.Identity, geometry=provider, leaf=False, replace=True)
+    model = SymbolicOnly()
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected device move")
+    monkeypatch.setattr(model, "to", forbidden)
+    captured = []
+    class Engine:
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, cache, **options):
+        captured.append(trace.calls[0].registration)
+        return Engine()
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
+    constructor = StreamingConstructor(model, 4, statistics_on_cpu=False, registry=registry)
+    constructor.add_modules_to_keep([nn.Identity])
+    assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert captured[0].leaf and captured[0].geometry is provider
+    assert not registry.resolve_module(nn.Identity).leaf
