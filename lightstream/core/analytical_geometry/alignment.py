@@ -43,12 +43,17 @@ def replay_alignment(geometry, head_bounds):
         if any(limit < p for limit, p in zip(limits[-1], period)):
             raise InvalidTileError(f"{path}: no positive aligned replay step; "
                              f"available {limits[-1]} input pixels, period {tuple(period)}")
+    tile = (geometry.input_grids[0].height, geometry.input_grids[0].width) if hasattr(geometry, "input_grids") else None
+    if tile is not None:
+        limits.append(tile)
     step = tuple((min(values) // p) * p for values, p in zip(zip(*limits), period))
+    if any(value == 0 for value in step):
+        raise InvalidTileError(f"input tile {tile} has no positive aligned replay step for period {tuple(period)}")
     return tuple(period), step
 
 
 def minimum_rectangular_tile(evaluate, upper, period):
-    """Find a componentwise minimum valid aligned tile within a finite bound.
+    """Find a componentwise minimum valid tile within a finite bound.
 
     ``evaluate`` returns False only for a tile too small for replay. Structural
     and provider errors must propagate to the caller.
@@ -60,18 +65,18 @@ def minimum_rectangular_tile(evaluate, upper, period):
         if len(pair) != 2 or any(type(x) is not int or x <= 0 for x in pair):
             raise ValueError(f"{name} must be a positive height-width pair")
     minimum = None
-    for height in range(period[0], upper[0] + 1, period[0]):
-        for width in range(period[1], upper[1] + 1, period[1]):
+    for height in range(1, upper[0] + 1):
+        for width in range(1, upper[1] + 1):
             if evaluate((height, width)):
                 if minimum is None:
                     minimum = (height, width)
-                    if width == period[1]:
+                    if width == 1:
                         return minimum
                 elif width < minimum[1]:
                     raise ValueError("valid tile sizes have incompatible rectangular minima")
                 break
     if minimum is None:
-        raise ValueError(f"no valid aligned tile within {upper} and period {period}")
+        raise ValueError(f"no valid tile within {upper} and period {period}")
     return minimum
 
 def finalize_plan(bound_plan, calls, minimum_tile_size):
@@ -116,7 +121,7 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
     ``factory(size)`` returns a bound forward plan and its resolved calls.
     It must raise InvalidTileError only for invalid tile dimensions; all
     structural and provider errors propagate. ``upper`` must be valid and
-    bounds the exhaustive candidate search in input pixels. Alignment periods
+    bounds the exhaustive candidate search over integer dimensions in input pixels. Alignment periods
     must be invariant across candidates; this is checked explicitly.
     """
     for name, pair in (("requested", requested), ("upper", upper)):
@@ -126,8 +131,6 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
     upper_bound, upper_calls = factory(upper)
     upper_plan, _ = finalize_plan(upper_bound, upper_calls, upper)
     period = upper_plan.required_input_alignment
-    if any(value % unit for value, unit in zip(upper, period)):
-        raise ValueError("upper tile must match its alignment period")
 
     def valid(size):
         try:
@@ -146,6 +149,4 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
     result, _ = finalize_plan(bound, calls, minimum)
     if result.required_input_alignment != period:
         raise ValueError("requested alignment period differs from search period")
-    if any(value % unit for value, unit in zip(requested, period)):
-        raise InvalidTileError(f"requested tile {requested} is not aligned to {period}")
     return result

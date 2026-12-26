@@ -114,3 +114,48 @@ def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
         build_bounded_plan(factory, (2, 5), (8, 12))
     with pytest.raises(ValueError, match="supplied minimum"):
         build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(4, 5))
+
+
+def test_odd_strided_tile_search_and_real_shifted_origin():
+    from lightstream.core.analytical_geometry.alignment import build_bounded_plan
+    from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
+    from lightstream.core.analytical_geometry.operators.base import Operand
+    from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
+    from lightstream.core.engine.image_tile_plan import ImageTilePlan
+    from lightstream.core.geometry import tile_grid
+    from lightstream.core.registry import OperatorRegistration
+
+    config = SimpleNamespace(kernel_size=(1, 1), stride=(2, 2), padding=(0, 0),
+                             dilation=(1, 1), padding_mode="zeros", out_channels=1)
+    registration = OperatorRegistration("module", "conv", ConvolutionGeometry())
+    calls = (ForwardCall("out", "conv", (Operand("image"),), (), ("image",),
+                         config, registration),)
+    candidates = []
+
+    def factory(size):
+        candidates.append(size)
+        geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
+                                      ("tensor",), ((0,),))
+        return bind_forward_plan(geometry, calls), calls
+
+    plan = build_bounded_plan(factory, (9, 11), (9, 11))
+    assert plan.minimum_tile_size == (2, 2)
+    assert plan.safe_step == (8, 10)
+    assert plan.required_input_alignment == (2, 2)
+    assert len(candidates) <= 9 * 11 + 2
+    rows, cols = tile_grid(24, 30, 9, 11, *plan.safe_step)
+    traversal = list(ImageTilePlan(24, 30, 9, 11, *plan.safe_step, rows, cols,
+                                   plan.required_input_alignment))
+    assert [(y, x) for y, x, _ in traversal][-1] == (16, 20)
+    assert all(y % 2 == 0 and x % 2 == 0 for y, x, _ in traversal)
+    assert traversal[-1][2].bottom and traversal[-1][2].right
+
+
+def test_search_propagates_provider_value_errors():
+    def evaluate(size):
+        if size == (2, 1):
+            raise ValueError("unsupported configuration")
+        return size == (1, 2)
+
+    with pytest.raises(ValueError, match="unsupported configuration"):
+        minimum_rectangular_tile(evaluate, (3, 3), (2, 2))
