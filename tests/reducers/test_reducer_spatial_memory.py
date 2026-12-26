@@ -1,5 +1,6 @@
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
 """Regression checks for tile ownership without full-slide coverage storage."""
+
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 
 import torch
 import pytest
@@ -7,7 +8,7 @@ from torch import nn
 
 from lightstream.core.reducers import MeanReducer, SumReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN, TiledForwardState
+from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.scnn.utils import Box
 from lightstream.core.layers.streamingneighborhoodattention import StreamingNeighborhoodAttention2D
 

@@ -28,6 +28,7 @@ class TiledForwardState:
     result_device: torch.device | None = None
     tiles: list = field(default_factory=list)
     reducer_states: dict = field(default_factory=dict)
+    dense_claimed_boxes: dict = field(default_factory=dict)
     active_reducer_mask: torch.Tensor | None = None
     active_reducer_mask_image: torch.Tensor | None = None
     active_source_image: torch.Tensor | None = None

@@ -103,3 +103,13 @@ def test_dense_shifted_edge_keeps_first_owner():
         [3, 3, 3, 3, 4, 4, 4],
     ])
     assert torch.equal(outputs[0][0, 0], expected)
+
+
+def test_release_clears_dense_ownership():
+    from lightstream.core.engine.tiled_forward import TiledForwardMixin
+
+    owner = TiledForwardMixin()
+    owner._forward_state = TiledForwardState()
+    owner._forward_state.dense_claimed_boxes[0] = [(0, 3, 0, 4)]
+    owner.release_slide_state()
+    assert owner._forward_state.dense_claimed_boxes == {}
