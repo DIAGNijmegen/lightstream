@@ -15,10 +15,7 @@ Stephan owns all test execution and collection. The baseline has no verified saf
 
 See the integrated [manual checks](../MANUAL_CHECKS.md) for owner selections and expected outcomes. For Stephan, the explicitly CUDA-only real NATTEN smoke can be selected in a compatible NATTEN environment from the repository root:
 
-```powershell
-$env:LIGHTSTREAM_REQUIRE_NATTEN = '1'
-python -m pytest -ra -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
-```
+Use the strict NATTEN command in the manual checks guide, adding `-m natten` to its exact test ID.
 
 This selection requires CUDA and real NATTEN, verifies that the backend executes on CUDA, and compares tiled and direct outputs, input and parameter gradients, and one SGD step. Missing prerequisites are errors when `LIGHTSTREAM_REQUIRE_NATTEN=1`. It does not cover the separate two-worker Gloo failure handshakes. A safe GPU-only selector for the broader baseline model suite remains to be established by T03 and T40; do not infer coverage from this smoke test.
 
@@ -38,10 +35,10 @@ remaining checks without deleting their assertions.
 
 ```sh
 python -m pip install -e '.[test]'
-python -m pytest -ra tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
+python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference
 ```
 
-Expect 24 passed cases (and deselection of other cases in the named files). Explicit `-m cuda` and `-m natten` replace the default
+Expect 30 passed cases (and deselection of other cases in the named files). Explicit `-m cuda` and `-m natten` replace the default
 marker expression. They identify only the CUDA replay precision case (two
 parameters, bfloat16 may skip) and the real NATTEN smoke (one case). An
 explicit CUDA allocation and the preflight in `MANUAL_CHECKS.md` are required.

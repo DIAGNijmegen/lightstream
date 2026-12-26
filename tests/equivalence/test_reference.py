@@ -37,6 +37,7 @@ def test_shifted_residual_matches_native():
         assert_equivalent(reference, actual, rtol=1e-9, atol=1e-11, tile_shape=tile_shape)
 
 
+@pytest.mark.cpu_safe
 def test_diagnostics_detect_perturbation_and_preflight():
     tensor = torch.ones(1, 2, dtype=torch.float64)
     reference = Result((tensor.clone(),), tensor.clone(), {"conv.weight": tensor.clone()})
@@ -58,6 +59,7 @@ def test_diagnostics_detect_perturbation_and_preflight():
         (Result((torch.ones(1),), None, {}), "input_gradient: structure differs"),
     ],
 )
+@pytest.mark.cpu_safe
 def test_preflight_reports_structure_shape_dtype_and_missing(actual, message):
     reference = Result((torch.ones(1),), torch.ones(1), {})
     with pytest.raises(AssertionError, match=message):
@@ -74,6 +76,7 @@ def test_model_copies_preserve_parameter_ties():
     assert first.first.weight is not model.first.weight
 
 
+@pytest.mark.cpu_safe
 def test_relative_tolerance_is_scaled_by_reference():
     reference = Result(torch.tensor([1.0]), None, {})
     actual = Result(torch.tensor([1.11]), None, {})

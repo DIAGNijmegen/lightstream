@@ -185,7 +185,7 @@ def test_backward_replay_uses_autocast_only_for_low_precision(
     probe = next(
         child
         for child in streaming.stream_module.modules()
-        if isinstance(child)
+        if isinstance(child, _BackwardReplayPrecisionProbe)
     )
     probe.replay_states.clear()
     probe.record_replay = True
