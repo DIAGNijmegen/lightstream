@@ -13,6 +13,16 @@ from lightstream._tile_cache_store import TileCacheStore
 
 
 WORKER = Path(__file__).with_name("_lightning_gloo_worker.py")
+pytestmark = [
+    pytest.mark.skipif(
+        os.environ.get("LIGHTSTREAM_RUN_GLOO") != "1",
+        reason="owner-only two-rank checks require LIGHTSTREAM_RUN_GLOO=1",
+    ),
+    pytest.mark.skipif(
+        not torch.distributed.is_available() or not torch.distributed.is_gloo_available(),
+        reason="torch.distributed with Gloo is required",
+    ),
+]
 
 
 def _run_lightning_pair(stage, cache_path, result_dir, timeout=120):
@@ -109,10 +119,45 @@ def test_two_process_lightning_gloo_cache_and_failure_handshakes(tmp_path):
             failing_rank = 1 if stage in ("mismatch", "corrupt-peer", "install-1") else 0
             assert f"Rank {failing_rank}" in error, rows
             assert row["restored"], rows
-        if stage in ("install-0", "install-1", "write-failure"):
+        if stage == "install-0":
+            # A primary failure is broadcast in place of the validated plan.
+            assert [row["installs"] for row in rows] == [1, 0], rows
+        elif stage in ("install-1", "write-failure"):
             assert [row["installs"] for row in rows] == [1, 1], rows
         if stage == "mismatch":
             assert rows[1]["traces"] > 0 and rows[1]["installs"] == 0
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("stage", ["policy", "different-path", "different-source", "different-tile"])
+def test_rank_disagreement_precedes_cache_access(tmp_path, stage):
+    """Reject divergent requests on both ranks before any disk or model mutation."""
+    path = tmp_path / "geometry.json"
+    rows = _run_lightning_pair(stage, path, tmp_path)
+    for row in rows:
+        error = row["error"] or ""
+        assert "Analytical preparation failed" in error and "differ" in error.lower(), rows
+        assert "ranks [1]" in error.lower() and row["restored"], rows
+        assert row["reads"] == row["writes"] == row["installs"] == 0, rows
+        assert row["traces"] == row["propagations"] == 0, rows
+    assert not path.exists()
+    assert not (tmp_path / "peer.json").exists()
+
+
+@pytest.mark.cpu_safe
+def test_identical_stale_supplied_plan_is_repaired_on_primary_only(tmp_path):
+    """Both workers receive the fresh in-memory plan without touching the old file."""
+    path = tmp_path / "geometry.json"
+    old = _success("cold", path, generated=True)
+    previous = path.read_bytes()
+    rows = _run_lightning_pair("stale-supplied", path, tmp_path)
+    assert all(row["error"] is None for row in rows), rows
+    assert all(row["traces"] > 0 and row["installed"] and row["provider"] for row in rows), rows
+    assert [row["propagations"] > 0 for row in rows] == [True, False]
+    assert [row["installs"] for row in rows] == [1, 1]
+    assert all(row["reads"] == row["writes"] == 0 for row in rows), rows
+    assert rows[0]["cache_digest"] == rows[1]["cache_digest"] != old["digest"]
+    assert path.read_bytes() == previous
 
 
 @pytest.mark.cpu_safe

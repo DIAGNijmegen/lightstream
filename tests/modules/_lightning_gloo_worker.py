@@ -131,13 +131,14 @@ def main():
     torch.set_num_threads(1)
     predict = stage == "cuda-predict"
     counts = {"reads": 0, "writes": 0, "installs": 0, "traces": 0, "probes": 0}
-    observe(stage, rank, counts)
     source = Backbone(predict, counts)
     original = source.conv
     weight = original.weight
     # Change provider identity on both ranks to force regeneration before
     # installation failures. A divergent peer must reject the primary plan.
-    revision = 2 if stage.startswith("install-") or stage in ("stale", "write-failure") else 1
+    revision = 2 if stage.startswith("install-") or stage in (
+        "stale", "write-failure", "stale-supplied",
+    ) else 1
     if stage == "mismatch" and rank == 1:
         revision += 1
     provider = PrivateGeometry(revision)
@@ -149,10 +150,35 @@ def main():
             raise ValueError(f"injected rank-{rank} builder failure")
         return source
 
-    module = Predictor(engine_factory=lambda: prepare_streaming(
-        build, tile_size=8, tile_cache_path=path, registry=registry,
-        cache_only=stage == "strict", mean=(0, 0, 0), std=(1, 1, 1), verbose=False,
-    ))
+    def prepare_engine():
+        """Set up rank-local caller options before entering collective preparation."""
+        tile_size = 8
+        strict = stage == "strict"
+        cache_path = path
+        supplied = None
+        if stage == "stale-supplied":
+            # Supply identical stale data, independently of the setup protocol.
+            # The parent generated this fixture with provider revision one.
+            payload = [TileCacheStore(path, {}).load_analytical() if rank == 0 else None]
+            dist.broadcast_object_list(payload, src=0)
+            supplied = payload[0]
+            cache_path = None
+        elif rank == 1:
+            if stage == "policy":
+                strict = True
+            elif stage == "different-path":
+                cache_path = Path(directory, "peer.json")
+            elif stage == "different-source":
+                cache_path = None
+            elif stage == "different-tile":
+                tile_size = 10
+        observe(stage, rank, counts)
+        return prepare_streaming(
+            build, tile_size=tile_size, tile_cache_path=cache_path, tile_cache=supplied,
+            registry=registry, cache_only=strict, mean=(0, 0, 0), std=(1, 1, 1), verbose=False,
+        )
+
+    module = Predictor(engine_factory=prepare_engine)
     row = {"rank": rank, "stage": stage, "error": None, "output_shape": None}
     timeout = timedelta(seconds=45)
     try:
