@@ -18,6 +18,8 @@ These are outside the 267 baseline definitions, integrated on refactor, and do n
 
 T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid input steps, transform replay and size fallback. It uses synthetic geometry. All baseline tiling checks remain in their original files.
 
+T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` covering model and call identity, grid units, dependency direction, legacy import identity, duplicate names, live metadata and snapshots. No original checks moved.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
