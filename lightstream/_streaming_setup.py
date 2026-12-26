@@ -33,6 +33,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     descriptor = None
     preflight_error = None
     try:
+        import json
         from lightstream._tile_cache_store import _encode_data
         from pathlib import Path
 
@@ -45,7 +46,9 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         source = "path" if cache_path is not None else ("supplied" if supplied_cache is not None else "missing")
         path = str(Path(cache_path).absolute()) if cache_path is not None else None
-        supplied = _encode_data(supplied_cache) if supplied_cache is not None else None
+        supplied = (json.dumps(_encode_data(supplied_cache), ensure_ascii=True,
+                               allow_nan=False, separators=(",", ":"))
+                    if supplied_cache is not None else None)
         descriptor = (strict, source, tile_size, path, supplied)
     except Exception as error:
         preflight_error = _rank_error(rank, "cache preflight", error)
