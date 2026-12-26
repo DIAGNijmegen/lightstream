@@ -1,6 +1,6 @@
 # Interactive GPU checks for Sol (v2)
 
-Stephan owns the allocation. Only Sol may dispatch the seven fixed groups below, and only after Stephan supplies a fresh v2 handoff. Terra and reviewers never run tests. This narrow exception supersedes the manual-only default. It excludes NATTEN, CPU neural network execution, builds, installs, training, arbitrary remote commands and new allocations. Results never gate unrelated work.
+Stephan owns the allocation. Only Sol may dispatch the eight fixed groups below, and only after Stephan supplies a fresh v2 handoff. Terra and reviewers never run tests. This narrow exception supersedes the manual-only default. It excludes NATTEN, CPU neural network execution, builds, installs, training, arbitrary remote commands and new allocations. Results never gate unrelated work.
 
 ## Start or upgrade the listener
 
@@ -50,9 +50,12 @@ The [runner](interactive_gpu.py) defines exact pytest node IDs. The limits below
 | `networks` | 5 | 120 s | Residual forward and replay changes, including T30 and T32–T35 |
 | `reducers` | 5 | 120 s | Masked mean and reducer replay changes |
 | `regression` | 16 | 300 s | Shared planning or cross-cutting changes, T22/T23 and T47 |
+| `preparation` | 4 | 120 s | Separate owner-approved CUDA metadata comparison at T22. One dispatch after a fresh handoff. |
 | `full` | 36 | 600 s | T48 or a specifically requested broad check of this allowlist |
 
-Full means the complete reviewed allowlist, not the repository suite. Model cases use FP64 CUDA. CPU-safe cases only examine data and metadata. No NATTEN, compilation, performance, distributed, real production network or blanket cache coverage is implied. Keep gaps in [manual checks](../../MANUAL_CHECKS.md). A changed helper may affect multiple groups. Use the smallest relevant one or combine related milestones on a single SHA. Skip docs and other changes with no runtime impact. Do not follow a broad pass with a covered subset. Only change the allowlist with Stephan's agreement.
+`full` keeps its 36 original cases. It excludes `preparation`. The `preparation` group uses FP64 CUDA to check public structure, mask identity, payload order and spatial sizes for two model variants at tile widths 8 and 12. It runs only the four explicit parameter variants, without a CPU fallback. A skip leaves the result unverified. Restart the updated listener in the existing allocation and provide a fresh v2 handoff before sending it. The standalone group does not replace numerical equivalence checks.
+
+Model cases use FP64 CUDA. CPU-safe cases only examine data and metadata. No NATTEN, compilation, performance, distributed, real production network or blanket cache coverage is implied. Keep gaps in [manual checks](../../MANUAL_CHECKS.md). A changed helper may affect multiple groups. Use the smallest relevant one or combine related milestones on a single SHA. Skip docs and other changes with no runtime impact. Do not follow a broad pass with a covered subset. Only change the allowlist with Stephan's agreement.
 
 ## Dispatch and results
 
