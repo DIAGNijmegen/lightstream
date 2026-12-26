@@ -39,6 +39,8 @@ Never run neural networks on CPU, especially NATTEN. Avoid indirect CI
 launches. Record unrun checks and owner commands. Reviewed, integrated
 tasks unlock dependents without waiting for manual verification.
 Read planning/refactor/interactive-gpu.md to reconcile any prior results.
-Only a fresh explicit listener handoff authorizes Sol to dispatch the two
-CUDA FP64 cases. Never reuse an old allocation or run NATTEN.
+Only my fresh v2 handoff authorizes Sol to dispatch a fixed group. Reconcile
+prior SHA, group and environment results first. Never repeat a covered run.
+Continue FP64 multi-size coverage. No NATTEN, polling, repeated fixes or
+automatic retries. Preserve unresolved failures across sessions.
 ```

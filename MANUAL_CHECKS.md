@@ -4,7 +4,15 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 
 ## Which checks should I run?
 
-For optional Sol-managed FP64 smoke checks, follow [interactive GPU setup](planning/refactor/interactive-gpu.md). This requires your own running allocation and explicit handoff. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+For optional Sol-managed checks follow [interactive GPU setup and limits](planning/refactor/interactive-gpu.md). Restart the listener once for v2 and explicitly hand it to Sol. Check [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) for SHA, group and outcome before repeating any checks. The fixed groups cover small CUDA FP64 fixtures and non-model diagnostics. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+
+For manual multi-size comparisons on a configured GPU, do the section 3 preflight first. Run only if that group is missing or a new revision needs confirmation. These commands exercise the matrix separately from the listener.
+
+```sh
+python -m pytest -ra -m cuda --maxfail=3 tests/equivalence/test_tile_matrix.py
+```
+
+Expect 24 parametrized items covering 30 image and tile combinations across the three families. See [FP64 verification](tests/README.md#fp64-verification). A numerical failure remains open even when the probe suggests reduction order. Report the first failing case, exact revision and short diagnostic using section 6.
 
 | When | Section | Evidence |
 |---|---|---|
@@ -140,6 +148,22 @@ python -m pytest -ra -v -m cpu_safe tests/geometry/test_operator_contract.py
 
 Expect 3 passes and no skips. A shared scaling rule should report (20, 42) and (40, 14) for the same 10 × 14 input and retain the first result. Each spatial operand receives one request even when repeated. A scalar receives none. A broken argument binding must name the operator, call site and remedy. These controls use grid metadata without FX or a model.
 
+### Window geometry
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_window_contract.py
+```
+
+Expect three passes with metadata alone. Three padded convolutions should reduce the valid width from 32 to 30, 28 and 26. Replay should recover a border of zero on the input. A shifted origin or a one-position error on just one side indicates an alignment or rounding regression.
+
+### Pointwise geometry
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_pointwise_contract.py
+```
+
+Expect eight passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site. The fixed geometry group omits these cases.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -149,7 +173,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 66 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 87 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 

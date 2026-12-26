@@ -11,9 +11,28 @@ Tests are grouped by the part of Lightstream they exercise:
 
 The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) records planned destinations and dispositions. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
 
-Stephan owns collection and execution. Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
+Stephan owns collection and execution except for the [explicitly authorized Sol listener](../planning/refactor/interactive-gpu.md). Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
 
 See [manual checks](../MANUAL_CHECKS.md) for the strict CUDA smoke and distributed selector gap.
+
+## FP64 verification
+
+The [tile matrix](equivalence/test_tile_matrix.py) compares independent full-image and streamed CUDA models. It checks outputs, input gradients and every named parameter gradient for a convolution, a residual network and a masked mean reducer. Each image uses one native reference across tile choices. Seeds, weights, masks and upstream gradients stay fixed.
+
+| Image | Square tile width | What it exercises |
+|---|---|---|
+| 12×12, 13×15 | 12 | Single tile and just beyond it |
+| 17×19 | 12, 16 | Same image with different seams |
+| 21×21, 22×22, 23×23 | 12 | Either side of the two-tile span for the padded 3×3 convolution |
+| 24×24, 33×35 | 12, plus 16 for 33×35 | Exact double and shifted final tiles beyond double |
+
+The full matrix has 24 pytest items and 30 comparisons. For a manual run on a CUDA machine use `python -m pytest -q -m cuda tests/equivalence/test_tile_matrix.py --maxfail=3`. Sol uses only the linked listener groups. For new network fixtures choose feasible sizes around their own valid stride and crop transitions. Defer unsupported FP64 cases such as NATTEN in this workflow.
+
+These small FP64 fixtures use the reference checks' fixed absolute and relative allowances of 1e-11 and 1e-9 respectively. These are fixture-specific regression thresholds. For other models justify tolerances independently. Inspect structural failures and nonfinite values first. For numerical failures, start with the coordinate with the largest error divided by its local allowance. Compare seams, crossings, borders and interior for spatial errors. A shifted pattern or missing gradient needs investigation.
+
+For a failing convolution weight, one replay compares spatial contributions and accurately sums the computed products with `math.fsum`. Equal maps and sums with differing raw gradients support an accumulation-order explanation. A large ratio of absolute term sum to absolute total indicates cancellation. Changed operands, moved contributions or unstable replay leave the cause unresolved. Keep failures visible in every case. Never increase a tolerance automatically.
+
+The [diagnostic cases](equivalence/test_diagnostics.py) exercise error ranking, nonfinite values and equal sums with displaced contributions. The [summary cases](equivalence/test_verification_summary.py) check the listener's interpretation of synthetic reports without launching a model or contacting the cluster.
 
 ## Additions outside the baseline
 
@@ -27,6 +46,10 @@ See [callback order and cleanup](../MANUAL_CHECKS.md#callback-order-and-cleanup)
 
 The [operator cases](geometry/test_operator_contract.py) use grids, scalar constants and positional and keyword references. Two calls share one provider. Check that the first result survives a differently configured call. See [the quick guide](../MANUAL_CHECKS.md#local-operator-geometry) for the exact selection.
 
+See [window geometry](../MANUAL_CHECKS.md#window-geometry) for asymmetric windows, half-pixel centers and replay bounds.
+
+See [pointwise geometry](../MANUAL_CHECKS.md#pointwise-geometry) for activation geometry, feature counts and evaluation mode.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
@@ -39,6 +62,6 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 
 Expect 32 passes. The two data-only planning and geometry files in the guide add 11 default cases. A negative-control failure such as `model must not run` indicates that a guard allowed execution to start. Record the SHA and test ID.
 
-The `cuda` marker covers four equivalence checks, two replay precisions and one strict NATTEN smoke. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
+The focused `cuda` marker covers four equivalence checks, two replay precisions and one strict NATTEN smoke. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
 
 **Runtime unverified — owner-run.**

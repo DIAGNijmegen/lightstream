@@ -61,7 +61,9 @@ Check CI triggers and avoid indirect launches. Follow the runbook execution
 policy over older tickets. Supply safe owner commands and expected outcomes.
 Mark unrun checks as runtime unverified. My results never gate integration,
 closure or downstream work. Preserve required reviews and protections.
-Only if I separately authorize a live listener, follow
-planning/refactor/interactive-gpu.md for the two Sol-only CUDA FP64 checks.
-Do not delegate execution or run NATTEN.
+Only after my explicit v2 listener handoff, use planning/refactor/interactive-gpu.md.
+Sol alone may dispatch one relevant fixed group per checkpoint. Prefer CUDA
+FP64 comparisons across multiple tile sizes. Skip redundant work. Read compact
+results at natural checkpoints. No NATTEN, polling, automatic retries or
+tolerance relaxation. Escalate after one focused fix and rerun on a new SHA.
 ```
