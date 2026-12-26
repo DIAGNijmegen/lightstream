@@ -11,46 +11,74 @@ from lightstream.core.layers import NeighborhoodAttention2D
 from lightstream._tile_cache_store import TileCacheStore
 
 
-def prepare(model, tile_size, cache_path, supplied_cache, constructor_options):
-    """Prepare an engine, broadcasting geometry and collecting peer failures."""
-    if constructor_options.get("registry") is not None:
-        raise ValueError("explicit registry requires the inactive analytical preparation route")
+def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *, registry=None):
+    """Prepare analytically, coordinating installation and publication across ranks."""
     distributed = (torch.distributed.is_available() and torch.distributed.is_initialized()
                    and torch.distributed.get_world_size() > 1)
     if not distributed:
-        engine, _ = _prepare_primary(
-            model, tile_size, cache_path, supplied_cache, constructor_options)
-        return engine
-
+        return _prepare_analytical(model, tile_size, cache_path, supplied_cache,
+                                   registry=registry, constructor_options=constructor_options)
     rank = torch.distributed.get_rank()
-    status = [None]
+    entry = None
+    capture_failure = None
+    try:
+        entry = _capture_callback_state(model)
+    except Exception as error:
+        capture_failure = f"Rank {rank} snapshot: {type(error).__name__}: {error}"
+    capture_failures = [None] * torch.distributed.get_world_size()
+    torch.distributed.all_gather_object(capture_failures, capture_failure)
+    if any(capture_failures):
+        raise RuntimeError("Analytical preparation failed: " + "; ".join(
+            item for item in capture_failures if item))
     engine = None
+    message = [None]
     if rank == 0:
         try:
-            engine, required_names = _prepare_primary(
-                model, tile_size, cache_path, supplied_cache, constructor_options)
-            status[0] = {"ok": True, "cache": _cpu_cache(engine.get_tile_cache()),
-                         "required_names": required_names}
-        except Exception as exc:
-            status[0] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    torch.distributed.broadcast_object_list(status, src=0)
-    if not status[0]["ok"]:
-        raise RuntimeError(f"Rank 0 failed while preparing tile cache: {status[0]['error']}")
-
-    error = None
-    if rank != 0:
+            engine = _prepare_analytical(model, tile_size, cache_path, supplied_cache,
+                                        registry=registry, constructor_options=constructor_options,
+                                        _defer_publish=True)
+            message[0] = {"cache": engine.analytical_cache}
+        except Exception as error:
+            message[0] = {"error": f"{type(error).__name__}: {error}"}
+    torch.distributed.broadcast_object_list(message, src=0)
+    failure = None
+    if "error" in message[0]:
+        failure = f"Rank 0: {message[0]['error']}"
+    elif rank != 0:
         try:
-            cache = status[0]["cache"]
-            if not engine_cache.is_valid(cache, model, status[0]["required_names"]):
-                raise ValueError("Invalid broadcast tile cache; peer cannot measure geometry")
-            engine = _install(model, tile_size, cache, constructor_options, cache_only=True)
-        except Exception as exc:
-            error = f"Rank {rank}: {type(exc).__name__}: {exc}"
+            if supplied_cache is not None and supplied_cache != message[0]["cache"]:
+                raise ValueError("peer supplied cache differs from primary cache")
+            peer_options = dict(constructor_options)
+            peer_options.pop("cache_only", None)
+            engine = _prepare_analytical(model, tile_size, supplied_cache=message[0]["cache"],
+                                         registry=registry, cache_only=True,
+                                         constructor_options=peer_options)
+        except Exception as error:
+            failure = f"Rank {rank}: {type(error).__name__}: {error}"
     failures = [None] * torch.distributed.get_world_size()
-    torch.distributed.all_gather_object(failures, error)
-    failures = [failure for failure in failures if failure]
+    torch.distributed.all_gather_object(failures, failure)
+    if not any(failures) and rank == 0 and cache_path is not None and engine._analytical_cache_generated:
+        try:
+            TileCacheStore(cache_path, {}).save_analytical(engine.analytical_cache)
+        except Exception as error:
+            failure = f"Rank 0 publication: {type(error).__name__}: {error}"
+    else:
+        failure = None
+    publication = [None] * torch.distributed.get_world_size()
+    torch.distributed.all_gather_object(publication, failure)
+    failures = [item for item in failures + publication if item]
     if failures:
-        raise RuntimeError("Streaming installation failed: " + "; ".join(failures))
+        rollback = None
+        try:
+            if engine is not None:
+                engine.restore_analytical()
+            _restore_callback_state(entry)
+        except Exception as error:
+            rollback = f"Rank {rank} rollback: {type(error).__name__}: {error}"
+        rollback_errors = [None] * torch.distributed.get_world_size()
+        torch.distributed.all_gather_object(rollback_errors, rollback)
+        raise RuntimeError("Analytical preparation failed: " + "; ".join(
+            failures + [item for item in rollback_errors if item]))
     return engine
 
 
@@ -228,7 +256,7 @@ def _restore_with_note(state, error):
 
 
 def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
-                        registry=None, cache_only=False, constructor_options=None):
+                        registry=None, cache_only=False, constructor_options=None, _defer_publish=False):
     """Prepare through symbolic geometry without invoking tensor forwards.
 
     This inactive route is single-rank; public and distributed activation is
@@ -248,6 +276,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         raise ValueError("tile_size must be a positive integer")
     registry = production_registry() if registry is None else registry
     options = dict(constructor_options or {})
+    cache_only = options.pop("cache_only", cache_only)
     before = tuple(options.pop("before_streaming_init_callbacks", ()) or ())
     after = tuple(options.pop("after_streaming_init_callbacks", ()) or ())
     allowed = {"verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
@@ -315,7 +344,8 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
             raise
     try:
         engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
-        if store is not None and generated:
+        engine._analytical_cache_generated = generated
+        if store is not None and generated and not _defer_publish:
             store.save_analytical(cache)
         return engine
     except BaseException as error:

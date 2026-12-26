@@ -49,8 +49,6 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     error = None
     model = None
     try:
-        if registry is not None:
-            raise ValueError("explicit registry requires the inactive analytical preparation route")
         if tile_cache is not None and tile_cache_path is not None:
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         cache_path = Path(tile_cache_path) if tile_cache_path is not None else None
@@ -73,5 +71,5 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     elif error is not None:
         raise error
     engine = _streaming_setup.prepare(
-        model, tile_size, cache_path, tile_cache, constructor_options)
+        model, tile_size, cache_path, tile_cache, constructor_options, registry=registry)
     return engine

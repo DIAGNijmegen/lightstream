@@ -166,7 +166,7 @@ def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
         _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": []})
 
 
-def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypatch):
+def test_public_and_constructor_private_registry_delegate(monkeypatch):
     from lightstream.core.constructor import StreamingConstructor
     from lightstream.core.defaults import production_registry
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
@@ -190,10 +190,9 @@ def test_constructor_private_registry_delegate_and_measured_diagnostic(monkeypat
     constructor = StreamingConstructor(SymbolicOnly(), 4, registry=registry)
     assert isinstance(constructor._prepare_analytical(), Engine)
     assert isinstance(captured[0], CustomProvider)
-    with pytest.raises(ValueError, match="explicit registry"):
-        constructor.prepare_streaming_model()
-    with pytest.raises(ValueError, match="explicit registry"):
-        prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry)
+    assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert isinstance(prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry), Engine)
+    assert all(isinstance(provider, CustomProvider) for provider in captured)
 
 
 def test_before_callback_failure_restores_mode_registration_and_hooks():
