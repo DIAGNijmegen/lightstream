@@ -20,6 +20,12 @@ Close tasks after confirming reviewed changes landed on refactor.
 Do not merge into main, publish releases, force-push shared branches,
 bypass protections or approve T49. Stephan owns final acceptance.
 
+T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval.
+Only Stephan may approve T49.
+Keep T49 and the tracker open until his explicit decision.
+Follow the runbook review policy. Record the independent reviewer,
+findings, resolutions, SHA, targeted results or gaps and Sol approval.
+
 Read AGENTS.md, planning/refactor/plan.md, planning/refactor/test-inventory.md
 and planning/refactor/{README,tutorial,architecture,decisions,orchestration,backlog,publication}.md
 and dependencies.yaml in that directory. Follow the runbook throughout.
@@ -51,7 +57,7 @@ regression and efficient coordination rules. Alert me in chat and #373
 with the integrated SHA and smallest safe check. Continue without polling.
 Brief me at meaningful milestones and flag important findings promptly.
 Checkpoint #373 at milestones and before stopping. Escalate unresolved
-contract changes, discrepancies and required human reviews to me while
+discrepancies, architectural decisions, suspected regressions and genuine blockers to me while
 continuing independent work.
 
 Relay this to every worker and reviewer. Write tests and review code
