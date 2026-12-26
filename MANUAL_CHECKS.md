@@ -317,7 +317,7 @@ Expect 3 passes and zero skips. For the three padded convolutions, check interio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 19 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes switch at T23. The two symbolic files are outside the listener groups.
+Expect 22 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes switch at T23. The two symbolic files are outside the listener groups.
 
 ### T03 device selection
 
@@ -328,7 +328,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 319 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 322 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
