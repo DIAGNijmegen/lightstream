@@ -1,6 +1,8 @@
 """Public entry point for configuring and executing a tiled model.
 """
 
+from copy import deepcopy
+
 import torch
 
 from .model_configuration import ModelConfigurationMixin
@@ -15,7 +17,7 @@ from .model_tile_geometry import ModelTileGeometry
 
 
 class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, ModelOutputsMixin, TiledForwardMixin, TiledBackwardMixin, InputSaliencyMixin, torch.nn.Module):
-    """Run a measured model over an NCHW image in spatial tiles.
+    """Run a prepared model over an NCHW image in spatial tiles.
 
     Notes
     -----
@@ -86,13 +88,84 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             Versioned tile geometry cache. A compatible cache supplies geometry
             without probing; incompatible and absent caches trigger measurement.
         """
+        self._initialize_runtime(
+            stream_module, tile_shape, verbose=verbose, deterministic=deterministic,
+            saliency=saliency, diagnose_saliency_assembly=diagnose_saliency_assembly,
+            eps=eps, copy_to_gpu=copy_to_gpu, dtype=dtype,
+            statistics_on_cpu=statistics_on_cpu, normalize_on_gpu=normalize_on_gpu,
+            mean=mean, std=std,
+        )
+        self.geometry = ModelTileGeometry()
+        if cache_only and not tile_cache.is_valid(state_dict, stream_module):
+            raise ValueError("Invalid tile cache; cache-only engine cannot measure geometry")
+        if tile_cache.is_compatible(state_dict):
+            self.load_tile_cache(state_dict)
+        else:
+            self._configure()
+
+    @classmethod
+    def from_analytical(cls, model, tile_size, trace, bound, cache, **engine_options):
+        """Install a verified analytical plan without measuring the model.
+
+        Parameters
+        ----------
+        model : torch.nn.Module
+            Original model from the same symbolic trace used for validation.
+        tile_size : int
+            Side length of the RGB tile in input pixels.
+        trace : ResolvedTrace
+            Current module identities and public output groups.
+        bound : BoundForwardPlan
+            Finalized geometry with live size providers for this trace.
+        cache : dict
+            Validated data-only plan for subsequent preparations.
+        **engine_options
+            Runtime options accepted by the measured constructor.
+
+        Returns
+        -------
+        StreamingEngine
+            Installed engine. Call restore_analytical if publication fails.
+        """
+        from .analytical_setup import configure_analytical
+
+        # Both routes call nn.Module.__init__ in _initialize_runtime. The
+        # measured constructor also owns cache loading and probe selection.
+        engine = cls.__new__(cls)
+        engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
+        configure_analytical(engine, trace, bound, cache)
+        return engine
+
+    def _initialize_runtime(
+        self,
+        stream_module,
+        tile_shape,
+        verbose=False,
+        deterministic=False,
+        saliency=False,
+        diagnose_saliency_assembly=False,
+        eps=1e-5,
+        copy_to_gpu=True,
+        dtype=None,
+        statistics_on_cpu=False,
+        normalize_on_gpu=False,
+        mean=None,
+        std=None,
+    ):
+        """Initialize common engine options and state before either setup path."""
         super().__init__()
         self.stream_module = stream_module
         self.verbose = verbose
         self.deterministic = deterministic
         self.eps = eps
-        self.device = next(stream_module.parameters()).device
-        self.dtype = next(stream_module.parameters()).dtype
+        reference = next(stream_module.parameters(), None)
+        if reference is None:
+            reference = next(stream_module.buffers(), None)
+        self.device = reference.device if reference is not None else torch.device("cpu")
+        if reference is not None and (reference.is_floating_point() or reference.is_complex()):
+            self.dtype = reference.dtype
+        else:
+            self.dtype = torch.get_default_dtype()
         if dtype is not None:
             self.dtype = dtype
         self.tile_shape = tile_shape
@@ -112,7 +185,9 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
 
         self.should_normalize = normalize_on_gpu
 
-        self.geometry = ModelTileGeometry()
+        self.analytical_plan = None
+        self._analytical_installation = None
+        self._saliency_hook_modes = {}
         self._saved_tensors = {}
         self.debug_reducer_replay = False
         self.debug_forward_sentinel_check = False
@@ -122,22 +197,18 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self._streaming_reducers = []
         self._forward_state.reducer_head_map = {}
         self._forward_state.reducer_input_indices = {}
-        if cache_only and not tile_cache.is_valid(state_dict, stream_module):
-            raise ValueError("Invalid tile cache; cache-only engine cannot measure geometry")
-        if tile_cache.is_compatible(state_dict):
-            self.load_tile_cache(state_dict)
-        else:
-            self._configure()
 
     def get_tile_cache(self):
-        """Build a versioned cache of geometry keyed by module name.
+        """Return the cache belonging to the preparation route in use.
 
         Returns
         -------
         dict
-            Measured layer and head geometry used by compatible engine
-            instances to initialize without rerunning the setup probe.
+            Analytical engines return a copy of the validated plan data.
+            Measured engines return their versioned geometry by module name.
         """
+        if self.analytical_plan is not None:
+            return deepcopy(self.analytical_cache)
         return tile_cache.get_tile_cache(self)
 
     def load_tile_cache(self, state):
@@ -153,7 +224,42 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         ValueError
             If the cache version is incompatible.
         """
+        if self.analytical_plan is not None:
+            raise ValueError("Prepare the reference model again to validate an analytical cache")
         return tile_cache.load_tile_cache(self, state)
+
+    def _compute_full_output_sizes(self, image):
+        """Evaluate live size rules once per call in internal payload order."""
+        if self.analytical_plan is None:
+            return super()._compute_full_output_sizes(image)
+        sizes = self.analytical_plan.output_sizes(tuple(image.shape[-2:]))
+        heights, widths = zip(*sizes)
+        return list(heights), list(widths)
+
+    def _compute_internal_alignment(self):
+        """Return the common tile-origin period in input pixels."""
+        if self.analytical_plan is None:
+            return super()._compute_internal_alignment()
+        return self.analytical_plan.geometry.required_input_alignment
+
+    def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
+        """Use the step already aligned across all analytical payloads."""
+        if self.analytical_plan is None:
+            return super()._compute_valid_input_step(valid_output_heights, valid_output_widths)
+        return self.analytical_plan.geometry.safe_step
+
+    def _resolve_reducer_head_map(self, flat_outputs):
+        """Bind ordered payload slots on each new traversal, including duplicates."""
+        if self.analytical_plan is None:
+            return super()._resolve_reducer_head_map(flat_outputs)
+        state = self._forward_state
+        if state.reducer_head_map or not self._streaming_reducers:
+            return
+        groups = self.analytical_trace.head_groups
+        for group, (_, adapter, _, _) in zip(groups, self.analytical_outputs):
+            if adapter is not None:
+                state.reducer_head_map[group[0]] = adapter
+                state.reducer_input_indices[group[0]] = group
 
     def forward(self, image, result_on_cpu=False, mask=None, validate_input_alignment=False):
         """Stream one image and reconstruct the model's structured outputs.
