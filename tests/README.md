@@ -21,6 +21,10 @@ T02 added `tests/equivalence/test_reference.py`, covering shifted CUDA residual 
 
 The specialized layer contract can be checked without a model forward: `python -m pytest -ra -m cpu_safe tests/layers/test_layer_contract.py`. It checks reference conversion, parameter identity, optional callbacks and registry inference; it does not exercise engine dispatch.
 
+See [tile ownership and mask placement](../MANUAL_CHECKS.md#tile-ownership-and-mask-placement) for mask validation, equivalent grids, mixed outputs and unique shifted-edge ownership. The original reducer mask sharing case now imports the declared state directly and is retained in its original location.
+
+See [callback order and cleanup](../MANUAL_CHECKS.md#callback-order-and-cleanup) for binding callbacks once, inference order, delayed replay and cleanup after nested failures.
+
 The [operator cases](geometry/test_operator_contract.py) use grids, scalar constants and positional and keyword references. Two calls share one provider. Check that the first result survives a differently configured call. See [the quick guide](../MANUAL_CHECKS.md#local-operator-geometry) for the exact selection.
 
 ## Device selection (T03)

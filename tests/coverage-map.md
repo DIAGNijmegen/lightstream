@@ -22,6 +22,10 @@ T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` 
 
 T24 adds `tests/layers/test_layer_contract.py` for round-trip identity, lifecycle opt-in and direct or decorated extension lookup. All baseline checks stay in place.
 
+T31 adds `tests/engine/test_output_assembly_data.py` for mask validation, equivalent grids, mixed outputs and unique shifted-edge ownership. The original reducer mask sharing case now imports the declared state directly and is retained in its original location. No original assertion was displaced.
+
+T30 adds `tests/engine/test_lifecycle_data.py` for binding callbacks once, inference order, delayed replay and cleanup after nested failures. No original assertion was displaced.
+
 T08 adds `tests/geometry/test_operator_contract.py` for per-call size metadata, scalar and keyword operand resolution, repeated references and actionable binding errors. All baseline checks stay in place.
 
 ## Known displaced checks

@@ -266,8 +266,8 @@ class TiledBackwardMixin:
             Replay context for the current backward tile.
         """
         head_lost = self._get_tile_lost_for_sides(sides, self.geometry.tile_output_lost_all[head_idx])
-        head_tile_height = self.geometry.tile_output_shapes[head_idx][H_DIM]
-        head_tile_width = self.geometry.tile_output_shapes[head_idx][W_DIM]
+        head_tile_height = head_output.shape[H_DIM]
+        head_tile_width = head_output.shape[W_DIM]
         head_output_y, head_output_x, is_reducer_head = self._build_head_output_window(
             head_idx=head_idx,
             tile_input_y=tile_input_y,
@@ -276,6 +276,7 @@ class TiledBackwardMixin:
             output_heights=backward_ctx.output_heights,
             output_widths=backward_ctx.output_widths,
             head_grad=head_grad,
+            tile_output_shape=head_output.shape,
         )
 
         if is_reducer_head:
