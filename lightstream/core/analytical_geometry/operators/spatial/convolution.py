@@ -40,7 +40,9 @@ class ConvolutionGeometry(GeometryOperator):
         lost = output.lost
         if (output.height <= lost.top + lost.bottom or
                 output.width <= lost.left + lost.right):
-            self._error(context, "convolution has an empty valid interior")
+            self._error(context, f"convolution has an empty valid interior: input "
+                        f"{source.grid.height}x{source.grid.width} invalid {source.grid.lost}; "
+                        f"output {output.height}x{output.width} invalid {lost}")
         metadata = (kernel, stride, padding, dilation, source.grid.stride)
         return ForwardGeometry(output, metadata, output.stride)
 
@@ -64,7 +66,9 @@ class ConvolutionGeometry(GeometryOperator):
     @staticmethod
     def _source(context):
         inputs = [value for name, value in context.kwargs if name == "input"]
-        if len(inputs) > 1 or (context.args and inputs) or (not context.args and not inputs):
+        if (len(context.args) > 1 or any(name != "input" for name, _ in context.kwargs)
+                or len(inputs) > 1 or (context.args and inputs)
+                or (not context.args and not inputs)):
             ConvolutionGeometry._error(context, "supply exactly one spatial input")
         source = context.resolve(context.args[0] if context.args else inputs[0])
         if source is None or len(context.operands) != 1:
