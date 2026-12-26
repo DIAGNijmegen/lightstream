@@ -270,7 +270,18 @@ class StreamingConv2d(_ConvNd):
         layer.weight = module.weight
         layer.bias = module.bias
         layer.output_stride = torch.tensor((1, *input_stride))
-        layer.train(module.training)
+        layer._parameters = module._parameters.copy()
+        layer._buffers = module._buffers.copy()
+        layer._modules = module._modules.copy()
+        layer._non_persistent_buffers_set = module._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(module, name):
+                setattr(layer, name, getattr(module, name))
+        layer._is_full_backward_hook = module._is_full_backward_hook
+        layer.training = module.training
         object.__setattr__(layer, "_reference_module", module)
         return layer
 
@@ -281,7 +292,12 @@ class StreamingConv2d(_ConvNd):
             module = self.to_torch_conv2d()
         module.weight = self.weight
         module.bias = self.bias
-        module.train(self.training)
+        module._parameters = self._parameters.copy()
+        module._buffers = self._buffers.copy()
+        module._modules = self._modules.copy()
+        module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        module._is_full_backward_hook = self._is_full_backward_hook
+        module.training = self.training
         return module
 
     def begin_pass(self, plan, phase):

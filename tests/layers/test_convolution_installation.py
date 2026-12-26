@@ -45,8 +45,11 @@ def test_tile_location_snapshot_and_pass_reset():
     box.y = 90
     layer.begin_tile(SimpleNamespace(input_box=Box(5, 8, 6, 8, box.sides)))
     assert first.y == 1 and first.x == 2
+    layer.seen_indices = Box(4, 3, 2, 1, None)
+    layer.tile_output_box = Box(8, 7, 6, 5, None)
     layer.begin_pass(None, "backward")
     assert layer.seen_indices == Box(0, 0, 0, 0, None)
+    assert layer.tile_output_box == Box(0, 0, 0, 0, None)
     assert layer.input_loc == Box(0, 0, 0, 0, None)
     assert layer.output_stride.tolist() == [1, 2, 4]
 
@@ -94,3 +97,27 @@ def test_cuda_fp64_shared_weight_optimizer_control(height, width):
     assert a.weight is b.weight is first.weight
     torch.testing.assert_close(a.weight, reference_first.weight, atol=1e-11, rtol=1e-9)
     assert a.to_reference() is first and b.to_reference() is second
+
+
+@pytest.mark.cpu_safe
+def test_strided_frozen_reduced_precision_state_and_hooks_round_trip():
+    reference = nn.Conv2d(2, 3, 3, stride=(2, 3), padding=1).to(dtype=torch.float16)
+    reference.weight.requires_grad_(False)
+    reference.bias.grad = torch.ones_like(reference.bias)
+    gradient = reference.bias.grad
+    reference.register_buffer("temporary", torch.tensor(5), persistent=False)
+    reference.add_module("child", nn.Identity().eval())
+    handle = reference.register_full_backward_hook(lambda module, inputs, outputs: None)
+    layer = StreamingConv2d.from_reference(reference, geometry(reference, (4, 6)))
+    assert layer.stride == (2, 3) and layer.output_stride.tolist() == [1, 4, 6]
+    assert layer.weight is reference.weight and not layer.weight.requires_grad
+    assert layer.weight.dtype == torch.float16 and layer.bias.grad is gradient
+    assert layer.temporary is reference.temporary and "temporary" not in layer.state_dict()
+    assert layer.child is reference.child and not layer.child.training
+    assert layer._backward_hooks is reference._backward_hooks
+    assert layer._is_full_backward_hook is True
+    restored = layer.to_reference()
+    assert restored is reference and restored.bias.grad is gradient
+    assert not restored.child.training and restored._is_full_backward_hook is True
+    handle.remove()
+    assert not layer._backward_hooks
