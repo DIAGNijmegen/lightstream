@@ -73,27 +73,32 @@ class TileCacheStore:
             raise ValueError("analytical cache root must be a mapping")
         payload = json.dumps(_encode_data(cache), ensure_ascii=True, allow_nan=False,
                              separators=(",", ":")).encode("utf-8")
-        fd, name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(payload)
-            os.replace(name, self.path)
-        finally:
-            if os.path.exists(name):
-                os.unlink(name)
+        self._publish(lambda stream: stream.write(payload))
 
     def save(self, cache):
         """Atomically replace the cache with geometry and validation metadata."""
         cache = dict(cache)
         cache["tile_cache_metadata"] = copy.deepcopy(self.metadata)
+        self._publish(lambda stream: torch.save(cache, stream))
+
+    def _publish(self, writer):
+        """Write and close a same-directory temporary before atomic replacement."""
         fd, name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
-        os.close(fd)
         try:
-            torch.save(cache, name)
+            try:
+                stream = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with stream:
+                writer(stream)
             os.replace(name, self.path)
         finally:
-            if os.path.exists(name):
+            try:
                 os.unlink(name)
+            except FileNotFoundError:
+                pass
+
 
 
 def _reject_constant(value):
