@@ -16,11 +16,9 @@ These examples match [refactor at b8586a4](https://github.com/DIAGNijmegen/light
 
 ### What about GitHub Actions?
 
-At this revision [the workflow](.github/workflows/run_test.yaml) ignores PRs targeting `refactor` and has no manual dispatch trigger. Run checks on your machine or GPU allocation. No Actions button is needed. The workflow contains two jobs. Neither builds the distribution or the documentation.
+[The workflow](.github/workflows/run_test.yaml) excludes PRs targeting `refactor`. For other PR targets, the Python 3.12 job selects reviewed non-model cases. The real NATTEN job requires a manual dispatch with `run_natten` enabled on a compatible self-hosted GPU runner. The local commands below work independently of Actions.
 
-- The historical CPU job uses Python 3.8 and unrestricted pytest. [Lightstream requires Python 3.10+](pyproject.toml). The current suite includes CPU model tests. Avoid bare pytest, `make tests` and the full test directory.
-- The GPU job selects the entire attention test file. Some tests create model inputs on CPU even with CUDA visible. The strict NATTEN environment flag checks backend availability but does not move tensors. Section 4 covers one real CUDA case, **not the full CI suite**.
-- Only `cuda_integration` is registered at this revision. Do not assume future `cuda` or `natten` markers work yet. A marker alone does not enforce device placement.
+Avoid unrestricted selections. Some legacy tests still create models on CPU even with CUDA visible. The NATTEN environment flag checks backend availability. Section 4 also verifies CUDA placement.
 
 ## 1. Prepare a separate checkout
 
@@ -58,20 +56,28 @@ Create the environment once. Reactivate it in each new terminal. On a GPU machin
 
 ```sh
 python --version
-python -m pip install -e . pytest numpy PyYAML
+python -m pip install -e '.[test]'
 python -m pip check
 ```
 
 ## 2. Quick non-model checks
 
-These registry cases look up operator types without executing a network. The planning validator checks the handoff files and dependency graph, not model correctness or live GitHub status.
+Run the registry, structured output and marker controls on an ordinary workstation. The FX case constructs a graph from nodes without a model forward. The validator checks the handoff files and their original dependency graph.
 
 ```sh
-python -m pytest -ra -v tests/preparation/test_registry.py::test_exact_inherited_and_ambiguous tests/preparation/test_registry.py::test_copy_replacement_and_atomic_bulk tests/preparation/test_registry.py::test_decorators_and_separate_target_kinds
+python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
 python planning/refactor/validate.py
 ```
 
-Expect three passing cases and a validator summary. This is a focused selection. Do not report the entire suite as passing.
+Expect 13 passes (8 registry, 3 output and 2 selection checks) and a summary of 60 cards, 59 parent links and 78 direct dependencies. Selector tests use synthetic examples to distinguish default, CUDA and NATTEN cases. A missing test or unexpected deselection leaves that check unverified.
+
+For the independent reference, check the diagnostics only. The shifted residual and root convolution controls lack a GPU-only path.
+
+```sh
+python -m pytest -ra -m cpu_safe tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference
+```
+
+Expect six passes. A deliberate gradient error must identify its parameter and coordinate. Shape, structure, precision and missing-gradient mismatches should fail inside the helper and satisfy the negative assertions.
 
 ## 3. CUDA engine check
 
@@ -85,7 +91,7 @@ python -c "import torch, sys; print(torch.__version__, torch.version.cuda); sys.
 **Stop unless a CUDA device name is printed.** CUDA visibility alone cannot make arbitrary tests GPU-only. The selected case explicitly places its module and inputs on CUDA.
 
 ```sh
-python -m pytest -ra -v tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision
+python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_backward_replay_uses_autocast_only_for_low_precision
 ```
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
@@ -97,7 +103,7 @@ Use a separate Linux GPU environment with Git and a compatible CUDA build toolch
 ```bash
 python3.12 -m venv ../lightstream-nat-venv
 source ../lightstream-nat-venv/bin/activate
-python -m pip install -e '.[nat]' pytest numpy timm
+python -m pip install -e '.[nat,test]' timm
 python -m pip check
 ```
 
@@ -105,7 +111,7 @@ Repeat the **CUDA preflight in section 3**. Stop on failure. Then check the inst
 
 ```bash
 python -c "import natten; print(natten.__version__)"
-LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 ```
 
 For an already configured PowerShell GPU environment, restore the previous flag after the run.
@@ -114,7 +120,7 @@ For an already configured PowerShell GPU environment, restore the previous flag 
 $previous = $env:LIGHTSTREAM_REQUIRE_NATTEN
 try {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = '1'
-    python -m pytest -ra -v tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+    python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 } finally {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = $previous
 }
