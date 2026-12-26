@@ -68,13 +68,17 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     torch.distributed.all_gather_object(publication, failure)
     failures = [item for item in failures + publication if item]
     if failures:
-        rollback = None
+        rollback_messages = []
         try:
             if engine is not None:
                 engine.restore_analytical()
+        except Exception as error:
+            rollback_messages.append(f"Rank {rank} installation rollback: {type(error).__name__}: {error}")
+        try:
             _restore_callback_state(entry)
         except Exception as error:
-            rollback = f"Rank {rank} rollback: {type(error).__name__}: {error}"
+            rollback_messages.append(f"Rank {rank} state rollback: {type(error).__name__}: {error}")
+        rollback = "; ".join(rollback_messages) if rollback_messages else None
         rollback_errors = [None] * torch.distributed.get_world_size()
         torch.distributed.all_gather_object(rollback_errors, rollback)
         raise RuntimeError("Analytical preparation failed: " + "; ".join(
