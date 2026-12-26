@@ -127,7 +127,7 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
         """
         converted = cls(attention=module.attention)
         converted.attention_backend = module.attention_backend
-        converted.train(module.training)
+        converted.training = module.training
         object.__setattr__(converted, "_reference", module)
         if geometry is not None:
             converted.grad_lost = geometry.get("grad_lost", converted.grad_lost)
@@ -141,7 +141,7 @@ class StreamingNeighborhoodAttention2D(NeighborhoodAttention2D):
             converted = NeighborhoodAttention2D(attention=self.attention)
         converted.attention = self.attention
         converted.attention_backend = self.attention_backend
-        converted.train(self.training)
+        converted.training = self.training
         return converted
 
     def begin_image(self, plan):

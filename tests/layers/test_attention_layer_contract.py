@@ -81,3 +81,20 @@ def test_shifted_tile_snapshots_and_second_image_clears_state():
     layer.begin_image(object())
     assert (layer.seen_indices.y, layer.seen_indices.x) == (0, 0)
     assert layer.input_loc is None
+
+
+def test_conversion_preserves_mixed_backend_modes_with_shared_alias():
+    backend = BackendStandIn()
+    reference = NeighborhoodAttention2D(attention=backend)
+    reference.train()
+    backend.proj.eval()
+    backend.qkv.eval()
+    layer = StreamingNeighborhoodAttention2D.from_reference(reference, {})
+    assert layer.training and backend.training
+    assert not backend.proj.training and not backend.qkv.training
+    assert backend.alias is backend.qkv and not backend.alias.training
+    restored = layer.to_reference()
+    assert restored is reference and restored.training
+    assert restored.attention is backend and backend.training
+    assert not backend.proj.training and not backend.qkv.training
+    assert backend.alias is backend.qkv and not backend.alias.training
