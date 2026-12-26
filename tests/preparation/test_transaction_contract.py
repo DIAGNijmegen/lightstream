@@ -1,0 +1,83 @@
+"""Model-free transaction checks; no module forward is executed."""
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+from torch import nn
+
+from lightstream.core.engine.preparation import InstallationTransaction
+from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
+
+
+pytestmark = pytest.mark.cpu_safe
+
+
+def call(name, target, layer=StreamingLayerScale):
+    return SimpleNamespace(call_id=name, target=target, kind="call_module",
+                           registration=SimpleNamespace(streaming_layer=layer))
+
+
+def trace(*calls):
+    return SimpleNamespace(calls=calls, graph=None)
+
+
+def test_aliases_parameters_optimizer_and_reinstallation():
+    model = nn.Module()
+    model.nested = nn.Module()
+    original = LayerScale((1, 2, 1, 1))
+    original.eval()
+    model.nested.first = original
+    model.second = original
+    optimizer = torch.optim.SGD(original.parameters(), lr=0.1)
+    binding = object()
+    tx = InstallationTransaction(model, trace(call("a", "nested.first")), {"a": binding})
+    assert tx.install() is model
+    assert model.nested.first is model.second
+    assert model.second.weight is original.weight is optimizer.param_groups[0]["params"][0]
+    assert not model.second.training
+    assert tx.restore() is model
+    assert model.nested.first is model.second is original
+    tx.install()
+    assert model.nested.first is model.second
+    tx.restore()
+
+
+def test_conflicting_alias_bindings_rejected_before_mutation():
+    model = nn.Module()
+    model.a = model.b = LayerScale(2)
+    original = model.a
+    tx = InstallationTransaction(model, trace(call("a", "a"), call("b", "b")),
+                                 {"a": object(), "b": object()})
+    with pytest.raises(ValueError, match="Conflicting"):
+        tx.install()
+    assert model.a is model.b is original
+
+
+def test_second_constructor_failure_preserves_registrations():
+    class Failure:
+        @classmethod
+        def from_reference(cls, module, geometry):
+            raise RuntimeError("injected second failure")
+
+    model = nn.Module()
+    model.a, model.b = LayerScale(2), LayerScale(2)
+    a, b = model.a, model.b
+    tx = InstallationTransaction(model, trace(call("a", "a"), call("b", "b", Failure)),
+                                 {"a": object(), "b": object()})
+    with pytest.raises(RuntimeError, match="injected second failure"):
+        tx.install()
+    assert model.a is a and model.b is b
+
+
+def test_synthetic_root_uses_model_identity_even_with_root_child():
+    model = LayerScale(2)
+    model.root = nn.Identity()
+    graph = nn.Module()
+    graph.root = model
+    resolved = SimpleNamespace(calls=(call("root_call", "root"),), graph=graph)
+    tx = InstallationTransaction(model, resolved, {"root_call": object()})
+    installed = tx.install()
+    assert isinstance(installed, StreamingLayerScale)
+    assert tx.restore() is model
+    assert isinstance(model.root, nn.Identity)

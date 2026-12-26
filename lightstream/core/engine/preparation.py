@@ -1,0 +1,129 @@
+"""Inactive transactional installation for resolved analytical calls.
+
+Call-local bindings are supplied by the caller; this module does not trace,
+compute geometry, or activate the public engine. Each replacement is created
+before any model registration is changed.
+"""
+
+from torch import nn
+
+
+def _paths(root):
+    """List all registered paths, including aliases, while rejecting cycles."""
+    result = []
+
+    def visit(module, path, ancestors):
+        if id(module) in ancestors:
+            raise ValueError(f"Cyclic module registration at {path or '<root>'}")
+        result.append((path, module))
+        for name, child in module._modules.items():
+            if child is not None:
+                visit(child, f"{path}.{name}" if path else name, ancestors | {id(module)})
+
+    visit(root, "", set())
+    return result
+
+
+def _parent(root, path):
+    parts = path.split(".")
+    parent = root
+    for part in parts[:-1]:
+        parent = parent._modules[part]
+    return parent, parts[-1]
+
+
+class InstallationTransaction:
+    """Install resolved specialized layers atomically and restore them later.
+
+    ``bindings`` maps call IDs to the exact geometry objects expected by each
+    layer. Shared registrations require the same layer and binding object;
+    equality of arbitrary geometry objects is not assumed to be safe. A
+    synthetic opaque-root call named ``root`` resolves to the model itself.
+    Callers must use the root returned by each operation.
+    """
+
+    def __init__(self, model, trace, bindings):
+        self.original = model
+        self.trace = trace
+        self.bindings = bindings
+        self.root = model
+        self._installed = False
+        self._changes = []
+
+    def install(self):
+        """Preflight aliases, construct replacements, then commit registrations."""
+        if self._installed:
+            raise RuntimeError("layers are already installed")
+        paths = _paths(self.original)
+        by_path = dict(paths)
+        requirements = {}
+        for call in self.trace.calls:
+            layer_type = call.registration.streaming_layer
+            if call.kind != "call_module" or layer_type is None:
+                continue
+            path = call.target
+            if (path == "root" and self.trace.graph is not None
+                    and self.trace.graph.get_submodule(path) is self.original):
+                path = ""
+            if path not in by_path:
+                raise ValueError(f"Resolved module path {path!r} is not registered")
+            if call.call_id not in self.bindings:
+                raise ValueError(f"Missing installation binding for {call.call_id}")
+            module = by_path[path]
+            binding = self.bindings[call.call_id]
+            previous = requirements.get(id(module))
+            if previous is not None and (previous[1] is not layer_type or previous[2] is not binding):
+                raise ValueError(f"Conflicting installation requirements for alias at {path or '<root>'}")
+            requirements[id(module)] = (module, layer_type, binding)
+        # Installing both an ancestor and descendant would make traversal order
+        # change ownership of the descendant. Reject before constructing layers.
+        selected = {path for path, module in paths if id(module) in requirements}
+        for path in selected:
+            if any(path != other and (not other or path.startswith(other + ".")) for other in selected):
+                raise ValueError(f"Overlapping specialized module paths at {path}")
+        replacements = {}
+        for key, (module, layer_type, binding) in requirements.items():
+            replacement = layer_type.from_reference(module, binding)
+            if not isinstance(replacement, nn.Module):
+                raise TypeError("from_reference must return an nn.Module")
+            replacements[key] = replacement
+        changes = []
+        try:
+            for path, module in paths:
+                if id(module) not in replacements:
+                    continue
+                replacement = replacements[id(module)]
+                if not path:
+                    self.root = replacement
+                else:
+                    parent, name = _parent(self.original, path)
+                    changes.append((parent, name, module))
+                    parent._modules[name] = replacement
+        except BaseException:
+            for parent, name, module in reversed(changes):
+                parent._modules[name] = module
+            self.root = self.original
+            raise
+        self._changes = changes
+        self._installed = True
+        return self.root
+
+    def restore(self):
+        """Restore original registrations and retain current specialized state."""
+        if not self._installed:
+            raise RuntimeError("layers are not installed")
+        replacements = {}
+        for parent, name, original in self._changes:
+            replacement = parent._modules[name]
+            replacements[id(replacement)] = (replacement, original)
+        if self.root is not self.original:
+            replacements[id(self.root)] = (self.root, self.original)
+        for replacement, original in replacements.values():
+            if replacement.to_reference() is not original:
+                raise ValueError("to_reference must restore the original module object")
+        for parent, name, original in reversed(self._changes):
+            parent._modules[name] = original
+        self.root = self.original
+        self._changes = []
+        self._installed = False
+        return self.root
