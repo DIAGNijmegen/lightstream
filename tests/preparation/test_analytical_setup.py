@@ -326,3 +326,32 @@ def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
     assert isinstance(constructor.prepare_streaming_model(), Engine)
     assert captured[0].leaf and captured[0].geometry is provider
     assert not registry.resolve_module(nn.Identity).leaf
+
+
+def test_distributed_policy_mismatch_fails_before_preparation(monkeypatch):
+    import torch
+    from lightstream import _streaming_setup
+    distributed = torch.distributed
+    monkeypatch.setattr(distributed, "is_available", lambda: True)
+    monkeypatch.setattr(distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(distributed, "get_world_size", lambda: 2)
+    monkeypatch.setattr(distributed, "get_rank", lambda: 0)
+    def gather(output, local):
+        descriptor, error = local
+        output[:] = [local, ((True,) + descriptor[1:], error)]
+    monkeypatch.setattr(distributed, "all_gather_object", gather)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("preparation must not start")
+    monkeypatch.setattr(_streaming_setup, "_prepare_analytical", forbidden)
+    with pytest.raises(RuntimeError, match="cache policy/source/tile/path or supplied plan differs"):
+        _streaming_setup.prepare(SymbolicOnly(), 4, None, None, {"cache_only": False})
+
+
+def test_rank_failure_formatter_handles_broken_message():
+    from lightstream._streaming_setup import _rank_error
+    class BrokenError(Exception):
+        def __str__(self):
+            raise RuntimeError("broken message")
+    assert _rank_error(1, "preparation", BrokenError()) == (
+        "Rank 1 preparation: BrokenError: <message unavailable>"
+    )

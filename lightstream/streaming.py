@@ -66,7 +66,7 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
         message = None
         if error is not None:
             rank = torch.distributed.get_rank()
-            message = f"Rank {rank}: {type(error).__name__}: {error}"
+            message = _streaming_setup._rank_error(rank, "construction", error)
         torch.distributed.all_gather_object(errors, message)
         if any(errors):
             failures = "; ".join(item for item in errors if item)

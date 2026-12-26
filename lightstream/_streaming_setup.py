@@ -11,6 +11,15 @@ from lightstream.core.layers import NeighborhoodAttention2D
 from lightstream._tile_cache_store import TileCacheStore
 
 
+def _rank_error(rank, phase, error):
+    """Describe a rank failure without allowing a broken __str__ to hang peers."""
+    try:
+        detail = str(error)
+    except BaseException:
+        detail = "<message unavailable>"
+    return f"Rank {rank} {phase}: {type(error).__name__}: {detail[:512]}"
+
+
 def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *, registry=None):
     """Prepare analytically, coordinating installation and publication across ranks."""
     distributed = (torch.distributed.is_available() and torch.distributed.is_initialized()
@@ -19,6 +28,35 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         return _prepare_analytical(model, tile_size, cache_path, supplied_cache,
                                    registry=registry, constructor_options=constructor_options)
     rank = torch.distributed.get_rank()
+    # Compare caller intent before rank zero reads, generates or installs.
+    # Supplied payloads are normalized as primitive data before coordination.
+    descriptor = None
+    preflight_error = None
+    try:
+        from lightstream._tile_cache_store import _encode_data
+        from pathlib import Path
+
+        strict = constructor_options.get("cache_only", False)
+        if type(strict) is not bool:
+            raise ValueError("cache_only must be a bool")
+        if type(tile_size) is not int or tile_size <= 0:
+            raise ValueError("tile_size must be a positive integer")
+        if cache_path is not None and supplied_cache is not None:
+            raise ValueError("Pass either tile_cache or tile_cache_path, not both")
+        source = "path" if cache_path is not None else ("supplied" if supplied_cache is not None else "missing")
+        path = str(Path(cache_path).absolute()) if cache_path is not None else None
+        supplied = _encode_data(supplied_cache) if supplied_cache is not None else None
+        descriptor = (strict, source, tile_size, path, supplied)
+    except Exception as error:
+        preflight_error = _rank_error(rank, "cache preflight", error)
+    records = [None] * torch.distributed.get_world_size()
+    torch.distributed.all_gather_object(records, (descriptor, preflight_error))
+    errors = [item[1] for item in records if item[1]]
+    if errors:
+        raise RuntimeError("Analytical preparation failed: " + "; ".join(errors))
+    mismatches = [index for index, item in enumerate(records) if item[0] != records[0][0]]
+    if mismatches:
+        raise RuntimeError(f"Analytical preparation failed: cache policy/source/tile/path or supplied plan differs on ranks {mismatches}")
     entry = None
     capture_failure = None
     try:
@@ -30,7 +68,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
             from lightstream.core.engine.preparation import _paths, _snapshot
             entry = (False, _snapshot(_paths(model)))
     except Exception as error:
-        capture_failure = f"Rank {rank} snapshot: {type(error).__name__}: {error}"
+        capture_failure = _rank_error(rank, "snapshot", error)
     capture_failures = [None] * torch.distributed.get_world_size()
     torch.distributed.all_gather_object(capture_failures, capture_failure)
     if any(capture_failures):
@@ -45,29 +83,27 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
                                         _defer_publish=True)
             message[0] = {"cache": engine.analytical_cache}
         except Exception as error:
-            message[0] = {"error": f"{type(error).__name__}: {error}"}
+            message[0] = {"error": _rank_error(rank, "preparation", error)}
     torch.distributed.broadcast_object_list(message, src=0)
     failure = None
     if "error" in message[0]:
-        failure = f"Rank 0: {message[0]['error']}"
+        failure = message[0]["error"]
     elif rank != 0:
         try:
-            if supplied_cache is not None and supplied_cache != message[0]["cache"]:
-                raise ValueError("peer supplied cache differs from primary cache")
             peer_options = dict(constructor_options)
             peer_options.pop("cache_only", None)
             engine = _prepare_analytical(model, tile_size, supplied_cache=message[0]["cache"],
                                          registry=registry, cache_only=True,
                                          constructor_options=peer_options)
         except Exception as error:
-            failure = f"Rank {rank}: {type(error).__name__}: {error}"
+            failure = _rank_error(rank, "preparation", error)
     failures = [None] * torch.distributed.get_world_size()
     torch.distributed.all_gather_object(failures, failure)
     if not any(failures) and rank == 0 and cache_path is not None and engine._analytical_cache_generated:
         try:
             TileCacheStore(cache_path, {}).save_analytical(engine.analytical_cache)
         except Exception as error:
-            failure = f"Rank 0 publication: {type(error).__name__}: {error}"
+            failure = _rank_error(rank, "publication", error)
     else:
         failure = None
     publication = [None] * torch.distributed.get_world_size()
@@ -79,7 +115,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
             if engine is not None:
                 engine.restore_analytical()
         except Exception as error:
-            rollback_messages.append(f"Rank {rank} installation rollback: {type(error).__name__}: {error}")
+            rollback_messages.append(_rank_error(rank, "installation rollback", error))
         try:
             if entry[0]:
                 _restore_callback_state(entry[1])
@@ -87,7 +123,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
                 from lightstream.core.engine.preparation import _recover
                 _recover(entry[1])
         except Exception as error:
-            rollback_messages.append(f"Rank {rank} state rollback: {type(error).__name__}: {error}")
+            rollback_messages.append(_rank_error(rank, "state rollback", error))
         rollback = "; ".join(rollback_messages) if rollback_messages else None
         rollback_errors = [None] * torch.distributed.get_world_size()
         torch.distributed.all_gather_object(rollback_errors, rollback)
