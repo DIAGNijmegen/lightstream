@@ -144,7 +144,7 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
         return bind_forward_plan(geometry, calls), calls
 
     plan = build_bounded_plan(factory, (9, 11), (9, 11))
-    assert plan.minimum_tile_size == (1, 1)
+    assert plan.minimum_tile_size == (2, 2)
     assert plan.safe_step == (10, 12)
     assert plan.required_input_alignment == (2, 2)
     assert len(candidates) <= 9 * 11 + 2
@@ -154,6 +154,17 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
     assert [(y, x) for y, x, _ in traversal][-1] == (16, 20)
     assert all(y % 2 == 0 and x % 2 == 0 for y, x, _ in traversal)
     assert traversal[-1][2].bottom and traversal[-1][2].right
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    with pytest.raises(InvalidTileError, match=r"input tile \(1, 1\).*period \(2, 2\)"):
+        bound, small_calls = factory((1, 1))
+        finalize_plan(bound, small_calls, (2, 2))
+    bound, small_calls = factory((2, 2))
+    small_plan, _ = finalize_plan(bound, small_calls, (2, 2))
+    small_rows, small_cols = tile_grid(4, 4, 2, 2, *small_plan.safe_step)
+    small_tiles = list(ImageTilePlan(4, 4, 2, 2, *small_plan.safe_step,
+                                     small_rows, small_cols, small_plan.required_input_alignment))
+    assert (small_tiles[-1][0], small_tiles[-1][1]) == (2, 2)
 
 
 def test_search_propagates_provider_value_errors():

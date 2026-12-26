@@ -102,6 +102,12 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
             raise InvalidTileError(f"resampling tile {tile} must be divisible by {tuple(period)}")
     head_bounds, call_bounds, input_bounds = propagate_backward(bound_plan, calls)
     period, step = replay_alignment(geometry, head_bounds)
+    tile = (geometry.input_grids[0].height, geometry.input_grids[0].width)
+    if any(size < unit for size, unit in zip(tile, period)):
+        raise InvalidTileError(
+            f"input tile {tile} must be at least replay period {period} "
+            "to keep final tile origins aligned"
+        )
     by_id = {call_id: (loss, operands) for call_id, loss, operands in call_bounds}
 
     def data(lost):
