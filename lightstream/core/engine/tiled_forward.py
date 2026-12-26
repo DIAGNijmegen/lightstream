@@ -41,6 +41,7 @@ class TiledForwardMixin:
         state.active_source_image_version = None
         state.normalized_reducer_mask = None
         state.prepared_reducer_domain_masks.clear()
+        state.dense_claimed_boxes.clear()
         for reducer in self._forward_state.reducer_head_map.values():
             reducer.release_slide_state()
             reducer._last_inputs = None

@@ -21,6 +21,8 @@ T02 added `tests/equivalence/test_reference.py`, covering shifted CUDA residual 
 
 The specialized layer contract can be checked without a model forward: `python -m pytest -ra -m cpu_safe tests/layers/test_layer_contract.py`. It checks reference conversion, parameter identity, optional callbacks and registry inference; it does not exercise engine dispatch.
 
+See [tile ownership and mask placement](../MANUAL_CHECKS.md#tile-ownership-and-mask-placement) for mask validation, equivalent grids, mixed outputs and unique shifted-edge ownership. The original reducer mask sharing case now imports the declared state directly and is retained in its original location.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

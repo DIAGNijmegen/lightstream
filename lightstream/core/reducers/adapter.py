@@ -3,6 +3,7 @@
 import torch
 from torch import nn
 from dataclasses import dataclass, field
+from lightstream.core.geometry import claim_output_region
 from .base import capture_spatial_inputs
 
 
@@ -100,22 +101,7 @@ class ReducerAdapter(nn.Module):
         self.state.result_correction = None
 
     def _claim_region(self, dst_box, user_mask, claimed_boxes, device):
-        y0, y1, x0, x1 = map(int, dst_box)
-        if self.state.output_size is None or not (0 <= y0 <= y1 <= self.state.output_size[0] and 0 <= x0 <= x1 <= self.state.output_size[1]):
-            raise ValueError(f"Reducer region {dst_box} is outside output size {self.state.output_size}")
-        shape = (y1 - y0, x1 - x0)
-        if user_mask is None:
-            effective = torch.ones(shape, dtype=torch.bool, device=device)
-        else:
-            if tuple(user_mask.shape[-2:]) != shape:
-                raise ValueError("Reducer mask must match the tile's spatial dimensions")
-            effective = user_mask.to(device=device, dtype=torch.bool).clone()
-        for top, bottom, left, right in claimed_boxes:
-            iy0, iy1, ix0, ix1 = max(y0, top), min(y1, bottom), max(x0, left), min(x1, right)
-            if iy0 < iy1 and ix0 < ix1:
-                effective[..., iy0-y0:iy1-y0, ix0-x0:ix1-x0] = False
-        claimed_boxes.append((y0, y1, x0, x1))
-        return effective
+        return claim_output_region(dst_box, user_mask, claimed_boxes, self.state.output_size, device)
 
     def accumulate_stream_tile(self, trimmed_output, tile_y, tile_x, sides, dst_box, user_mask=None):
         reducer_input_tiles = self._parse_reducer_input_tiles(trimmed_output)

@@ -147,3 +147,30 @@ def head_output_window(tile_y, tile_x, stride, tile_shape, sides, output_shape):
     if sides.right:
         x = max(int(output_shape[-1]) - int(tile_shape[-1]), 0)
     return int(y), int(x)
+
+
+def claim_output_region(dst_box, user_mask, claimed_boxes, output_size, device):
+    """Claim previously unowned positions in a half-open output-pixel rectangle.
+
+    ``claimed_boxes`` is updated in traversal order even where the user mask is
+    false, so all heads use first-claim ownership independent of tissue masks.
+    The returned boolean mask lives on ``device`` and retains mask batch axes.
+    """
+    import torch
+
+    y0, y1, x0, x1 = map(int, dst_box)
+    if output_size is None or not (0 <= y0 <= y1 <= output_size[0] and 0 <= x0 <= x1 <= output_size[1]):
+        raise ValueError(f"Reducer region {dst_box} is outside output size {output_size}")
+    shape = (y1 - y0, x1 - x0)
+    if user_mask is None:
+        effective = torch.ones(shape, dtype=torch.bool, device=device)
+    else:
+        if tuple(user_mask.shape[-2:]) != shape:
+            raise ValueError("Reducer mask must match the tile's spatial dimensions")
+        effective = user_mask.to(device=device, dtype=torch.bool).clone()
+    for top, bottom, left, right in claimed_boxes:
+        iy0, iy1, ix0, ix1 = max(y0, top), min(y1, bottom), max(x0, left), min(x1, right)
+        if iy0 < iy1 and ix0 < ix1:
+            effective[..., iy0-y0:iy1-y0, ix0-x0:ix1-x0] = False
+    claimed_boxes.append((y0, y1, x0, x1))
+    return effective
