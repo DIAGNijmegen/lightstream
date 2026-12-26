@@ -165,7 +165,12 @@ class InstallationTransaction:
         leaves, _, public_paths = _flatten_output_structure(output.args[0], include_paths=True, leaf_type=Node)
         if len(leaves) != len(self.trace.head_groups):
             raise ValueError("trace output groups do not match public outputs")
+        indices = tuple(index for group in self.trace.head_groups for index in group)
+        if (len(self.trace.paths) != len(self.trace.heads) or
+                indices != tuple(range(len(self.trace.heads)))):
+            raise ValueError("trace output groups must partition heads in order")
         records = []
+        seen_adapters = set()
         for leaf, path, group in zip(leaves, public_paths, self.trace.head_groups):
             adapter = None
             if leaf.op == "call_module":
@@ -173,7 +178,18 @@ class InstallationTransaction:
                 candidate = self.root if target == "root" and self.root is not self.original else self.root.get_submodule(target)
                 if isinstance(candidate, ReducerAdapter):
                     adapter = candidate
-            records.append((path, adapter, tuple(self.trace.heads[index] for index in group),
+            expected = tuple(value.name for value in leaf.args) if adapter is not None else (leaf.name,)
+            actual = tuple(self.trace.heads[index] for index in group)
+            if expected != actual:
+                raise ValueError(f"trace payload mapping disagrees at {path}")
+            expected_paths = (path,) if len(group) == 1 else tuple(f"{path}[{i}]" for i in range(len(group)))
+            if tuple(self.trace.paths[index] for index in group) != expected_paths:
+                raise ValueError(f"trace payload paths disagree at {path}")
+            if adapter is not None:
+                if id(adapter) in seen_adapters:
+                    raise ValueError(f"reducer occurs more than once at {path}")
+                seen_adapters.add(id(adapter))
+            records.append((path, adapter, actual,
                             tuple(self.trace.paths[index] for index in group)))
         return tuple(records)
 
