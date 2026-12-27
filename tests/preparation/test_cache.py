@@ -1,6 +1,7 @@
 """Metadata-only analytical cache controls."""
 
 import pytest
+import torch
 from torch import nn
 
 from lightstream.core.analytical_geometry.cache import (
@@ -28,6 +29,74 @@ def fixture():
 
 def config(call):
     return ("static",)
+
+
+class _BufferedScale(nn.Module):
+    """Trace a scalar view of a buffer without running any numerical layers."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("fusion_weights", torch.empty(1, device="meta"))
+        self.register_buffer("_tensor_constant0", torch.empty((), device="meta"))
+        self.identity = nn.Identity()
+        self.fail = False
+
+    def forward(self, image):
+        result = self.fusion_weights[0] * self.identity(image)
+        if self.fail:
+            raise RuntimeError("failure after lifting a constant")
+        return result
+
+
+def test_lifted_buffer_preserves_model_and_strict_cache_identity():
+    """A fresh trace and a copied oracle must resolve the same constant target."""
+    from copy import deepcopy
+
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    model = _BufferedScale()
+    original_names = set(vars(model))
+    weights = model.fusion_weights
+    sentinel = model._tensor_constant0
+    trace = trace_calls(model, default_registry())
+    assert set(vars(model)) == original_names
+    assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
+    assert trace.graph.get_submodule("identity") is model.identity
+    (target,) = (node.target for node in trace.graph.graph.nodes if node.op == "get_attr")
+    assert target != "_tensor_constant0" and not hasattr(model, target)
+    assert getattr(trace.graph, target).shape == ()
+
+    _, calls = plan_resolved_trace(trace, (8, 10), 3)
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3)
+    for candidate in (model, deepcopy(model)):
+        fresh = trace_calls(candidate, default_registry())
+        bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
+        assert bound.output_sizes((11, 13)) == ((11, 13),)
+        assert not hasattr(candidate, target)
+
+    # Stable generated names must still carry the original dtype check.
+    changed = trace_calls(model.double(), default_registry())
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(cache, changed, bind_calls(changed), (8, 10), 3)
+
+
+def test_failed_symbolic_trace_releases_only_fx_constants():
+    """Release lifted tensors even when forward aborts before graph construction."""
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    model = _BufferedScale()
+    weights = model.fusion_weights
+    sentinel = model._tensor_constant0
+    original_names = set(vars(model))
+    model.fail = True
+    with pytest.raises(RuntimeError, match="failure after lifting a constant"):
+        trace_calls(model, default_registry())
+    assert set(vars(model)) == original_names
+    assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
 
 
 def test_data_round_trip_rebinds_sizes_and_rejects_stale_identity():
