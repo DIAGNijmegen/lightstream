@@ -48,6 +48,8 @@ These are outside the 267 baseline definitions, integrated on refactor, and do n
 
 T05 adds `tests/engine/test_live_planning_data.py` for edge alignment, valid input steps, transform replay and size fallback. It uses synthetic geometry. All baseline tiling checks remain in their original files.
 
+The T35 follow-up exercises `bind_image` directly with distinct height and width steps. The test crosses the helper boundary that a positional grid check missed. See [the laptop selections](../MANUAL_CHECKS.md#2-quick-non-model-checks) for the engine call and the shifted final crop.
+
 T06 adds seven data-only checks in `tests/engine/test_static_model_geometry.py` covering model and call identity, grid units, dependency direction, legacy import identity, duplicate names, live metadata and snapshots. No original checks moved.
 
 T24 adds `tests/layers/test_layer_contract.py` for round-trip identity, lifecycle opt-in and direct or decorated extension lookup. All baseline checks stay in place.
