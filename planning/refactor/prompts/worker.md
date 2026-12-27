@@ -48,6 +48,9 @@ Commit the scoped change on your assigned local branch. Do not push,
 merge, update GitHub or assign downstream tasks. Sol handles publication.
 If using a separate clone, arrange commit transfer with Sol before stopping.
 
+Notify Sol immediately if blocked or if ownership overlaps. Otherwise
+send one completion message with the final commit SHA and handoff below.
+
 Return task ID and issue number, worker, reviewer, branch, base and
 head SHAs, changed paths, behavior, test dispositions, documentation,
 static review findings, planned owner checks, expected outcomes, risks

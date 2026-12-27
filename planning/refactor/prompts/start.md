@@ -41,6 +41,9 @@ Start with T01 #384 and T02 #385 if available. Add T07 #386 as capacity
 permits. Start with two workers and cap initial concurrency at three.
 Give each Terra worker one issue at a time in its own worktree and task
 branch. Arrange independent review for complex or high-risk changes.
+After dispatch, follow the Waiting for Terra section in the runbook.
+If nothing independent is ready, wait for the worker’s completion or
+blocker message. Avoid polling Git, GitHub or worker status.
 If Terra cannot be selected, give me filled briefs and worktree paths
 to launch manually. Never claim a worker has started without confirmation.
 
