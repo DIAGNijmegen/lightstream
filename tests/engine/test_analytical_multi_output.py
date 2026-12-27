@@ -75,7 +75,10 @@ def test_analytical_mixed_stride_outputs_and_reducer(gpu, masked, height, width,
         if height > engine.tile_shape[-2]:
             assert len(engine._forward_state.tiles) > 1
 
-    compare_tiles(model, image, sizes, mask=mask, check_heads=check_heads, native_forward=model.reference)
+    compare_tiles(
+        model, image, sizes, mask=mask, check_heads=check_heads,
+        native_forward=model.reference, strict_sizes=(16,),
+    )
 
 
 class ResampledGate(nn.Module):
@@ -120,4 +123,4 @@ def test_analytical_resampled_gate_module_and_operator_match(gpu):
         assert len(engine._forward_state.tiles) > 1
         assert type(actual) is tuple and len(actual) == 3
 
-    compare_tiles(model, image, (32,), check_heads=check_gate)
+    compare_tiles(model, image, (32,), check_heads=check_gate, strict_sizes=(32,))

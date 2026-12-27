@@ -10,6 +10,7 @@ from lightstream.core.geometry import Sides
 from lightstream.core.defaults import production_registry
 from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from tests.engine.helpers import AllReducerHeadsNet, _make_streaming as _prepare_copy
+from tests.equivalence.engine_reference import compare_tiles
 from lightstream.core.reducers import FusedAttentionGeMReducer, GeMReducer, MeanReducer, NGWPReducer
 from lightstream.core.reducers import SoftmaxAttentionReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
@@ -25,7 +26,7 @@ def require_cuda():
         pytest.fail("CUDA is required for reducer integration")
 
 
-def _make_streaming(model, tile_size):
+def _fixture_registry(model):
     """Declare the fixture's scalar-only pointwise rules on a private registry."""
     registry = production_registry()
     registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True, replace=True)
@@ -34,7 +35,11 @@ def _make_streaming(model, tile_size):
         # This local rule applies solely to that fixture's scalar additions.
         registry.register_method("clamp_min", geometry=PointwiseGeometry())
         registry.register_function(operator.add, geometry=PointwiseGeometry(), replace=True)
-    return _prepare_copy(model, tile_size=tile_size, registry=registry)
+    return registry
+
+
+def _make_streaming(model, tile_size):
+    return _prepare_copy(model, tile_size=tile_size, registry=_fixture_registry(model))
 
 
 class MixedHeadsNet(nn.Module):
@@ -679,3 +684,6 @@ def test_scnn_fused_attention_gem_six_payloads_produce_one_public_head():
     assert streamed.shape == expected.shape == (1, 2, 1, 1)
     assert scnn._forward_state.reducer_input_indices == {0: tuple(range(6))}
     assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
+
+    # Every private value/logit branch must contribute to delayed replay.
+    compare_tiles(model, image, (4, 6), mask=mask, registry=_fixture_registry(model))
