@@ -5,7 +5,6 @@ import math
 import torch
 from torch import nn
 
-from lightstream.core.legacy_tile_schema import LEGACY_TILE_CACHE_VERSION as CACHE_VERSION
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import NeighborhoodAttention2D
 from .graph import InvalidTileError, UnalignedUpsampleTile, _is_spatial_merge, _POINTWISE_MODULES, _WINDOW_MODULES
@@ -62,7 +61,7 @@ def sequential_cache(trace, height, width, channels=3):
     Returns
     -------
     dict
-        Engine-compatible forward geometry and analytical backward dependency
+        Standalone analytical forward geometry and analytical backward dependency
         envelopes. Gradient contributions are accumulated by the replay engine.
     """
     previous = None
@@ -113,7 +112,7 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
     Returns
     -------
     dict
-        Engine-compatible forward and backward geometry for the requested tile.
+        Standalone analytical forward and backward geometry for the requested tile.
 
     Raises
     ------
@@ -220,7 +219,6 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
     shapes = [torch.Size((1, output.channels, output.height, output.width)) for output in outputs]
     strides = [torch.tensor([1, *output.stride]) for output in outputs]
     return {
-        "engine_cache_version": CACHE_VERSION,
         "analytical_input_dependency_lost": losses[trace.input],
         "net_stats": stats,
         "output_stride": strides[0],
