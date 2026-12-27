@@ -81,6 +81,10 @@ class _ModuleMergeGeometry:
     def _provider(context):
         return MergeGeometry(context.configuration.mode)
 
+    def tile_rule(self, call):
+        """Apply the registered binary rule using this module's configured mode."""
+        return self._provider(call).tile_rule(call)
+
     def forward(self, context):
         return self._provider(context).forward(context)
 

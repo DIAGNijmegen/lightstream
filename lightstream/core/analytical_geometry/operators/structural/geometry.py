@@ -12,6 +12,7 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
     OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.rules import merge_geometry
 
 
@@ -54,6 +55,10 @@ class MergeGeometry(GeometryOperator):
         if mode not in ("add", "multiply"):
             raise ValueError("mode must be add or multiply")
         self.mode = mode
+
+    def tile_rule(self, call):
+        """Intersect distinct spatial branches, counting a repeated input once."""
+        return TileRule.merge() if len(call.input_ids) > 1 else TileRule.identity()
 
     def forward(self, context):
         values = _binary(context)
@@ -116,6 +121,10 @@ class PermuteGeometry(GeometryOperator):
     """
 
     version = 1
+
+    def tile_rule(self, call):
+        """Keep semantic height and width when their physical positions change."""
+        return TileRule.identity()
 
     def forward(self, context):
         values = context.args + tuple(value for _, value in context.kwargs)

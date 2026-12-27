@@ -10,6 +10,7 @@ from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.rules import (
     neighborhood_attention_dependency_loss, neighborhood_attention_geometry, pair,
 )
@@ -39,6 +40,15 @@ class NeighborhoodAttentionGeometry(GeometryOperator):
             raise UnsupportedGeometryError(context.target, context.call_id,
                                            "attention requires NCHW layout",
                                            "supply an NCHW input")
+        kernel = self._kernel(context)
+        if source.height < kernel[0] or source.width < kernel[1]:
+            raise UnsupportedTileError(context.target, context.call_id,
+                                       "input grid is smaller than the neighborhood",
+                                       "increase the tile size")
+        return bindings[0], kernel
+
+    @staticmethod
+    def _kernel(context):
         config = context.configuration
         kernel = pair(config.kernel_size)
         dilation = pair(config.dilation)
@@ -51,13 +61,13 @@ class NeighborhoodAttentionGeometry(GeometryOperator):
             raise UnsupportedGeometryError(context.target, context.call_id,
                                            "attention requires positive odd kernel sizes",
                                            "use a positive odd kernel on each axis")
-        if source.height < kernel[0] or source.width < kernel[1]:
-            raise UnsupportedTileError(context.target, context.call_id,
-                                           "input grid is smaller than the neighborhood",
-                                           "increase the tile size")
-        return bindings[0], kernel
+        return tuple(kernel)
 
     version = 1
+
+    def tile_rule(self, call):
+        """Declare the odd neighborhood in query-grid positions."""
+        return TileRule.neighborhood(self._kernel(call))
 
     def forward(self, context):
         """Return unchanged dimensions and conservative valid-query borders."""
