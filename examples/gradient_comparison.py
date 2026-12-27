@@ -6,6 +6,8 @@ from time import perf_counter
 import torch
 from saliency_diagnostics import compare_saliency_candidates
 
+from lightstream.core.engine.planning import _tile_start_list
+
 
 def add_common_args(
     parser, tile_size, input_size, *, rtol=1e-4, atol=1e-6, saliency_diagnostics=True
@@ -204,6 +206,20 @@ def dummy_mask(size, device):
     return ((yy - size // 2).abs() + (xx - size // 2).abs()) <= max(8, size // 3)
 
 
+def _report_tile_plan(state, *, verbose):
+    """Compare the recorded final origin with the nominal input grid on each axis."""
+    plan = state.plan
+    step = (plan.valid_input_height, plan.valid_input_width)
+    last_y, last_x, _ = state.tiles[-1]
+    shifted = (
+        last_y != (plan.n_rows - 1) * step[0],
+        last_x != (plan.n_cols - 1) * step[1],
+    )
+    print(f"Safe tile step={step}, shifted boundary axes={shifted}")
+    if verbose:
+        print(f"Tile starts: {_tile_start_list(state.tiles)}")
+
+
 def run_comparison(
     engine,
     image,
@@ -220,17 +236,9 @@ def run_comparison(
     model = engine.stream_module
     model.zero_grad(set_to_none=True)
     output, sf = measure(image.device, lambda: engine(image, **kwargs))
-    if hasattr(engine, "_compute_valid_output_sizes"):
-        valid = engine._compute_valid_output_sizes()
-        step = engine._compute_valid_input_step(*valid)
-        shifted = tuple(
-            size % stride != 0 for size, stride in zip(image.shape[-2:], step)
-        )
-        print(f"Safe tile step={step}, shifted boundary axes={shifted}")
-        if args.verbose and getattr(engine, "_forward_state", None) is not None:
-            print(
-                f"Tile starts: {engine._tile_start_list(engine._forward_state.tiles)}"
-            )
+    state = getattr(engine, "_forward_state", None)
+    if state is not None and state.plan is not None:
+        _report_tile_plan(state, verbose=args.verbose)
     outputs = (output,) if isinstance(output, torch.Tensor) else tuple(output)
     leaves = tuple(x.detach().requires_grad_() for x in outputs)
     upstream = torch.autograd.grad(loss_fn(leaves), leaves)

@@ -39,16 +39,19 @@ def _get_tile_plan(engine, output):
     state = engine._forward_state
     plan = state.plan
     origins = tuple(state.tiles)
-    strides = engine.geometry.output_stride_per_output
     outputs, _ = _flatten_output_structure(output)
     windows = None
     if not state.reducer_head_map and all(value.ndim == 4 for value in outputs):
+        assembly = engine._assembly()
+        geometry = assembly.geometry
         windows = []
         for y, x, sides in origins:
-            for value, stride, shape, lost in zip(outputs, strides, engine.geometry.tile_output_shapes,
-                                                   engine.geometry.tile_output_lost_all):
+            for value, stride, shape, lost in zip(
+                outputs, geometry.output_stride_per_output, geometry.tile_output_shapes,
+                geometry.tile_output_lost_all,
+            ):
                 row, col = plan.head_output_window(y, x, stride, shape, sides, value.shape)
-                crop = engine._get_tile_lost_for_sides(sides, lost)
+                crop = assembly._get_tile_lost_for_sides(sides, lost)
                 windows.append((row + int(crop.top), col + int(crop.left),
                                 row + int(shape[-2]) - int(crop.bottom),
                                 col + int(shape[-1]) - int(crop.right), *map(int, stride[-2:])))

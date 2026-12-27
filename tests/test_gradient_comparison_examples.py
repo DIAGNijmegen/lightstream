@@ -8,7 +8,8 @@ import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from gradient_comparison import report_gradients, run_comparison
+from gradient_comparison import _report_tile_plan, report_gradients, run_comparison
+from tiling._comparison import _get_tile_plan
 
 
 @pytest.fixture
@@ -66,6 +67,49 @@ def test_runner_tensor_and_masked_multioutput(multiple, capsys, gpu):
     assert "1/1 compared" in text
     assert "max abs diff=0.000000e+00" in text
     assert "MISSING" not in text
+
+
+@pytest.mark.cpu_safe
+def test_comparison_plan_edges_shift_and_reduced_output(capsys):
+    """A shifted last row overlaps valid windows while the final column lands exactly."""
+    from lightstream.core.engine.assembly import OutputAssembly
+    from lightstream.core.engine.planning import bind_image
+    from lightstream.core.geometry import Lost
+
+    image = SimpleNamespace(shape=(1, 3, 13, 22))
+    plan, _, _ = bind_image(image, (1, 3, 8, 10), ([13], [22]), (6, 6), (1, 1))
+    state = SimpleNamespace(plan=plan, tiles=list(plan), reducer_head_map={})
+    geometry = SimpleNamespace(
+        output_stride_per_output=[(1, 1)],
+        tile_output_shapes=[(1, 2, 8, 10)],
+        tile_output_lost_all=[Lost(1, 2, 1, 2)],
+    )
+    assemblies = []
+
+    def assembly():
+        owner = OutputAssembly(state=state, geometry=geometry)
+        assemblies.append(owner)
+        return owner
+
+    engine = SimpleNamespace(_forward_state=state, _assembly=assembly)
+    dense = _get_tile_plan(engine, torch.empty(1, 2, 13, 22, device="meta"))
+    assert dense.grid == (2, 3)
+    assert dense.step == (6, 6)
+    assert dense.windows == (
+        (0, 0, 7, 8, 1, 1), (0, 8, 7, 14, 1, 1), (0, 14, 7, 22, 1, 1),
+        (6, 0, 13, 8, 1, 1), (6, 8, 13, 14, 1, 1), (6, 14, 13, 22, 1, 1),
+    )
+    state.reducer_head_map = {0: object()}
+    reduced = _get_tile_plan(engine, torch.empty(1, 2, 1, 1, device="meta"))
+    assert reduced.windows is None
+    assert reduced.origins == dense.origins
+    assert len(assemblies) == 1
+
+    _report_tile_plan(state, verbose=True)
+    assert capsys.readouterr().out.splitlines() == [
+        "Safe tile step=(6, 6), shifted boundary axes=(True, False)",
+        "Tile starts: [(0, 0), (0, 6), (0, 12), (5, 0), (5, 6), (5, 12)]",
+    ]
 
 
 @pytest.mark.cpu_safe
@@ -127,7 +171,7 @@ def test_real_streaming_tensor_gradients(monkeypatch, gpu):
 
 
 @pytest.mark.cuda
-def test_real_masked_multioutput_gradients(monkeypatch, gpu):
+def test_real_masked_multioutput_gradients(monkeypatch, capsys, gpu):
     import gradient_comparison as comparison
     from lightstream import prepare_streaming
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
@@ -186,6 +230,9 @@ def test_real_masked_multioutput_gradients(monkeypatch, gpu):
         args,
         mask=mask,
     )
+    report = capsys.readouterr().out
+    assert "Safe tile step=(8, 8), shifted boundary axes=(True, True)" in report
+    assert "Tile starts:" not in report
     torch.testing.assert_close(
         observed["stream"]["conv.weight"], observed["normal"]["conv.weight"]
     )
