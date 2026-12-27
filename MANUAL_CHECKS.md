@@ -349,6 +349,14 @@ python -m pytest -ra -v -m cpu_safe tests/geometry/test_local_controls.py tests/
 
 Expect 3 passes and zero skips. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
 
+Check the external sizing contract and its cache identity independently.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/extensions/test_custom_sizing.py tests/extensions/test_sizing_declaration.py -p no:cacheprovider
+```
+
+Expect three metadata passes. The two configurations require 5 by 13 and 7 by 9. A forward-only callback must name the missing rule. The private extension selection in section 3 still needs CUDA.
+
 ### Analytical setup and installation
 
 ```sh
@@ -487,7 +495,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 529 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 531 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 

@@ -608,6 +608,8 @@ G01 (#497) adds `test_tile_rule_contract.py` and `test_tile_requirements.py` und
 
 G02 (#498) adds `tests/geometry/test_registered_tile_rules.py` for local window, neighborhood, pointwise, layout, merge and interpolation declarations. These seven checks use configuration data only.
 
+G04 (#500) pairs the custom border and independent sampler with `tests/extensions/test_sizing_declaration.py`. This adds two metadata checks while preserving all five private CUDA cases.
+
 | ID | Baseline definition | Expected result or retirement reason | Disposition | Group | Current pytest node |
 | --- | --- | --- | --- | --- | --- |
 | B263 | [`test_runner_tensor_and_masked_multioutput`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L43) P | Run tensor and masked multi-output comparisons. | Retained | CUDA | `tests/test_gradient_comparison_examples.py::test_runner_tensor_and_masked_multioutput` |
