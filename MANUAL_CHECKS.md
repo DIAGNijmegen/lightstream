@@ -313,9 +313,9 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py
 ```
 
-Expect 24 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
+Expect 25 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
 
-The two indexed-buffer cases use metadata only. After a successful or failed trace, the original model must keep its own attributes and module identities. A matching fresh trace must accept the strict plan. A changed graph must still fail validation.
+The three indexed-buffer cases use metadata only. Inspect geometry before encoding on an independent copy and rebinding to the live model. After a successful or failed trace, the original model must keep its own attributes and module identities. A matching fresh trace must accept the strict plan. A changed graph must still fail validation.
 
 ### Atomic cache storage
 
@@ -465,7 +465,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 497 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 498 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -661,6 +661,8 @@ python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::te
 ```
 
 Expect one pass. The geometry inspection precedes strict preparation on another copy. Check that the plan is reused and all three outputs, input and named gradients and the optimizer step match the untiled FP64 reference. A fingerprint rejection stops the check before numerical comparison.
+
+Keep strict reuse enabled on a rejection. Record the revision and the full mismatch line, including the field and zero-based entry if present. For example, `nodes[5]` identifies the sixth FX node. Pytest's on-disk result cache is independent of the supplied analytical plan.
 
 ### Backward replay on CUDA
 

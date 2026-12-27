@@ -5,6 +5,7 @@ from torch import nn
 from torch.fx import Proxy
 
 from lightstream.core.analytical_geometry.binding import bind_calls
+from lightstream.core.analytical_geometry.cache import _fingerprint_location
 from lightstream.core.analytical_geometry.cache_fingerprint import analytical_fingerprint
 from lightstream.core.analytical_geometry.tracer import trace_calls
 from lightstream.core.defaults import default_registry
@@ -31,7 +32,12 @@ def key(model):
 def test_fingerprint_is_data_and_changes_with_stride():
     first = key(Symbolic(1))
     assert type(first) is tuple
-    assert first != key(Symbolic(2))
+
+
+    changed = key(Symbolic(2))
+    assert first != changed
+    assert _fingerprint_location(first, changed) == "registrations[0]"
+    assert _fingerprint_location((), changed) == "root"
     assert first == key(Symbolic(1))
 
 

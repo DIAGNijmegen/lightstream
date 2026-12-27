@@ -7,12 +7,13 @@ from math import prod
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.fx import GraphModule, Node, Tracer
+from torch.fx import Node
 
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
 from lightstream.core.outputs import _flatten_output_structure
 from lightstream.core.reducers import AdditiveReducer
+from .tracer import _ConstantCleanupTracer
 from .rules import (Spatial, avg_pool2d_geometry, bilinear_geometry, bilinear_scale, conv2d_geometry,
                     max_pool2d_geometry, merge_geometry, neighborhood_attention_geometry, pair)
 
@@ -81,7 +82,7 @@ class UnalignedUpsampleTile(InvalidTileError):
         )
 
 
-class _GeometryTracer(Tracer):
+class _GeometryTracer(_ConstantCleanupTracer):
     """Keep spatial module contracts visible in FX."""
 
     def is_leaf_module(self, module, module_qualified_name):
@@ -120,7 +121,7 @@ def _is_spatial_merge(graph, node, values):
 def trace_geometry(model):
     """Capture a model graph for repeated integer-only geometry evaluations."""
     tracer = _GeometryTracer()
-    return GeometryTrace(GraphModule(model, tracer.trace(model)))
+    return GeometryTrace(tracer.trace_module(model))
 
 
 class GeometryTrace:
