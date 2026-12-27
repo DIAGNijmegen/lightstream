@@ -4,7 +4,8 @@ import math
 from hashlib import sha256
 
 from lightstream.core.geometry import Lost
-from .alignment import build_bounded_plan
+from .alignment import finalize_plan
+from .requirements import derive_requirements
 from .binding import bind_calls
 from .cache_fingerprint import analytical_fingerprint
 from .forward import bind_forward_plan, build_forward_plan
@@ -14,7 +15,7 @@ from .rules import Spatial
 
 # Analytical plans contain only primitive immutable data. The digest detects
 # accidental corruption; it does not authenticate a cache from an adversary.
-ANALYTICAL_SCHEMA = 1
+ANALYTICAL_SCHEMA = 2
 
 
 def _check_data(value, active=None):
@@ -181,7 +182,8 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
     return bind_forward_plan(plan, calls)
 
 
-def encode_analytical_cache(trace, calls, tile_size, channels, configuration=None):
+def encode_analytical_cache(trace, calls, tile_size, channels, configuration=None, *,
+                            _analysis=None):
     """Derive and encode a finalized plan from the freshly resolved trace."""
     calls = tuple(calls)
     fresh_calls = bind_calls(trace)
@@ -190,13 +192,23 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
     if repr(fingerprint) != repr(analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)):
         raise ValueError("supplied calls do not match trace bindings")
 
-    def factory(size):
-        geometry = build_forward_plan(fresh_calls, trace.image, size, channels,
-                                      trace.heads, trace.paths, trace.output_spec,
-                                      trace.head_groups)
-        return bind_forward_plan(geometry, fresh_calls), fresh_calls
-
-    plan = build_bounded_plan(factory, tile_size, tile_size)
+    if _analysis is None:
+        requirements = derive_requirements(fresh_calls, trace.image, trace.heads, trace.paths,
+                                           trace.head_groups)
+    else:
+        from .analysis import GeometryAnalysis
+        from .cache_fingerprint import geometry_fingerprint
+        if (type(_analysis) is not GeometryAnalysis or _analysis._trace is not trace or
+                repr(geometry_fingerprint(trace, fresh_calls, channels)) != repr(_analysis._identity)):
+            raise ValueError("geometry changed since analysis; analyze the current model again")
+        requirements = _analysis.requirements
+    requirements.check(tile_size)
+    geometry = build_forward_plan(fresh_calls, trace.image, tile_size, channels,
+                                  trace.heads, trace.paths, trace.output_spec, trace.head_groups)
+    plan, _ = finalize_plan(bind_forward_plan(geometry, fresh_calls), fresh_calls,
+                            requirements.minimum_tile_size)
+    if plan.required_input_alignment != requirements.required_input_alignment:
+        raise ValueError("tile_rule alignment disagrees with the concrete forward geometry")
     payload = _plan_data(plan)
     try:
         _decode_plan(payload, trace, fresh_calls, tile_size, channels)
@@ -253,6 +265,15 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
     if type(cache["digest"]) is not str or cache["digest"] != _digest((ANALYTICAL_SCHEMA, expected, cache["plan"])):
         raise ValueError("analytical cache plan digest mismatch")
     try:
-        return _decode_plan(cache["plan"], trace, fresh_calls, tile_size, channels)
+        rebound = _decode_plan(cache["plan"], trace, fresh_calls, tile_size, channels)
+        # A digest alone does not prove a declared lower bound or phase.
+        # Only invert static rules on hits. No forward, backward or size callbacks.
+        minimum = derive_requirements(fresh_calls, trace.image, trace.heads, trace.paths,
+                                      trace.head_groups)
+        minimum.check(tile_size)
+        if (minimum.minimum_tile_size != rebound.geometry.minimum_tile_size or
+                minimum.required_input_alignment != rebound.geometry.required_input_alignment):
+            raise ValueError("cached minimum or alignment differs from analytical requirements")
+        return rebound
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error

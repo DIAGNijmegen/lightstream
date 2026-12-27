@@ -35,8 +35,8 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         strict = constructor_options.get("cache_only", False)
         if type(strict) is not bool:
             raise ValueError("cache_only must be a bool")
-        if type(tile_size) is not int or tile_size <= 0:
-            raise ValueError("tile_size must be a positive integer")
+        from lightstream.core.analytical_geometry.analysis import tile_pair
+        tile_pair(tile_size)
         if cache_path is not None and supplied_cache is not None:
             raise ValueError("Pass either tile_cache or tile_cache_path, not both")
         source = "path" if cache_path is not None else ("supplied" if supplied_cache is not None else "missing")
@@ -209,9 +209,8 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     if supplied_cache is not None and cache_path is not None:
         raise ValueError("Pass either tile_cache or tile_cache_path, not both")
     if _tile_shape is None:
-        if type(tile_size) is not int or tile_size <= 0:
-            raise ValueError("tile_size must be a positive integer")
-        _tile_shape = (1, 3, tile_size, tile_size)
+        from lightstream.core.analytical_geometry.analysis import tile_pair
+        _tile_shape = (1, 3, *tile_pair(tile_size))
     _, channels, height, width = _tile_shape
     tile = (height, width)
     registry = production_registry() if registry is None else registry

@@ -1,7 +1,7 @@
 """Alignment and replay bounds for inactive analytical plans.
 
 All coordinates and steps are in input pixels; grid origins use twice those
-coordinates. The caller supplies newly propagated plans for candidate sizes.
+coordinates. The caller supplies the graph constraints and one concrete grid.
 """
 
 from dataclasses import replace
@@ -51,38 +51,11 @@ def replay_alignment(geometry, head_bounds):
     return tuple(period), step
 
 
-def minimum_rectangular_tile(evaluate, upper, period):
-    """Find a componentwise minimum valid tile within a finite bound.
-
-    ``evaluate`` returns False only for a tile too small for replay. Structural
-    and provider errors must propagate to the caller.
-    Enumerating candidates avoids assuming monotonicity of custom size rules.
-    An incomparable set of valid minima is rejected rather than misreported
-    as a unique rectangle. The caller supplies a known valid upper bound.
-    """
-    for name, pair in (("upper", upper), ("period", period)):
-        if len(pair) != 2 or any(type(x) is not int or x <= 0 for x in pair):
-            raise ValueError(f"{name} must be a positive height-width pair")
-    minimum = None
-    for height in range(1, upper[0] + 1):
-        for width in range(1, upper[1] + 1):
-            if evaluate((height, width)):
-                if minimum is None:
-                    minimum = (height, width)
-                    if width == 1:
-                        return minimum
-                elif width < minimum[1]:
-                    raise ValueError("valid tile sizes have incompatible rectangular minima")
-                break
-    if minimum is None:
-        raise ValueError(f"no valid tile within {upper} and period {period}")
-    return minimum
-
 def finalize_plan(bound_plan, calls, minimum_tile_size):
     """Attach backward dependency data and replay bounds to a static plan.
 
-    ``minimum_tile_size`` is established separately by evaluating candidate
-    plans. Dependency borders are top, left, bottom, right grid positions.
+    The minimum comes from the operator rules independently of this tile.
+    Dependency borders are top, left, bottom, right grid positions.
     The returned input dependency is paired with its binding ID; neither it
     nor call metadata contains live modules or executable providers.
     """
@@ -128,14 +101,12 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
     return finished, finished.input_dependency
 
 
-def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
-    """Finalize a requested tile and derive its bounded rectangular minimum.
+def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None, requirements=None):
+    """Bind one requested rectangle using a caller's existing forward factory.
 
-    ``factory(size)`` returns a bound forward plan and its resolved calls.
-    It must raise InvalidTileError only for invalid tile dimensions; all
-    structural and provider errors propagate. ``upper`` must be valid and
-    bounds the exhaustive candidate search over integer dimensions in input pixels. Alignment periods
-    must be invariant across candidates; this is checked explicitly.
+    The upper argument remains a bound on the request. The factory need only
+    handle the requested size. A precomputed requirement can reject it before
+    binding. Otherwise the resolved graph supplies its own inverse rules.
     """
     for name, pair in (("requested", requested), ("upper", upper)):
         if (type(pair) is not tuple or len(pair) != 2 or
@@ -147,25 +118,22 @@ def build_bounded_plan(factory, requested, upper, *, minimum_tile_size=None):
         raise ValueError("minimum_tile_size must be a positive height-width pair")
     if any(size > limit for size, limit in zip(requested, upper)):
         raise ValueError(f"requested tile {requested} exceeds search upper bound {upper}")
-    upper_bound, upper_calls = factory(upper)
-    upper_plan, _ = finalize_plan(upper_bound, upper_calls, upper)
-    period = upper_plan.required_input_alignment
+    if requirements is not None:
+        requirements.check(requested)
+    bound, calls = factory(requested)
+    calls = tuple(calls)
+    if requirements is None:
+        from .requirements import derive_requirements
 
-    def valid(size):
-        try:
-            bound, calls = factory(size)
-            candidate, _ = finalize_plan(bound, calls, size)
-        except InvalidTileError:
-            return False
-        if candidate.required_input_alignment != period:
-            raise ValueError("candidate alignment period changed with tile size")
-        return True
-
-    minimum = minimum_rectangular_tile(valid, upper, period)
+        geometry = bound.geometry
+        image, heads = geometry.output_size_transforms[0]
+        requirements = derive_requirements(calls, image, heads, geometry.output_paths,
+                                           geometry.reducer_groups)
+        requirements.check(requested)
+    minimum = requirements.minimum_tile_size
     if minimum_tile_size is not None and minimum_tile_size != minimum:
         raise ValueError(f"supplied minimum {minimum_tile_size!r} does not match {minimum}")
-    bound, calls = factory(requested)
     result, _ = finalize_plan(bound, calls, minimum)
-    if result.required_input_alignment != period:
-        raise ValueError("requested alignment period differs from search period")
+    if result.required_input_alignment != requirements.required_input_alignment:
+        raise ValueError("provider tile_rule disagrees with concrete replay alignment")
     return result

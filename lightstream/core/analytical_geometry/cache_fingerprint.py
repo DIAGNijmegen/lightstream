@@ -106,6 +106,15 @@ def analytical_fingerprint(trace, calls, tile_size, channels, configuration=None
             any(type(x) is not int or x <= 0 for x in tile_size) or
             type(channels) is not int or channels <= 0):
         raise ValueError("tile_size and channels must be positive integers")
+    return _graph_identity(trace, calls, tile_size, channels, configuration)
+
+
+def geometry_fingerprint(trace, calls, channels):
+    """Fingerprint a trace before a tile is chosen, without a sentinel grid."""
+    return _graph_identity(trace, calls, None, channels, None)
+
+
+def _graph_identity(trace, calls, tile_size, channels, configuration):
     nodes = []
     for node in trace.graph.graph.nodes:
         if node.op == "get_attr":

@@ -8,11 +8,12 @@ import torch
 from torch import nn
 
 from lightstream import _streaming_setup
+from lightstream.core.analytical_geometry.analysis import analyze_geometry as analyze_geometry
 from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
 def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
-                      tile_size: int, tile_cache_path: str | Path | None = None,
+                      tile_size: int | tuple[int, int], tile_cache_path: str | Path | None = None,
                       tile_cache: dict | None = None, registry=None, **constructor_options) -> StreamingEngine:
     """Prepare a model for tiled forward and backward execution.
 
@@ -21,8 +22,8 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
     model_or_factory : torch.nn.Module or callable
         Backbone or zero-argument factory returning one. Distributed applications
         should call this after the process group is initialized.
-    tile_size : int
-        Spatial height and width of the RGB tile.
+    tile_size : int or tuple of int
+        Square extent or (height, width) of a rectangular RGB tile.
     tile_cache_path : str or pathlib.Path, optional
         Persistent cache path. No disk cache is used when omitted.
     tile_cache : dict, optional

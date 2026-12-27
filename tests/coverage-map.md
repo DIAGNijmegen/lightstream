@@ -160,6 +160,9 @@ A P beside the source link identifies baseline parametrization. Each expected re
 
 ### tests/engine/test_analytical_multi_output.py
 
+G03 (#499) pairs the former rectangle search with the test-only oracle in `tests/geometry/test_alignment_controls.py`. The legacy square controls and public metadata cases cover one-plan binding, strict cache reuse and tile-free sizing in `tests/geometry/test_legacy_minimum.py` and `tests/geometry/test_analysis_entry.py`.
+
+
 | ID | Baseline definition | Expected result or retirement reason | Disposition | Group | Current pytest node |
 | --- | --- | --- | --- | --- | --- |
 | B001 | [`test_analytical_mixed_stride_outputs_and_reducer`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/engine/test_analytical_multi_output.py#L32) P | Compare coarse, fine and pooled outputs and gradients with and without a mask. | Retained | CUDA | `tests/engine/test_analytical_multi_output.py::test_analytical_mixed_stride_outputs_and_reducer` |
