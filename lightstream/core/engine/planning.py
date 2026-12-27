@@ -130,7 +130,24 @@ class ImageTilePlan:
 
 
 def bind_image(image, tile_shape, output_sizes, input_step, alignment):
-    """Compute the bound head sizes and aligned traversal in input pixels."""
+    """Bind the tile traversal to a live image without changing head order.
+
+    Parameters
+    ----------
+    image : object
+        Input with an NCHW shape.
+    tile_shape : tuple of int
+        Prepared NCHW tile dimensions.
+    output_sizes : tuple of lists of int
+        Full-image heights and widths in each output head's own grid.
+    input_step, alignment : tuple of int
+        Nominal step and origin period, each in vertical and horizontal input pixels.
+
+    Returns
+    -------
+    ImageTilePlan, list of int, list of int
+        Traversal, output heights and output widths in their original order.
+    """
     tile_height = tile_shape[H_DIM]
     tile_width = tile_shape[W_DIM]
 
@@ -141,8 +158,8 @@ def bind_image(image, tile_shape, output_sizes, input_step, alignment):
         image_width=image.shape[W_DIM],
         tile_height=tile_height,
         tile_width=tile_width,
-        valid_input_height=valid_input_height,
-        valid_input_width=valid_input_width,
+        step_height=valid_input_height,
+        step_width=valid_input_width,
     )
     internal_alignment = alignment
     plan = ImageTilePlan(

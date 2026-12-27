@@ -3,8 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lightstream.core.engine.planning import ImageTilePlan
-from lightstream.core.engine.planning import compute_valid_output_sizes
+from lightstream.core.engine.planning import ImageTilePlan, bind_image, compute_valid_output_sizes
 from lightstream.core.analytical_geometry.alignment import replay_alignment
 from lightstream.core.analytical_geometry.rules import Spatial
 from lightstream.core.geometry import Lost
@@ -32,6 +31,38 @@ def test_odd_rectangle_edge_snap_and_single_tile():
     assert list(ImageTilePlan(9, 11, 12, 14, 8, 10, 1, 1, (2, 2))) == [
         (0, 0, Sides(True, True, True, True))
     ]
+
+
+def test_bind_image_preserves_head_order_and_snaps_each_axis():
+    """Bind image metadata once and keep the same row-major starts for replay."""
+    tile_shape = (1, 3, 12, 16)
+    step = (6, 12)
+    alignment = (2, 4)
+    image = SimpleNamespace(shape=(1, 3, 21, 41))
+    plan, heights, widths = bind_image(
+        image, tile_shape, ([21, 11], [41, 11]), step, alignment
+    )
+    assert (heights, widths) == ([21, 11], [41, 11])
+    assert (plan.valid_input_height, plan.valid_input_width) == step
+    assert (plan.n_rows, plan.n_cols) == (3, 4)
+
+    # The final origin must reach (9, 25) and align to the next (2, 4) lattice point.
+    tiles = list(plan)
+    assert [(y, x) for y, x, _ in tiles] == [
+        (0, 0), (0, 12), (0, 24), (0, 28),
+        (6, 0), (6, 12), (6, 24), (6, 28),
+        (10, 0), (10, 12), (10, 24), (10, 28),
+    ]
+    assert tiles[-1][2] == Sides(False, False, True, True)
+    assert list(plan) == tiles
+
+    small = SimpleNamespace(shape=(1, 3, 9, 11))
+    single, heights, widths = bind_image(
+        small, tile_shape, ([9, 5], [11, 3]), step, alignment
+    )
+    assert (heights, widths) == ([9, 5], [11, 3])
+    assert (single.n_rows, single.n_cols) == (1, 1)
+    assert list(single) == [(0, 0, Sides(True, True, True, True))]
 
 
 def test_joint_periods_round_to_lcm():
