@@ -708,12 +708,17 @@ def test_streaming_metadata_conversion_cache_and_restoration():
     assert isinstance(streaming.stream_module, StreamingNeighborhoodAttention2D)
     assert streaming.stream_module.stride == (1, 1)
     assert streaming.stream_module.directional_spatial_support == Lost(1, 1, 1, 1)
-    torch.testing.assert_close(streaming(streaming_image.detach()), reference)
     cache = streaming.get_tile_cache()
     assert cache["plan"]
     assert streaming.geometry.tile_output_lost_all[0] == Lost(1, 1, 1, 1)
     streaming.load_tile_cache(cache)
     assert streaming.stream_module.directional_spatial_support == Lost(1, 1, 1, 1)
+
+    # Replay must consume the image that owns the attention halo. Cache
+    # installation is forbidden until that image finishes.
+    torch.testing.assert_close(streaming(streaming_image), reference)
+    with pytest.raises(RuntimeError, match="pending"):
+        streaming.load_tile_cache(cache)
 
     upstream = torch.randn_like(reference)
     reference.backward(upstream)

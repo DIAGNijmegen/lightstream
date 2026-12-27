@@ -408,7 +408,7 @@ Expect four passes and ten CUDA cases deselected. The engine-first and legacy-fi
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 77 passes and 87 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect 77 passes and 88 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
@@ -495,7 +495,15 @@ Run the section 3 preflight in the GPU allocation first. Stop on failure. Select
 python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers
 ```
 
-By static inspection expect 63 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
+By static inspection expect 64 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
+
+On CUDA, isolate the two attention residual checks when investigating a shifted crop. The average-pooling stand-in has a fixed divisor of 49 and needs no optional backend.
+
+```sh
+python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streamingmerge.py -k attention_residual
+```
+
+Expect two passes. The original FP32 input and scale comparisons keep their thresholds. The separate FP64 window calculation checks both replay shapes. A missing halo contribution can change the input gradient even when the stitched image matches. Report the first failing assertion, tile shape and maximum-error index. If the run stops at input parity, scale parity is still unverified. For replay controls, check that cache installation is refused between forward and backward. Nearest doubling needs a stride divisible by two on both axes.
 
 ```sh
 python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/layers

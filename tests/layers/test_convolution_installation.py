@@ -75,6 +75,11 @@ def test_cuda_fp64_shared_weight_optimizer_control(height, width):
                                            reference_second.bias], lr=0.01)
     a = StreamingConv2d.from_reference(first, geometry(first, (1, 1)))
     b = StreamingConv2d.from_reference(second, geometry(second, (1, 1)))
+    # Keep one host cursor and exercise a device-resident stride on its alias.
+    # Both branches share a CUDA weight and receive the same CUDA upstream.
+    assert a.output_stride.device.type == b.output_stride.device.type == "cpu"
+    b.output_stride = b.output_stride.to(device=second.weight.device)
+    assert b.output_stride.is_cuda and a.weight.is_cuda and b.weight.is_cuda
     sides = Sides(True, True, True, True)
     for layer in (a, b):
         layer.begin_tile(SimpleNamespace(input_box=Box(0, height, 0, width, sides)))
@@ -86,6 +91,9 @@ def test_cuda_fp64_shared_weight_optimizer_control(height, width):
     expected = reference_first(expected_x) + reference_second(expected_x)
     torch.testing.assert_close(actual, expected, atol=1e-11, rtol=1e-9)
     actual.backward(upstream)
+    # The cursor stores the bottom edge in height and the next column in x.
+    for layer in (a, b):
+        assert (layer.seen_indices.height, layer.seen_indices.x) == (height, width)
     expected.backward(upstream)
     torch.testing.assert_close(x.grad, expected_x.grad, atol=1e-11, rtol=1e-9)
     torch.testing.assert_close(a.weight.grad, reference_first.weight.grad, atol=1e-11, rtol=1e-9)

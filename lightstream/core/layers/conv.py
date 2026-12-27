@@ -132,7 +132,8 @@ class StreamingConv2dF(torch.autograd.Function):
             lost_top : grad_output.shape[2] - lost_bottom,
             lost_left : grad_output.shape[3] - lost_right,
         ]
-        output_stride = ctx.output_stride * torch.tensor((1, *ctx.stride))
+        # Autograd workers can have a different default device from installation.
+        output_stride = ctx.output_stride * ctx.output_stride.new_tensor((1, *ctx.stride))
         data_loc = Box(
             int(ctx.input_loc.y // output_stride[1]) + lost_top,
             0,
@@ -269,7 +270,9 @@ class StreamingConv2d(_ConvNd):
                     module.bias is not None, module.padding_mode)
         layer.weight = module.weight
         layer.bias = module.bias
-        layer.output_stride = torch.tensor((1, *input_stride))
+        # The cursor uses Python pixel coordinates. Keep analytical strides on
+        # the host so each replay tile avoids reading scalar values from CUDA.
+        layer.output_stride = torch.tensor((1, *input_stride), device="cpu")
         layer._parameters = module._parameters.copy()
         layer._buffers = module._buffers.copy()
         layer._modules = module._modules.copy()

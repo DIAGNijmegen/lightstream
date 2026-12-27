@@ -93,6 +93,25 @@ class _AttentionResidual(torch.nn.Module):
         return self.merge(value, self.attention(value))
 
 
+def _residual_adjoint(image, upstream, scale):
+    """Derive the full CUDA FP64 oracle without pooling, autograd or tile metadata."""
+    def window_mean(values):
+        padded = F.pad(values, (3, 3, 3, 3))
+        windows = padded.unfold(2, 7, 1).unfold(3, 7, 1)
+        return windows.sum(dim=(-2, -1)) / 49
+
+    # Zero padding and a fixed divisor make the centered box filter symmetric.
+    # Halos therefore add to the input VJP across both sides of each seam.
+    weights = scale.detach().double()[None, :, None, None]
+    local = window_mean(image.detach().double())
+    gradient = upstream.double()
+    return (
+        image.detach().double() + weights * local,
+        gradient + weights * window_mean(gradient),
+        gradient * local,
+    )
+
+
 @pytest.mark.cuda
 def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradient():
     """Residual identity ownership must not discard attention halo gradients."""
@@ -104,20 +123,79 @@ def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradien
     full_module.load_state_dict(module.state_dict())
     streaming = StreamingCNN(module, tile_shape=(1, channels, 11, 13), copy_to_gpu=True, statistics_on_cpu=False)
 
-    # Kernel-7 leaves 5x7 owned queries per regular tile.  Both 16 and 19
-    # require the final tile to shift backwards and overlap its predecessor.
+    # Origins are y=(0, 5), x=(0, 6). Only the x origin shifts from its 7-pixel
+    # step. Both columns can evaluate query x=9, owned by the first.
     full_input = torch.randn(1, channels, 16, 19, requires_grad=True)
     streamed_input = full_input.detach().clone().requires_grad_(True)
     upstream = torch.randn_like(full_input)
 
-    full_module(full_input).backward(upstream)
-    streaming(streamed_input)
+    full_output = full_module(full_input)
+    full_output.backward(upstream)
+    streamed_output = streaming(streamed_input)
     streaming.backward(streamed_input, upstream)
 
-    torch.testing.assert_close(streamed_input.grad, full_input.grad, rtol=2e-4, atol=2e-5)
+    def input_error(message):
+        actual, expected = streamed_input.grad, full_input.grad
+        if actual is None or expected is None:
+            return f"Residual input gradient missing: {message}"
+        excess = (actual - expected).abs() - (2e-5 + 2e-4 * expected.abs())
+        channel, pixel = divmod(int(excess.argmax()), 16 * 19)
+        y, x = divmod(pixel, 19)
+        index = (0, channel, y, x)
+        _, adjoint, _ = _residual_adjoint(full_input, upstream, full_module.attention.attention.scale)
+        return (
+            f"Input gradient at {index}, ownership seams y=8 x=10, shifted query x=9: "
+            f"tiled={actual[index].item()}, full={expected[index].item()}, "
+            f"identity={upstream[index].item()}, FP64 adjoint={adjoint[index].item()}\n{message}"
+        )
+
+    def scale_error(message):
+        _, _, terms = _residual_adjoint(full_input, upstream, full_module.attention.attention.scale)
+        axes = (0, 2, 3)
+        return (
+            f"Scale gradient at seams y=8 x=10: "
+            f"tiled={streaming.stream_module.attention.attention.scale.grad}, "
+            f"full={full_module.attention.attention.scale.grad}, "
+            f"FP64 sum={terms.sum(axes)}, sum of magnitudes={terms.abs().sum(axes)}, "
+            f"shared query column 9={terms[..., 9].sum((0, 2))}\n{message}"
+        )
+
+    torch.testing.assert_close(
+        streamed_input.grad, full_input.grad, rtol=2e-4, atol=2e-5, msg=input_error,
+    )
     torch.testing.assert_close(
         streaming.stream_module.attention.attention.scale.grad,
         full_module.attention.attention.scale.grad,
         rtol=2e-4,
         atol=2e-5,
+        msg=scale_error,
     )
+    torch.testing.assert_close(streamed_output, full_output.detach(), rtol=2e-4, atol=2e-5)
+
+
+@pytest.mark.cuda
+def test_attention_residual_replay_matches_fp64_window_adjoint():
+    """Check all owned queries and overlapping input contributions without a backend."""
+    torch.manual_seed(20260920)
+    image = torch.randn(1, 3, 16, 19, dtype=torch.float64, device="cuda")
+    upstream = torch.randn_like(image)
+    # The second shape shifts the terminal tile on both axes to (4, 5).
+    for tile in ((11, 13), (12, 14)):
+        module = _AttentionResidual(3).double()
+        scale = module.attention.attention.scale
+        expected, input_gradient, terms = _residual_adjoint(image, upstream, scale)
+        streaming = StreamingCNN(
+            module, tile_shape=(1, 3, *tile), copy_to_gpu=True, statistics_on_cpu=False,
+        )
+        source = image.clone().requires_grad_()
+        actual = streaming(source)
+        streaming.backward(source, upstream)
+        for label, observed, reference in (
+            ("output", actual, expected),
+            ("input gradient", source.grad, input_gradient),
+            ("scale gradient", scale.grad, terms.sum((0, 2, 3))),
+        ):
+            torch.testing.assert_close(
+                observed, reference, rtol=1e-9, atol=1e-11,
+                msg=lambda error, name=label, size=tile: f"{name}, tile={size}\n{error}",
+            )
