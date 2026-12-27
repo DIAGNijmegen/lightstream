@@ -7,8 +7,8 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.defaults import production_registry
-from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
+
 from lightstream.core.engine.planning import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
 from lightstream.core.engine.tiled_backward import _single_head_traversal
@@ -245,13 +245,12 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
     if not torch.cuda.is_available():
         pytest.fail("CUDA is required for cached convolution replay")
     torch.manual_seed(5)
-    registry = production_registry()
-    registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True, replace=True)
+    registry = _softplus_registry()
 
     def make_model():
         return nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=1, bias=True),
-            nn.Softplus(),
+            _FixtureSoftplus(),
             nn.Conv2d(5, 2, kernel_size=1, bias=True),
         ).double().cuda().eval()
 

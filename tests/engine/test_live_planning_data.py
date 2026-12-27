@@ -69,4 +69,6 @@ def test_output_sizes_use_the_actual_stride_provider():
     engine = StreamingCNN(model, (1, 1, 12, 14))
     image = SimpleNamespace(shape=(1, 1, 25, 31))
     assert engine._compute_full_output_sizes(image) == ([12], [15])
-    assert (engine._plan_image(image).image_height, engine._plan_image(image).image_width) == (25, 31)
+    plan, heights, widths = engine._plan_image(image)
+    assert (heights, widths) == ([12], [15])
+    assert (plan.image_height, plan.image_width) == (25, 31)

@@ -6,8 +6,9 @@ import pytest
 import torch
 from torch import nn
 
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
+
 from lightstream.core.geometry import Sides
-from lightstream.core.defaults import production_registry
 from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from tests.engine.helpers import AllReducerHeadsNet, _make_streaming as _prepare_copy
 from tests.equivalence.engine_reference import compare_tiles
@@ -28,8 +29,7 @@ def require_cuda():
 
 def _fixture_registry(model):
     """Declare the fixture's scalar-only pointwise rules on a private registry."""
-    registry = production_registry()
-    registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True, replace=True)
+    registry = _softplus_registry()
     if isinstance(model, SharedRGeMNet):
         # The four exponent branches clamp one input and add scalar offsets.
         # This local rule applies solely to that fixture's scalar additions.
@@ -98,7 +98,7 @@ class NGWPMultiHeadNet(nn.Module):
         super().__init__()
         self.backbone = nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=3, padding=1, bias=False),
-            nn.Softplus(),
+            _FixtureSoftplus(),
         )
         self.score_heads = nn.ModuleList([nn.Conv2d(5, 2, kernel_size=1) for _ in range(4)])
         self.activation_heads = nn.ModuleList([nn.Conv2d(5, 2, kernel_size=1) for _ in range(4)])
@@ -119,13 +119,13 @@ class FusedAttentionGeMHeadNet(nn.Module):
         super().__init__()
         self.backbone = nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=3, padding=1, bias=False),
-            nn.Softplus(),
+            _FixtureSoftplus(),
         )
         self.value_heads = nn.ModuleList(
             [
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
             ]
         )
         self.logit_heads = nn.ModuleList([nn.Conv2d(5, 1, kernel_size=1, bias=True) for _ in range(3)])

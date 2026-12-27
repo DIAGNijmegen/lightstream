@@ -1,13 +1,12 @@
 from types import SimpleNamespace
 
 from lightstream import prepare_streaming
-from lightstream.core.defaults import production_registry
-from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from lightstream.core.scnn.utils import Box, Lost, Sides
 from lightstream.core.engine.saliency import backward_saliency_hook
 import copy
 import torch.nn as nn
 import pytest
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
 import torch
 
 
@@ -65,12 +64,11 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles(gpu):
 
     model = nn.Sequential(
         nn.Conv2d(3, 4, kernel_size=3, padding=1),
-        nn.Softplus(),
+        _FixtureSoftplus(),
         nn.Conv2d(4, 2, kernel_size=3, padding=1),
     ).to(**gpu).eval()
     reference = copy.deepcopy(model)
-    registry = production_registry()
-    registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True)
+    registry = _softplus_registry()
     scnn = prepare_streaming(
         model, tile_size=tile_height, verbose=False, registry=registry,
         deterministic=True,
