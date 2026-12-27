@@ -31,15 +31,6 @@ These historical analytical entry points use a different trace representation. U
         show_signature_annotations: true
         members: []
 
-::: lightstream.core.analytical_geometry.cache.apply_forward_geometry
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
-
 ::: lightstream.core.analytical_geometry.graph.trace_geometry
     options:
         heading_level: 3
@@ -208,6 +199,26 @@ The grid's height and width count positions. Its stride uses original input pixe
 ## Reuse a rule after loading
 
 Give every provider a stable version. For external providers and opaque external modules, return a primitive configuration from `cache_fingerprint()`. Change the version if the formulas or the interpretation of saved metadata change. The engine resolves a current provider for `output_size` on every validated [plan hit](../modules/preparation.md). Enter the real image dimensions in height-width order. Size evaluation returns the internal spatial head extents, including the inputs to terminal reducers.
+
+During preparation, `build_forward_plan` propagates tile geometry along the ordered spatial calls. The persisted plan contains size instructions. After validation, `bind_forward_plan` matches each instruction with the current call and its provider. The resulting `BoundForwardPlan` can evaluate a new image size without tracing the model again.
+
+::: lightstream.core.analytical_geometry.forward.build_forward_plan
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.analytical_geometry.forward.bind_forward_plan
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
 
 ::: lightstream.core.analytical_geometry.forward.BoundForwardPlan
     options:

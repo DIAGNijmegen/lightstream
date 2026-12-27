@@ -1,76 +1,32 @@
 # Lightstream
 
-Lightstream is a Pytorch-Lightning library for training CNN-based models with large input data using streaming. 
-This approach allows you to parse huge (image) inputs through a CNN without running into memory bottlenecks, i.e. getting GPU out of memory (OOM) errors.
+Lightstream helps you train PyTorch models when a full image and its activations exceed GPU memory. It runs the spatial part of a network on overlapping tiles. Each output position has one owner. During backward, the engine recomputes tiles and adds all contributions to the input and parameter gradients.
 
-The underlying algorithm is based on the `streaming` paper described in [[1]](#1). During training/inferencing, 
-a huge input image that would normally cause GPU OOM is split into tiles and processed sequentially until a pre-defined part of the network. 
-There, the individual tiles are stitched back together, and the forward/backward is finished normally. Due to gradient 
-checkpointing, intermediate features are deleted to save memory, and are re-computed tile-wise during backpropagation (see figure below).
+![A large slide passes through a CNN in overlapping tiles before prediction and gradient replay](images/ddh_08_06_2022.gif)
 
-By doing so, the result is mathematically the same as if the large input was parsed directly through a GPU without memory restrictions.
+## Stream your first image
 
+1. Check the [requirements](getting_started/requirements.md) and [install Lightstream](getting_started/installation.md). Check CUDA availability before constructing a network.
+2. Follow the [first training step](getting_started/quickstart.md) to prepare a small CNN, compare a prediction with PyTorch and replay its gradients.
+3. Choose a [Lightning classifier](tutorials/classification.md), a [dense segmentation map](tutorials/segmentation.md) or a [custom model](tutorials/custom_models.md). Check [input ranges and padding](tutorials/dataloading.md) before loading a slide.
 
-![Alt Text](images/ddh_08_06_2022.gif)
+## Choose a streaming boundary
 
+Keep operations with known spatial dependencies inside the streamed model. A padded convolution loses context at the interior edges of a tile. The [worked CNN](concepts/cnn_walkthrough.md) shows how the engine chooses the next origin and clips a tile at a shifted seam. The [tiling guide](tiling_systems.md) derives the border and stride arithmetic.
 
-## Implemented in Pytorch-Lightning
-The Lightstream package is simple to test and extend as it works with native Pytorch, and also works with Lightning to minimize boilerplate code.
-Most convolutional neural networks can be easily converted into a streaming equivalent using a simple wrapper in native Pytorch:
+Use fixed running statistics for BatchNorm. Training statistics computed per tile would change the prediction. For a global score, use a supported [terminal reducer](modules/reducers.md) or attach a head to the assembled features. Dense outputs still need space for the full map.
 
-```python
-# Resnet18 turned into a streaming-capable network
-from torchvision.models import resnet18
-import torch.nn as nn
+## Prepare and check a model
 
-stream_layers = nn.Sequential(
-        net.conv1, net.bn1, net.relu, net.maxpool, net.layer1, net.layer2, net.layer3, net.layer4
-    )
+[Preparation](modules/preparation.md) traces the model, resolves operator rules and computes a tile plan. If a call lacks a rule, inspect the diagnostic and [register the operator](developer_guide/extensions.md) before trying again. See the [API reference](api/index.md) for public imports and the [architecture guide](architecture/index.md) for the lifetime of a plan and an image.
 
+Use the [testing guide](testing.md) to check a shifted edge or diagnose a gradient mismatch. The [contributor guide](developer_guide/contributing.md) explains how to verify examples and build this site.
 
-sCNN = StreamingEngine(stream_layers, tile_shape=(1, 3, 600, 600))
-str_output = sCNN(image)
-
-final_output = final_layers(str_output)
-loss = criterion(final_output, labels)
-
-loss.backward()
-sCNN.backward(image, str_output.grad)
-
-```
-
-!!! warning
-
-    Not all layers are supported during streaming. To see the caveats, please consult the how-to pages.
-
-
-
-## Limitations to streaming
-The streaming algorithm exploits the fact that convolutions are locally defined. This means that the entire
-input image does not have to be parsed through the network at once, but can be reconstructed piece-wise. There
-are many layers that do not possess this property, such as batch normalization layers, where the mean and standard deviations
-computations require the entire image at once.
-
-
-### Layers that can be used without issue
-
-- Convolutional layers: can be used without issue, since they are locally defined
-- Pooling layers such as average, max, GEM pooling, as long as they are locally defined, e.g. a 2x2 kernel. Global pooling will not work.
-- Any other layer that is defined locally and not dependent on seeing the entire image at once. 
-
-### Layers that are restricted
-- All normalization layers: e.g. batch normalization. Most normalization layers require image-level statistics such as means and standard deviations to be computed. As streaming works tile-wise, they will not yield the correct results. Therefore, all normalization layers must be set to ```eval()``` during training.
-- **Dense layers** can only be used to model 1x1 convolutions, i.e. a fully connected layer that works over the channels of an input, rather than the spatial dimensions.
-
-
-
-
-
-    
 ## References
-<a id="1">[1]</a> 
+
+<a id="1">[1]</a>
 H. Pinckaers, B. van Ginneken and G. Litjens,
 "Streaming convolutional neural networks for end-to-end learning with multi-megapixel images,"
-in IEEE Transactions on Pattern Analysis and Machine Intelligence, 
+in IEEE Transactions on Pattern Analysis and Machine Intelligence,
 [doi: 10.1109/TPAMI.2020.3019563](https://ieeexplore.ieee.org/abstract/document/9178453)
 

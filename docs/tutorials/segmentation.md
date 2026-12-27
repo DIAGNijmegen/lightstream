@@ -104,8 +104,4 @@ The SSHR wrapper forwards `reducer_accumulator_dtype`, but the model currently c
 
 ## Factory reference
 
-::: lightstream.models.testnet.factories.streaming_testnet_segment
-
-::: lightstream.models.segment.factories.streaming_wss
-
-::: lightstream.models.sshr.factories.streaming_sshr
+See the [TestNet](../api/models.md#testnet), [WSS](../api/models.md#segment) and [SSHR](../api/models.md#sshr) signatures.

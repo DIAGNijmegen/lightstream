@@ -50,4 +50,4 @@ Run [the first prediction and training step](quickstart.md) in this environment.
 | [Large slide readers](../tutorials/dataloading.md) | Install the native libvips library and then `python -m pip install pyvips`. |
 | [Neighborhood attention](../models/nat.md) | Choose Flex or use the pinned `nat` extra in its own CUDA environment. |
 
-For local documentation, install `python -m pip install -e ".[docs]"`, run `python -m mkdocs build --strict` and open `site/index.html`. Use `python -m mkdocs serve` for a local preview.
+For [local documentation](../developer_guide/contributing.md), install `python -m pip install -e ".[docs]"` and run `python -m mkdocs build --strict`. Use `python -m mkdocs serve` for a local preview. See [testing](../testing.md) for focused checks and expected outcomes.

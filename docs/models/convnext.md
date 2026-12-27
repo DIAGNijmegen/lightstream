@@ -53,6 +53,4 @@ Check the actual graph for the installed timm version and selected variant. Cust
 
 For a prepared feature extractor the classifier is omitted, so attach a head for the intended task. Deterministic replay and operator coverage depend on the resolved graph. The named families remain available during migration from measured preparation.
 
-::: lightstream.models.convnext.factories.streaming_convnext_tiny
-
-::: lightstream.models.inceptionnext.factories.streaming_inceptionnext_tiny
+See the [ConvNeXt](../api/models.md#convnext) and [InceptionNeXt](../api/models.md#inceptionnext) signatures.

@@ -76,6 +76,15 @@ A segmentation recipe can return several native resolutions. Look up the [output
 
 ## RESNET
 
+::: lightstream.models.resnet.factories.split_resnet
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
 ::: lightstream.models.resnet.factories.streaming_resnet18
     options:
         heading_level: 3

@@ -38,10 +38,4 @@ For one dense decoder or several pooled scores, see [segmentation models](../tut
 
 Put the reference network in evaluation mode before preparing it. The compatibility factory can still request leaves that have analytical rules. A keep list cannot authorize training-mode batch statistics or establish geometry for an unknown layer.
 
-::: lightstream.models.resnet.factories.split_resnet
-
-::: lightstream.models.resnet.factories.streaming_resnet18
-
-::: lightstream.models.resnet.factories.streaming_resnet34
-
-::: lightstream.models.resnet.factories.streaming_resnet50
+See the [ResNet factory signatures](../api/models.md#resnet) for the split helper and all three depths.

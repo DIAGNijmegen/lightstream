@@ -9,4 +9,11 @@ window.MathJax = {
   },
 };
 
-document$.subscribe(() => MathJax.typesetPromise());
+document$.subscribe(() => {
+  // The initial load typesets the page once MathJax is ready.
+  if (typeof window.MathJax.typesetPromise === "function") {
+    MathJax.typesetClear();
+    MathJax.texReset();
+    MathJax.typesetPromise();
+  }
+});

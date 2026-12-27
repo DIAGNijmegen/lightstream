@@ -1,31 +1,48 @@
 site_name: Lightstream
-site_url: https://example.com
+site_url: https://diagnijmegen.github.io/lightstream/
+edit_uri: edit/refactor/docs/
+
 nav:
   - Home: index.md
   - Getting started:
-      Requirements: getting_started/requirements.md
-      Installation: getting_started/installation.md
+      - Requirements: getting_started/requirements.md
+      - Installation: getting_started/installation.md
+      - First training step: getting_started/quickstart.md
+  - How tiling works:
+      - Tiling systems: tiling_systems.md
+      - Worked CNN: concepts/cnn_walkthrough.md
   - Tutorials:
-      Tiling systems: tiling_systems.md
-      PyTorch and Lightning interfaces: tutorials/interfaces.md
-      Image classification: tutorials/classification.md
-      Custom models: tutorials/custom_models.md
-      Image processing: tutorials/dataloading.md
-      Trainer options: tutorials/trainer_options.md
+      - PyTorch and Lightning: tutorials/interfaces.md
+      - Image processing: tutorials/dataloading.md
+      - Image classification: tutorials/classification.md
+      - Segmentation and masks: tutorials/segmentation.md
+      - Custom models: tutorials/custom_models.md
+      - Trainer options: tutorials/trainer_options.md
   - Models:
-      ResNet: models/resnet.md
-      ConvNext: models/convnext.md
-      NAT: models/nat.md
-  - Modules:
-      Reducers: modules/reducers.md
-      Preparation: modules/preparation.md
-      Classification: modules/classification.md
-      constructor: modules/constructor.md
-      scnn: modules/scnn.md
-
+      - ResNet: models/resnet.md
+      - ConvNeXt and InceptionNeXt: models/convnext.md
+      - Neighborhood attention: models/nat.md
+  - Testing and troubleshooting: testing.md
+  - Developer guide:
+      - Architecture: architecture/index.md
+      - External operators: developer_guide/extensions.md
+      - Contributing: developer_guide/contributing.md
+  - API reference:
+      - Overview: api/index.md
+      - Preparation: modules/preparation.md
+      - Constructor: modules/constructor.md
+      - Streaming engine: modules/scnn.md
+      - Geometry and registry: api/geometry.md
+      - Streaming layers: api/layers.md
+      - Reducers: modules/reducers.md
+      - Model factories: api/models.md
+      - Lightning classification: modules/classification.md
 
 theme:
   features:
+    - navigation.top
+    - navigation.footer
+    - search.highlight
     - content.tooltips
     - header.autohide
     - navigation.instant
@@ -64,7 +81,8 @@ plugins:
       default_handler: python
       handlers:
         python:
-          paths: [lightstream]
+          paths: [.]
+          allow_inspection: false
           options:
             docstring_section_style: table
             docstring_style: numpy
@@ -74,6 +92,11 @@ plugins:
 
 markdown_extensions:
   - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
   - pymdownx.arithmatex:
       generic: true
   - pymdownx.details

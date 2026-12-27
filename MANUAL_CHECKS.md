@@ -736,6 +736,20 @@ Look for a new wheel and source archive in `../lightstream-check-artifacts` and 
 
 Open the tiling guide and follow the CNN walkthrough link. Expect a clean build and readable diagrams. Check the successive widths 30, 28 and 26, the shifted final crop and the sum of input contributions across a seam. On a CUDA allocation only, after the section 3 preflight, run the first Python block in `docs/concepts/cnn_walkthrough.md` followed by the cache block in the same interpreter. Expect FP64 parity on the full image and both gradient paths. A missing CUDA device leaves this comparison open.
 
+### Strict site and data examples
+
+After installing the section 5 dependencies, run the strict command above. Open the home page and follow **Testing and troubleshooting** to the device guide, historical inventory and current coverage map. Check that the generated forward geometry reference shows `build_forward_plan` and `bind_forward_plan`. Verify that equations render and the shifted crop diagram matches the walkthrough. Record missing links or scripts separately from build errors. Record the example results with the build SHA.
+
+On the laptop, save the single Python block from each linked source page in the directory next to the repository. Use the filenames below. Use a fresh process for each command.
+
+| Page | Owner command from the root | Expected result |
+| --- | --- | --- |
+| [Geometry API](docs/api/geometry.md) | `python ../check_geometry.py` | The private sine rule resolves and a fresh registry has no sine rule. |
+| [Layer API](docs/api/layers.md) | `python ../check_layers.py` | The last tile begins at (48, 48). Its callback snapshot survives a change to the original location. |
+| [Data loading](docs/tutorials/dataloading.md) | `python ../check_loader.py` | The normalized tensor is finite. The byte counts are `16683 66732`. |
+
+The three blocks use registry metadata, coordinates and input data. Keep prediction, training, saliency, model factories and extension examples on CUDA after the section 3 preflight. Pass `--device cuda` explicitly to any gradient comparison that accepts a device. Stop on the first failure and report the page, revision and traceback.
+
 ### Private registry and warm preparation
 
 In the installed development environment run the strict build from section 5. On CUDA only, pass the section 3 preflight first. Save the Python block from `docs/modules/preparation.md` as `cache_example.py` and the training block from `docs/tutorials/custom_models.md` as `block_example.py`. Combine the Python blocks from `docs/developer_guide/extensions.md` in order into `signal_example.py`. Put these files together outside the repository. From that directory run:
