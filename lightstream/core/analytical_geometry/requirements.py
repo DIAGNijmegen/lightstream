@@ -100,7 +100,7 @@ def _transform(source, stage, axis, name):
             raise ValueError(f"{name}: scale {scale} must divide input spacing {jump}")
         margin = scale // 2 if stage.kind == "bilinear" else 0
         return _Grid(start * scale + margin, jump // scale, bias * scale,
-                     origin, sampled or scale != 1)
+                     origin, sampled or stage.scale != (1, 1))
     if stage.kind == "border":
         before, after = stage.before[axis], stage.after[axis]
         return _Grid(start + before, jump, bias + before + after, origin - 2 * before * jump, sampled)

@@ -61,6 +61,14 @@ def test_downstream_resampling_requires_whole_cells_and_one_complete_step():
     with pytest.raises(InvalidTileError, match="next valid width 8"):
         result.check((4, 7))
 
+    # Resampling one axis also constrains the other axis at physical edges.
+    striped = _solve(_call("lower", TileRule.window(1, stride=(2, 3)), "image"),
+                     _call("raise", TileRule.upsample((2, 1)), "lower"))
+    assert striped.tile_multiple == (2, 3)
+    striped.check((2, 3))
+    with pytest.raises(InvalidTileError, match="next valid width 6"):
+        striped.check((2, 4))
+
 
 def test_neighborhood_branch_and_shared_head_constraints():
     calls = (_call("shared", TileRule.neighborhood(7), "image"),
