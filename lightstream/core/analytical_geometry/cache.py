@@ -206,6 +206,32 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
             "plan": payload, "digest": _digest((ANALYTICAL_SCHEMA, fingerprint, payload))}
 
 
+def _fingerprint_location(saved, expected):
+    """Locate a strict mismatch without printing model or provider data."""
+    # The outer tuple and all nested sequences carry a type tag and payload.
+    # Only use the live schema to name fields. Untrusted cache data can have
+    # a different structure even after the primitive-data check.
+    fields = ("version", "tile size", "channels", "nodes", "registrations", "bindings",
+              "image", "mask", "heads", "paths", "output structure", "head groups")
+
+    def is_sequence(value):
+        return (type(value) is tuple and len(value) == 2 and value[0] == "tuple"
+                and type(value[1]) is tuple)
+
+    if not is_sequence(saved):
+        return "root"
+    for field, cached, live in zip(fields, saved[1], expected[1]):
+        if repr(cached) == repr(live):
+            continue
+        if field in ("nodes", "registrations", "bindings") and is_sequence(cached):
+            for index, (old, new) in enumerate(zip(cached[1], live[1])):
+                if repr(old) != repr(new):
+                    return f"{field}[{index}]"
+            return f"{field} count"
+        return field
+    return "root"
+
+
 def decode_analytical_cache(cache, trace, calls, tile_size, channels, configuration=None):
     """Validate data and bind providers resolved from the current trace.
 
@@ -222,7 +248,8 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
     except RecursionError as error:
         raise ValueError("invalid analytical fingerprint data") from error
     if repr(cache["fingerprint"]) != repr(expected):
-        raise ValueError("analytical cache fingerprint mismatch")
+        location = _fingerprint_location(cache["fingerprint"], expected)
+        raise ValueError(f"analytical cache fingerprint mismatch at {location}")
     if type(cache["digest"]) is not str or cache["digest"] != _digest((ANALYTICAL_SCHEMA, expected, cache["plan"])):
         raise ValueError("analytical cache plan digest mismatch")
     try:

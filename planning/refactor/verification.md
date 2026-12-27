@@ -8,6 +8,8 @@
 
 **Repeated FX capture.** [Owner engine and model report](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8127490789) reported 73 passes, one failure and 13 deselections. The excerpt omitted the revision. The resampled gate passed the wrapper and operator geometry comparison. Strict preparation then rejected the fingerprint before replay. The [focused CUDA case](../../MANUAL_CHECKS.md#engine-and-model-parity-on-cuda) remains owner-run and unverified. Keep the two-GPU prediction case separate. Its one-device run stopped at the hardware check.
 
+**T40W rerun.** [Stephan reported](https://github.com/DIAGNijmegen/lightstream/issues/425) the focused strict resampled gate still failed at `acffdd2` on CUDA in the focused rerun. The failure preceded replay and leaves output, gradient and optimizer parity open. The preliminary geometry inspection uses a separate FX tracer. T40X scopes temporary attributes there too and reports the first differing fingerprint field without exposing cache contents. The same [FP64 case](../../MANUAL_CHECKS.md#engine-and-model-parity-on-cuda) remains owner-run and unverified.
+
 ## Evidence by environment
 
 A receipt applies to its linked revision and selection. A deselected case never ran. A skipped case provides no result for its device. Counts in the second column are passes unless the entry explicitly says otherwise. Each row links to the original public report.
@@ -99,7 +101,7 @@ From the repository root in the prepared environment, confirm the SHA against th
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, and T40U adds a convolution cursor check for 495 cases. T40W adds two indexed-buffer checks for a projected 497 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
+The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, and T40U adds a convolution cursor check for 495 cases. T40W adds two indexed-buffer checks for a projected 497. T40X adds a symbolic geometry inspection case for 498 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
 
 ```sh
 python -m pytest -ra -m cpu_safe tests
