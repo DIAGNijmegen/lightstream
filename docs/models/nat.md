@@ -1,30 +1,35 @@
 # Neighborhood Attention Transformer (NAT)
 
-Named factories such as `streaming_nat_tiny` return a prepared NCHW feature
-extractor. They preserve neighborhood attention during measurement, require
-zero stochastic rates, and accept supplied `tile_cache` geometry. For Lightning,
-pass the factory with its arguments bound as `engine_factory`; only rank zero
-measures geometry.
+Choose NAT when each query needs a bounded neighborhood. The streaming backbone returns the final normalized NCHW feature map. Place a pool and task head after that map. This optional example requires a CUDA build with FlexAttention. Run it separately from the convolution examples on hardware with enough memory for a large tile.
 
-## Initial streaming target
+```python
+import torch
 
-The initial Lightstream target is the **standalone NAT backbone** with this
-deliberately narrow contract:
+if not torch.cuda.is_available():
+    raise SystemExit("Neighborhood attention requires CUDA")
 
-- batch size **1**;
-- an odd neighborhood-attention kernel, initially **kernel size 7**;
-- dilation fixed to **1**;
-- evaluation mode;
-- dropout, attention dropout, and stochastic depth disabled; and
-- four backbone feature maps in **NCHW** layout.
+from torch.nn.attention.flex_attention import flex_attention  # Check the optional API.
+from lightstream.models import streaming_nat_pico
 
-Equivalence work must cover the forward result, the input gradient, and every
-parameter gradient between conventional and streaming execution.
 
-The initial target explicitly excludes **DiNAT**, **DiNAT-s**, MMDetection,
-detection heads, training-mode dropout, and stochastic depth. These exclusions
-are not claims that those configurations can never be supported; they are
-outside the first validation boundary.
+with torch.device("cuda"):
+    engine = streaming_nat_pico(
+        tile_size=2560, pretrained=False, normalize_on_gpu=False,
+        model_kwargs={"attention_backend": "flex", "attention_compile": "module"},
+    )
+engine.eval()
+image = torch.randn(1, 3, 2560, 2560, device="cuda")
+with torch.inference_mode():
+    features = engine(image, validate_input_alignment=True)
+    assert features.is_cuda and features.shape[-2:] == (80, 80)
+    print(tuple(features.shape))
+```
+
+The tokenizer reduces each spatial axis by four. Three later downsampling stages halve each axis again. This gives a final grid of 80 × 80 for the 2560-pixel square. A single tile checks construction and shape. A second, larger image is required to evaluate seam parity. First-call compilation and intermediate projections need substantial GPU memory. Check [device setup](../getting_started/installation.md) before increasing the image size.
+
+## Supported backbone
+
+Use one RGB image per batch, evaluation mode, the default odd 7 × 7 neighborhood and dilation one. Keep dropout, attention dropout and stochastic depth at zero. The internal stages run at strides 4, 8, 16 and 32. Use a fixed NCHW layout throughout. Dilated DiNAT variants, MMDetection pipelines and detection heads are outside this guide's coverage.
 
 ## Supported dependency and API
 
@@ -39,20 +44,9 @@ FP64 and module compilation on CUDA otherwise. The selected Flex module exposes
 `effective_compile_mode` after its first call.
 CUDA mask construction is compiled separately on first use, including when
 attention itself is set to eager. The first call includes that setup cost.
-Auto fallback to Flex requires a PyTorch build that provides FlexAttention;
+Flex requires a PyTorch build that provides FlexAttention;
 the base `torch>=2.0` dependency alone does not guarantee it. The current Docker
 environment uses PyTorch 2.13.0 as the supported reference.
-
-For example, select Flex through a streaming factory:
-
-```python
-from lightstream.models.nat import streaming_nat_pico
-
-model = streaming_nat_pico(
-    tile_size=2560,
-    model_kwargs={"attention_backend": "flex", "attention_compile": "module"},
-)
-```
 
 The supported NATTEN installation is **PyTorch 2.13.0 with the NATTEN
 `v0.17.5-blackwell` build**.
@@ -62,31 +56,13 @@ metadata and `natten==0.17.5` could silently select the non-Blackwell release.
 The `nat` extra therefore uses the production branch's immutable source commit
 `0a6a3df544fe478e97bdd77e92fd3ec14cf43cff` rather than a version specifier.
 
-Install the supported combination (and build NATTEN for the CUDA architecture
-visible on the build host) with:
+Use the repository's `nat` extra in an isolated Linux CUDA environment with Git and a matching build toolchain. This can replace the installed PyTorch and compile an extension.
 
-```console
-pip install 'lightstream[nat]'
+```sh
+python -m pip install -e ".[nat]" timm
 ```
 
-For a controlled Blackwell build where CUDA is not visible during installation,
-install PyTorch first and force the desired architecture while installing the
-same immutable source revision:
-
-```console
-pip install 'torch==2.13.0'
-NATTEN_WITH_CUDA=1 NATTEN_CUDA_ARCH=10.0 pip install \
-  'natten @ git+https://github.com/SHI-Labs/NATTEN.git@0a6a3df544fe478e97bdd77e92fd3ec14cf43cff'
-pip install --no-deps lightstream
-```
-
-Change `NATTEN_CUDA_ARCH` only when the production GPU has a different compute
-capability. NATTEN is optional, so installing Lightstream without the `nat`
-extra continues to support models that do not use neighborhood attention.
-The NHWC reference model checks for package version `0.17.5`, and its NAT layer
-uses the `NeighborhoodAttention2D` constructor with `rel_pos_bias=True`
-explicitly. The immutable dependency pin is what distinguishes
-the supported Blackwell source from other builds that report the same version.
+To require that backend, explicitly set `attention_backend="natten"`. Keep the initial CUDA guard before importing any native backend. Its hardware smoke check is separate from the Flex example.
 
 ## NCHW NAT layers and checkpoints
 
@@ -97,35 +73,16 @@ it with `channels`, `num_heads`, and the usual NAT kernel, dilation, QKV, scale,
 and dropout options, or pass an existing NATTEN attention module through the
 `attention` argument when converting an existing model.
 
-`NCHWNATBlock` composes these layers into a complete stage, with per-layer
-dilations and an optional NCHW downsampler. Its `blocks` and `downsample`
-module names mirror the reference NHWC `NATBlock`. Use
-`copy_nhwc_nat_block_to_nchw` to copy layer normalization, attention (including
-relative-position bias), MLP, and optional downsampling parameters in one call.
-
-Original NAT checkpoints retain their existing key names. `PointwiseConvMlp`
-accepts the original two-dimensional `mlp.fc1.weight` and `mlp.fc2.weight`
-tensors while loading and reshapes them automatically. For conversion outside
-a model load, use `convert_nhwc_nat_state_dict`; use
-`convert_nchw_nat_state_dict` for the inverse operation when an NHWC NAT model
-is the destination. The lower-level `linear_to_pointwise_conv` and
-`pointwise_conv_to_linear` helpers convert modules while preserving parameter
-values, bias presence, dtype, device, training mode, and `requires_grad` flags.
-
+`NCHWNATBlock` groups successive layers into a stage. Its `blocks` and `downsample` names match the corresponding NHWC model. When loading an original checkpoint, keep the keys and pass the weight dictionary to the model's `load_state_dict`. The pointwise MLP reshapes a two-dimensional `mlp.fc1.weight` or `mlp.fc2.weight` from `(out, in)` to `(out, in, 1, 1)`. Check the reported keys and shapes before using a checkpoint from a different variant.
 
 ## Validation
 
-Run the comparison example in the target environment, choosing tile and input
-sizes that fit the available memory and geometry:
+Pico and nano have no pretrained checkpoints. Mini, tiny, small and base can request hosted weights. For optional model parity, use the owner guide in the repository root (`MANUAL_CHECKS.md`, section 4). Start with the one guarded smoke case and compare image gradients, named parameter gradients and optimizer updates. Reserve real attention for compatible CUDA allocations.
 
-```console
-python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float32 --attention-backend flex --attention-compile module --tile-size 2560 --input-size 3072
-python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float64 --attention-backend flex --attention-compile eager --tile-size 2560 --input-size 3072
-python examples/compare_grad_natformer.py --variant nat_pico --weights random --dtype float64 --attention-backend natten --tile-size 2560 --input-size 3072
-```
+See [tile geometry](../tiling_systems.md) for boundary assumptions and [classifier heads](../tutorials/interfaces.md) for pooling a final feature map.
 
-Pico and nano have no pretrained checkpoints; they retain mini's depths and
-receptive field. FP64 eager Flex can materialize dense scores and exhaust GPU
-memory, and the example sizes are not guaranteed to fit. These commands have
-not yet been run for this implementation, so streaming equivalence is not yet
-established.
+## Factory reference
+
+::: lightstream.models.nat.factories.streaming_nat_pico
+
+::: lightstream.models.nat.factories.streaming_nat_tiny
