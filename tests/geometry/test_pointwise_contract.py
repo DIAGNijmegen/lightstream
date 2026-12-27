@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
@@ -14,6 +15,7 @@ from lightstream.core.analytical_geometry.operators.pointwise import (
     validate_channel_layer_norm, validate_dropout, validate_layer_norm,
 )
 from lightstream.core.analytical_geometry.spatial import Spatial
+from lightstream.core.defaults import production_registry
 from lightstream.core.geometry import Lost
 
 
@@ -34,7 +36,13 @@ def context(configuration=None, source=None, keyword=False):
 
 
 def test_new_activation_preserves_complete_grid_and_dependencies():
-    provider = PointwiseGeometry()
+    registry = production_registry()
+    relu = registry.resolve_function(torch.relu)
+    assert relu is not None
+    assert registry.resolve_function(torch.relu_) is None
+    assert relu.cache_identity != registry.resolve_function(torch.sigmoid).cache_identity
+    provider = relu.geometry
+    assert isinstance(provider, PointwiseGeometry)
     call = context(keyword=True)
     result = provider.forward(call)
     assert result.output == grid()
