@@ -5,6 +5,7 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator,
     OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
@@ -78,6 +79,10 @@ class PoolingGeometry(GeometryOperator):
                 "reduce padding on each spatial axis",
             )
         return kernel, stride, padding, dilation
+
+    def tile_rule(self, call):
+        """Declare a floor-mode window in pooling input positions."""
+        return TileRule.window(*self._parameters(call))
 
     def forward(self, context):
         source = self._input(context).grid

@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
     OperandDependency,
@@ -35,6 +36,10 @@ class PointwiseGeometry(GeometryOperator):
 
     def __init__(self, validate=None):
         self.validate = validate
+
+    def tile_rule(self, call):
+        """Preserve both spatial axes, including for channel-only linear maps."""
+        return TileRule.identity()
 
     def forward(self, context):
         source = spatial_input(context)
