@@ -17,7 +17,7 @@ class _IdentityNeighborhoodAttention(nn.Module):
     dilation = (1, 2)
 
     def forward(self, inputs):
-        return inputs
+        pytest.fail("The observer must read metadata without invoking the attention layer")
 
 
 def _statistics_collector():
@@ -32,6 +32,8 @@ def _statistics_collector():
     return collector._geometry_probe()
 
 
+# CPU metadata only. The probe reads synthetic masks, never calls attention.
+@pytest.mark.cpu_safe
 @pytest.mark.parametrize("invalid_output_value", [0.0, float("nan")])
 def test_nat_statistics_derive_validity_from_input_and_declared_support(
     invalid_output_value,
