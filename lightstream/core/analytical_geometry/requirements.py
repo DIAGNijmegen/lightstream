@@ -8,6 +8,7 @@ users combine by maximum, so a shared subgraph is visited once in each pass.
 from dataclasses import dataclass, replace
 from math import lcm
 
+from .alignment import forward_extent
 from .errors import InvalidTileError, UnsupportedGeometryError
 from .operators.sizing import TileRule
 
@@ -52,22 +53,74 @@ class TileRequirements:
                     f"and a multiple of {unit}; next valid {name} {_ceil(max(size, lower), unit) * unit}"
                 )
 
-    def explain(self):
-        """Report limiting calls and why the preceding aligned dimensions fail."""
+    def explain(self, geometry=None):
+        """Report analytical limits and optional finalized tile measurements.
+
+        Parameters
+        ----------
+        geometry : ModelGeometry, optional
+            The finalized geometry for this graph and requested tile.
+
+        Returns
+        -------
+        str
+            Per-axis input bounds and, when available, concrete output crops
+            in grid positions and replay steps in input pixels.
+        """
         lines = []
         for axis, name in enumerate(("height", "width")):
             minimum = self.minimum_tile_size[axis]
             unit = self.tile_multiple[axis]
             period = self.required_input_alignment[axis]
             limit = self.limits[axis]
+            preceding = minimum - unit
+            blocker = (
+                f"The preceding aligned {name} {preceding} falls below the required input extent {limit.minimum}."
+                if preceding else f"There is no smaller positive aligned {name}."
+            )
             lines.append(
                 f"{name}: minimum {minimum} input pixels, replay period {period}, tile multiple {unit}. "
                 f"{limit.path} at {limit.call_id} needs {limit.count} usable positions from "
-                f"index {limit.first} at stride {limit.stride}. "
-                f"The preceding aligned {name} {minimum - unit} falls below "
-                f"the required input extent {limit.minimum}."
+                f"index {limit.first} at stride {limit.stride}. {blocker}"
             )
+        if geometry is not None:
+            lines.extend(_replay_lines(geometry))
         return "\n".join(lines)
+
+
+def _replay_lines(geometry):
+    """Read forward coverage from the finalized plan, in height-width order."""
+    source, = geometry.input_grids
+    _, heads = geometry.output_size_transforms[0]
+    yield f"Tile {(source.height, source.width)} input pixels, safe_step {geometry.safe_step}."
+    bounds = []
+    for path, head, grid in zip(geometry.output_paths, heads, geometry.output_grids):
+        lost = grid.lost
+        crop = (lost.top, lost.left, lost.bottom, lost.right)
+        span = forward_extent(grid)
+        bounds.append(span)
+        yield (
+            f"{path} at {head}: grid {(grid.height, grid.width)}, "
+            f"interior crop (top, left, bottom, right) {crop} output positions, "
+            f"stride {grid.stride}, forward bound {span} input pixels."
+        )
+    for group in geometry.reducer_groups:
+        if len(group) > 1:
+            # A terminal reduction can only combine sites usable by every payload.
+            common = tuple(max(getattr(geometry.output_grids[i].lost, side) for i in group)
+                           for side in ("top", "left", "bottom", "right"))
+            yield f"Reducer payloads {group} share interior crop {common} output positions."
+    for axis, name in enumerate(("height", "width")):
+        bound = min(span[axis] for span in bounds)
+        owners = ", ".join(
+            f"{path} at {head}" for path, head, span in zip(geometry.output_paths, heads, bounds)
+            if span[axis] == bound
+        )
+        period = geometry.required_input_alignment[axis]
+        yield (
+            f"{name} step limited by {owners}: {bound} rounded down to a multiple of "
+            f"{period} gives {geometry.safe_step[axis]} input pixels."
+        )
 
 
 @dataclass(frozen=True)

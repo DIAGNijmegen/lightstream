@@ -246,6 +246,8 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         raise RuntimeError("prepare_streaming must install an analytical plan for this comparison")
     geometry = engine.analytical_plan.geometry
     report_geometry(geometry, per_layer=verbose or per_layer)
+    if verbose:
+        print(engine.analytical_plan.requirements.explain(geometry))
     results["analytical"], traces["analytical"] = _run_tiled(
         "analytical", engine, image, upstream, explicit_probe, mask
     )

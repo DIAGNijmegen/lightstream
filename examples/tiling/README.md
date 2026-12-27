@@ -70,7 +70,7 @@ python -m examples.tiling.compare_analytical_resnet --arch 34 --device cuda --tr
 
 ## Read the result
 
-- **Analytical geometry** reports the minimum tile, alignment, and safe step in input pixels. Layer borders count positions on each layer’s own grid.
+- **Analytical geometry** reports the minimum tile, alignment, and safe step in input pixels. Layer borders count positions on each layer’s own grid. With `--verbose`, read the limiting output and call for height and width, the preceding aligned size on each axis, and the interior crop in top, left, bottom, right order. The report uses the installed plan.
 - **Tile plans** reports the actual step in input pixels, grid shapes, tile counts, and backward replay. Each axis uses the smallest forward bound across heads rounded down to the shared alignment.
 - **FP64 parity** reports forward output, input gradient, and trainable parameter gradients. Each value is allowed an absolute error of `atol + rtol * abs(reference)`. The reference is the second mode in the comparison. The defaults are `atol=1e-11` and `rtol=1e-10`.
 - **Final summary** gives a verdict for each pair and quantity. `exact` means every compared value agrees exactly. `within tolerance` means some values differ but all are within the allowance. `outside tolerance` means one or more exceeded it. Shape or dtype mismatches, missing required gradients, and nonfinite values always fail the command. Numerical differences outside tolerance fail the selected checks with `--strict`.

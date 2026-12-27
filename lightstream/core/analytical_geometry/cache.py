@@ -1,6 +1,7 @@
 """Encode and validate immutable analytical geometry, one plan per trace."""
 
 import math
+from dataclasses import replace
 from hashlib import sha256
 
 from lightstream.core.geometry import Lost
@@ -183,7 +184,7 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
 
 
 def encode_analytical_cache(trace, calls, tile_size, channels, configuration=None, *,
-                            _analysis=None):
+                            _analysis=None, _report=None):
     """Derive and encode a finalized plan from the freshly resolved trace."""
     calls = tuple(calls)
     fresh_calls = bind_calls(trace)
@@ -214,6 +215,8 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
         _decode_plan(payload, trace, fresh_calls, tile_size, channels)
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error
+    if _report is not None:
+        _report(requirements.explain(plan))
     return {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
             "plan": payload, "digest": _digest((ANALYTICAL_SCHEMA, fingerprint, payload))}
 
@@ -274,6 +277,6 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
         if (minimum.minimum_tile_size != rebound.geometry.minimum_tile_size or
                 minimum.required_input_alignment != rebound.geometry.required_input_alignment):
             raise ValueError("cached minimum or alignment differs from analytical requirements")
-        return rebound
+        return replace(rebound, requirements=minimum)
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error

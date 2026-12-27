@@ -11,6 +11,13 @@ from .backward import propagate_backward
 from .graph import InvalidTileError
 
 
+def forward_extent(grid):
+    """Return the usable height and width of one output tile in input pixels."""
+    rows = grid.height - grid.lost.top - grid.lost.bottom
+    columns = grid.width - grid.lost.left - grid.lost.right
+    return rows * grid.stride[0], columns * grid.stride[1]
+
+
 def replay_alignment(geometry, head_bounds):
     """Return common replay period and safe step for every internal head.
 
@@ -41,9 +48,7 @@ def replay_alignment(geometry, head_bounds):
                 raise ValueError("reducer payloads have incompatible stride periods")
     limits = []
     for path, grid in zip(geometry.output_paths, grids):
-        valid = (grid.height - grid.lost.top - grid.lost.bottom,
-                 grid.width - grid.lost.left - grid.lost.right)
-        limits.append(tuple(n * s for n, s in zip(valid, grid.stride)))
+        limits.append(forward_extent(grid))
         if any(limit < p for limit, p in zip(limits[-1], period)):
             raise InvalidTileError(f"{path}: no positive aligned replay step; "
                              f"available {limits[-1]} input pixels, period {tuple(period)}")

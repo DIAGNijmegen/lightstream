@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import inf
 
 import torch
+from lightstream.core.analytical_geometry.alignment import forward_extent
 from lightstream.core.outputs import _flatten_output_structure
 
 
@@ -171,8 +172,7 @@ def _report_step_calculation(plan, geometry):
     """Identify the limiting head for each axis before alignment in input pixels."""
     bounds = []
     for path, grid in zip(geometry.output_paths, geometry.output_grids):
-        height = (grid.height - grid.lost.top - grid.lost.bottom) * grid.stride[0]
-        width = (grid.width - grid.lost.left - grid.lost.right) * grid.stride[1]
+        height, width = forward_extent(grid)
         bounds.append((path, height, width))
         print(f"    Head {path} tile {grid.height}×{grid.width} | stride {grid.stride} "
               f"| lost {grid.lost} | forward bound {height}×{width} input pixels")
@@ -199,9 +199,10 @@ def report_tile_plans(results, geometry, *, verbose):
         replayed = len(plan.origins) if plan.replayed else "skipped"
         print(f"    Step {step} input pixels | {len(plan.origins)} forward tiles ({grid}) "
               f"| backward replay {replayed}")
-        _report_step_calculation(plan, geometry)
         if verbose:
             print(f"    Tile origins: {[(y, x) for y, x, _ in plan.origins]}")
+        else:
+            _report_step_calculation(plan, geometry)
         if result.issue:
             print(f"    {result.issue}")
 

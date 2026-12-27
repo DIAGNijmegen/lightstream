@@ -53,23 +53,30 @@ class GeometryAnalysis:
         """Explain each lower bound and the preceding blocked dimension."""
         return self.requirements.explain()
 
-    def for_tile(self, tile_size):
+    def for_tile(self, tile_size, *, report=None):
         """Produce a data-only analytical cache for the given tile.
 
         Parameters
         ----------
         tile_size : int or tuple of int
             Positive square extent or (height, width) in input pixels.
+        report : callable, optional
+            Receive a single string with the minimum, limiting calls, head
+            crops and safe step after validation. Pass ``print`` to display
+            it. The report uses this binding's grids and leaves the cache
+            data unchanged.
 
         Returns
         -------
         dict
             Validated plan consumable as ``tile_cache`` by streaming preparation.
         """
+        if report is not None and not callable(report):
+            raise TypeError("report must be callable or None")
         tile = tile_pair(tile_size)
         self.requirements.check(tile)
         return encode_analytical_cache(self._trace, self._calls, tile, self._channels,
-                                       _analysis=self)
+                                       _analysis=self, _report=report)
 
 
 def analyze_geometry(model, *, channels=3, registry=None):
