@@ -511,6 +511,7 @@ def test_single_output_valid_input_step_is_reduced_by_upsample_safe_step_without
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
     torch.nn.Module.__init__(scnn)
+    scnn.analytical_plan = None
     scnn.tile_shape = (1, 1, 64, 64)
     scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
     scnn.geometry.tile_output_shapes = [(1, 1, 32, 32)]

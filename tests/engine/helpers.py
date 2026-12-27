@@ -10,6 +10,7 @@ def _metadata_only_scnn(module):
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
+    scnn.analytical_plan = None
     scnn.stream_module = module
     scnn.geometry.module_stats = {}
     return scnn

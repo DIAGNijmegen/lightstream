@@ -247,6 +247,7 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
+    scnn.analytical_plan = None
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
@@ -281,6 +282,7 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
     restored.geometry = ModelTileGeometry()
     restored._forward_state = ForwardState()
     nn.Module.__init__(restored)
+    restored.analytical_plan = None
     restored.stream_module = scnn.stream_module
     restored.geometry.module_stats = {}
     restored.disable = lambda: None

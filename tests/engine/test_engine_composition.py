@@ -9,6 +9,43 @@ from tests.helpers.equivalence import Result, assert_equivalent
 
 
 @pytest.mark.cpu_safe
+@pytest.mark.parametrize("first", ["engine", "scnn"])
+def test_fresh_engine_import_order(first):
+    """Both lazy packages resolve the same historical class before any layer can run."""
+    import subprocess
+    import sys
+
+    script = """
+import sys
+from importlib import import_module
+
+import torch
+
+
+def reject_model_call(*args, **kwargs):
+    raise AssertionError("Engine imports must never execute a neural module")
+
+
+torch.nn.Module.__call__ = reject_model_call
+torch.nn.Module._call_impl = reject_model_call
+implementation = "lightstream.core.engine.streaming_engine"
+first, second = sys.argv[1:]
+package = import_module("lightstream.core." + first)
+if implementation in sys.modules:
+    raise AssertionError("The package eagerly imported the streaming implementation")
+resolved = package.StreamingEngine
+other = import_module("lightstream.core." + second)
+from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
+
+if not (resolved is other.StreamingEngine is StreamingCNN is StreamingEngine):
+    raise AssertionError("Supported paths loaded different engine classes")
+"""
+    second = "scnn" if first == "engine" else "engine"
+    subprocess.run([sys.executable, "-c", script, first, second], check=True, timeout=30)
+
+
+@pytest.mark.cpu_safe
 def test_engine_identity_and_historical_exports():
     """Each supported entry point resolves to one directly composed class."""
     from lightstream.core import engine, scnn
