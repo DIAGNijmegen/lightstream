@@ -1,8 +1,9 @@
+from types import SimpleNamespace
+
+from lightstream import prepare_streaming
+from lightstream.core.defaults import production_registry
+from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from lightstream.core.scnn.utils import Box, Lost, Sides
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.layers import StreamingConv2d
-from lightstream.core.engine.state import ForwardState
 from lightstream.core.engine.saliency import backward_saliency_hook
 import copy
 import torch.nn as nn
@@ -10,6 +11,15 @@ import pytest
 import torch
 
 
+@pytest.fixture
+def gpu():
+    """Require CUDA for both stream preparation and the native saliency oracle."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for saliency integration")
+    return {"device": torch.device("cuda"), "dtype": torch.float64}
+
+
+@pytest.mark.cuda
 @pytest.mark.parametrize(
     ("saliency", "diagnose_saliency_assembly", "expect_saliency", "expect_diagnostics"),
     [
@@ -20,18 +30,18 @@ import torch
     ],
 )
 def test_saliency_diagnostic_state_is_opt_in(
-    saliency, diagnose_saliency_assembly, expect_saliency, expect_diagnostics
+    gpu, saliency, diagnose_saliency_assembly, expect_saliency, expect_diagnostics
 ):
-    scnn = StreamingCNN(
-        torch.nn.Sequential(torch.nn.Conv2d(3, 2, kernel_size=3, padding=1)),
-        tile_shape=(1, 3, 4, 4),
+    scnn = prepare_streaming(
+        torch.nn.Sequential(torch.nn.Conv2d(3, 2, kernel_size=3, padding=1)).to(**gpu).eval(),
+        tile_size=4, verbose=False,
         saliency=saliency,
         diagnose_saliency_assembly=diagnose_saliency_assembly,
         copy_to_gpu=False,
-        statistics_on_cpu=False,
+        statistics_on_cpu=False, normalize_on_gpu=False,
     )
 
-    scnn(torch.rand(1, 3, 4, 4))
+    scnn(torch.rand(1, 3, 4, 4, **gpu))
 
     assert hasattr(scnn, "saliency_map") is expect_saliency
     for name in (
@@ -44,10 +54,11 @@ def test_saliency_diagnostic_state_is_opt_in(
     ):
         assert hasattr(scnn, name) is expect_diagnostics
 
-def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
+
+@pytest.mark.cuda
+def test_saliency_backward_matches_reference_for_shifted_boundary_tiles(gpu):
     """Production replay preserves input and parameter gradients at shifted edges."""
     torch.manual_seed(94)
-    dtype = torch.float64
     rtol, atol = 1e-7, 1e-9
     tile_height, tile_width = 8, 8
     image_height, image_width = 11, 13
@@ -56,18 +67,19 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
         nn.Conv2d(3, 4, kernel_size=3, padding=1),
         nn.Softplus(),
         nn.Conv2d(4, 2, kernel_size=3, padding=1),
-    ).to(dtype=dtype).eval()
+    ).to(**gpu).eval()
     reference = copy.deepcopy(model)
-    scnn = StreamingCNN(
-        model,
-        tile_shape=(1, 3, tile_height, tile_width),
+    registry = production_registry()
+    registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True)
+    scnn = prepare_streaming(
+        model, tile_size=tile_height, verbose=False, registry=registry,
         deterministic=True,
         saliency=True,
         copy_to_gpu=False,
         statistics_on_cpu=False,
         normalize_on_gpu=False,
     )
-    image = torch.randn(1, 3, image_height, image_width, dtype=dtype)
+    image = torch.randn(1, 3, image_height, image_width, **gpu)
 
     streamed_output = scnn(image)
     safe_height, safe_width = scnn._compute_internal_safe_input_step()
@@ -88,7 +100,8 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
     reference_input = image.detach().clone().requires_grad_(True)
     reference_output = reference(reference_input)
     torch.autograd.backward(reference_output, output_gradient)
-    reference_saliency = reference_input.grad
+    assert reference_input.grad is not None
+    reference_saliency = reference_input.grad.cpu()
 
     tolerance = atol + rtol * reference_saliency.abs()
     reference_support = reference_saliency.abs() > tolerance
@@ -114,16 +127,16 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles():
             msg=lambda message, name=name: f"{name}: {message}",
         )
 
+
+@pytest.mark.cpu_safe
 def test_saliency_hook_adds_overlapping_input_gradient_contributions():
     """The hook-level fixture specifically covers additive overlap arithmetic."""
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
+    scnn = SimpleNamespace()
     scnn.saliency_map = torch.zeros(1, 3, 4, 7, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
 
-    input_conv = StreamingConv2d(3, 2, kernel_size=1).double()
+    input_conv = SimpleNamespace(in_channels=3, stride=1)
     input_conv.grad_lost = Lost(0, 0, 0, 0)
     input_conv.output_stride = torch.tensor([1, 1, 1])
     expected = torch.zeros_like(scnn.saliency_map)
@@ -150,15 +163,15 @@ def test_saliency_hook_adds_overlapping_input_gradient_contributions():
     assert scnn.saliency_map[0, 0, 0, 3].item() == 3
     torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
 
+
+@pytest.mark.cpu_safe
 def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
+    scnn = SimpleNamespace()
     scnn.saliency_map = torch.zeros(1, 3, 4, 5, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
 
-    input_conv = StreamingConv2d(3, 2, kernel_size=1).double()
+    input_conv = SimpleNamespace(in_channels=3, stride=1)
     input_conv.grad_lost = Lost(0, 0, 0, 0)
     input_conv.output_stride = torch.tensor([1, 1, 1])
     input_conv.input_loc = Box(0, 4, 0, 4, Sides(True, True, False, True))
@@ -177,15 +190,15 @@ def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
     assert not scnn.saliency_coverage_map[..., 4].any()
     torch.testing.assert_close(scnn.saliency_nonzero_coverage_map, scnn.saliency_map.ne(0))
 
+
+@pytest.mark.cpu_safe
 def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
+    scnn = SimpleNamespace()
     scnn.saliency_map = torch.zeros(1, 3, 12, 13, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
 
-    input_conv = StreamingConv2d(3, 2, kernel_size=3, stride=2, padding=1).double()
+    input_conv = SimpleNamespace(in_channels=3, stride=2)
     input_conv.grad_lost = Lost(0, 0, 0, 0)
     input_conv.output_stride = torch.tensor([1, 1, 1])
     input_conv.input_loc = Box(3, 4, 5, 6, Sides(False, False, True, True))
@@ -205,10 +218,10 @@ def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
     torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
     assert scnn.saliency_coverage_map[:, :, 3:7, 5:11].all()
 
+
+@pytest.mark.cpu_safe
 def test_saliency_diagnostics_capture_stages_without_changing_production_map():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
+    scnn = SimpleNamespace()
     scnn.diagnose_saliency_assembly = True
     scnn.saliency_map = torch.zeros(1, 3, 6, 6)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -224,7 +237,7 @@ def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     }
     scnn._saliency_diagnostic_destination_coverage = torch.zeros(6, 6, dtype=torch.bool)
 
-    input_conv = StreamingConv2d(3, 2, kernel_size=1)
+    input_conv = SimpleNamespace(in_channels=3, stride=1)
     input_conv.grad_lost = Lost(1, 1, 1, 1)
     input_conv.output_stride = torch.tensor([1, 1, 1])
     input_conv.input_loc = Box(0, 6, 0, 6, Sides(True, True, False, False))
@@ -244,4 +257,3 @@ def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., :5, :5].eq(1).all()
     assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., 5, :].eq(0).all()
     assert scnn.saliency_diagnostic_write_count_maps["ownership"][..., :5, :5].eq(1).all()
-
