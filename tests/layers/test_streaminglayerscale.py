@@ -1,5 +1,3 @@
-import sys
-import types
 from copy import deepcopy
 
 import pytest
@@ -11,6 +9,7 @@ from lightstream.core.layers import LayerScale, StreamingLayerScale
 from lightstream.core.layers import LayerScale as ImportedLayerScale
 
 
+@pytest.mark.cuda
 def test_layer_scale_scalar_shape_forward_matches_raw_multiplication():
     x = torch.randn(2, 3, 5, 7)
     module = LayerScale(shape=1, init_value=1.75)
@@ -19,6 +18,7 @@ def test_layer_scale_scalar_shape_forward_matches_raw_multiplication():
     torch.testing.assert_close(module(x), x * module.weight)
 
 
+@pytest.mark.cuda
 def test_layer_scale_channel_shape_broadcasts_across_spatial_dimensions():
     x = torch.randn(2, 3, 5, 7)
     module = LayerScale(shape=(1, 3, 1, 1), init_value=1.0)
@@ -28,6 +28,7 @@ def test_layer_scale_channel_shape_broadcasts_across_spatial_dimensions():
     torch.testing.assert_close(module(x), expected)
 
 
+@pytest.mark.cuda
 def test_layer_scale_broadcasts_supported_shapes():
     x = torch.randn(2, 3, 5, 7)
     for shape in (1, (1,), torch.Size([3, 1, 1]), (1, 3, 1, 1)):
@@ -35,18 +36,21 @@ def test_layer_scale_broadcasts_supported_shapes():
         torch.testing.assert_close(module(x), x * module.weight)
 
 
+@pytest.mark.cuda
 def test_layer_scale_defaults_to_identity_at_initialization_multiplier_zero():
     module = LayerScale((1, 4, 1, 1))
     assert torch.count_nonzero(module.weight) == 0
     torch.testing.assert_close(module(torch.randn(2, 4, 3, 3)), torch.zeros(2, 4, 3, 3))
 
 
+@pytest.mark.cuda
 def test_layer_scale_rejects_unbroadcastable_shape_with_clear_message():
     module = LayerScale((2,))
     with pytest.raises(ValueError, match="cannot broadcast to input shape"):
         module(torch.randn(1, 3, 4, 5))
 
 
+@pytest.mark.cpu_safe
 def test_streaming_layer_scale_round_trip_preserves_state_dict_metadata():
     module = LayerScale((1, 3, 1, 1), init_value=0.25).to(dtype=torch.float64)
     module.weight.requires_grad = False
@@ -66,13 +70,14 @@ def test_streaming_layer_scale_round_trip_preserves_state_dict_metadata():
     torch.testing.assert_close(restored.weight, module.weight)
 
 
+@pytest.mark.cpu_safe
 def test_streaming_layer_scale_public_export():
     assert ImportedLayerScale is LayerScale
     assert StreamingLayerScale.__name__ == "StreamingLayerScale"
 
 
-def test_constructor_keeps_layer_scale_streamable(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_constructor_keeps_layer_scale_streamable():
     from lightstream.core.constructor import StreamingConstructor
 
     constructor = StreamingConstructor(
@@ -92,8 +97,8 @@ class SmallLayerScaleNet(torch.nn.Module):
         return self.downstream(torch.relu(self.scale(self.upstream(x))))
 
 
-def test_scnn_layer_scale_forward_backward_parity(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cuda
+def test_scnn_layer_scale_forward_backward_parity():
     from lightstream.core.scnn.scnn import StreamingCNN
 
     torch.manual_seed(404)
@@ -152,6 +157,7 @@ class SmallLayerScaleReducerNet(torch.nn.Module):
         return self.head(self.features(x))
 
 
+@pytest.mark.cuda
 def test_scnn_layer_scale_reducer_head_forward_backward_scale_gradient_parity():
     from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -203,11 +209,9 @@ class SpatiallyDependentLayerScaleNet(torch.nn.Module):
         return self.downstream(torch.relu(self.scale(self.upstream(x))))
 
 
-def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
-    monkeypatch,
-):
+@pytest.mark.cuda
+def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles():
     """A pre-spatial scale must retain dependency gradients from tile halos."""
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
     from lightstream.core.scnn.scnn import StreamingCNN
 
     torch.manual_seed(406)
@@ -308,3 +312,35 @@ def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
                 rtol=1e-4,
                 msg=f"cycle {cycle}: {name}",
             )
+
+
+@pytest.mark.cuda
+@pytest.mark.cuda_integration
+def test_compiled_cuda_scale_and_gradients_match_direct_product():
+    """Require one full Inductor graph and the exact dyadic broadcast adjoint."""
+    if not hasattr(torch, "compile"):
+        pytest.fail("The CUDA compilation control requires torch.compile")
+    layer = StreamingLayerScale((1, 3, 1, 1)).double().cuda()
+    with torch.no_grad():
+        layer.weight.copy_(torch.tensor([0.25, -0.5, 1.5], device="cuda").view_as(layer.weight))
+
+    def apply_scale(image):
+        if not torch.compiler.is_compiling():
+            pytest.fail("Compilation disabled or eager fallback selected")
+        return layer(image)
+
+    compiled = torch.compile(apply_scale, backend="inductor", fullgraph=True)
+    for height, width in ((7, 9), (19, 21)):
+        layer.zero_grad(set_to_none=True)
+        data = torch.arange(3 * height * width, dtype=torch.float64, device="cuda")
+        image = (data.view(1, 3, height, width) / 16).requires_grad_()
+        upstream = image.detach().flip(-1) / 4
+        expected = image.detach() * layer.weight.detach()
+        actual = compiled(image)
+        assert actual.is_cuda
+        actual.backward(upstream)
+        # Exact binary fractions keep both reduction orders representable.
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(image.grad, upstream * layer.weight.detach(), rtol=0, atol=0)
+        expected_weight = (image.detach() * upstream).sum((0, 2, 3), keepdim=True)
+        torch.testing.assert_close(layer.weight.grad, expected_weight, rtol=0, atol=0)

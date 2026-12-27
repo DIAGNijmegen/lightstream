@@ -8,6 +8,7 @@ from lightstream.core.layers.streamingneighborhoodattention import NeighborhoodA
 from lightstream.core.scnn.scnn import StreamingCNN
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [("add", torch.add), ("multiply", torch.mul)],
@@ -19,6 +20,7 @@ def test_streaming_merge_has_exact_eager_semantics(mode, expected):
     assert torch.equal(StreamingMerge(mode)(a, b), expected(a, b))
 
 
+@pytest.mark.cuda
 def test_streaming_merge_multiply_retains_pytorch_overflow_semantics():
     a = torch.full((1, 1, 2, 2), 1e30)
     b = torch.full((1, 1, 2, 2), 1e30)
@@ -29,6 +31,7 @@ def test_streaming_merge_multiply_retains_pytorch_overflow_semantics():
     assert torch.isinf(result).all()
 
 
+@pytest.mark.cuda
 def test_streaming_merge_multiply_statistics_mode_preserves_finite_gradients():
     merge = StreamingMerge("multiply")
     merge._streaming_statistics_mode = True
@@ -43,16 +46,19 @@ def test_streaming_merge_multiply_statistics_mode_preserves_finite_gradients():
     assert b.grad is not None and torch.isfinite(b.grad).all() and torch.count_nonzero(b.grad)
 
 
+@pytest.mark.cpu_safe
 def test_streaming_merge_rejects_unknown_mode():
     with pytest.raises(ValueError, match="mode must be one of"):
         StreamingMerge("subtract")
 
 
+@pytest.mark.cuda
 def test_streaming_merge_requires_matching_spatial_shapes():
     with pytest.raises(ValueError, match="compatible spatial shapes"):
         StreamingMerge("add")(torch.ones(1, 2, 3, 4), torch.ones(1, 2, 4, 4))
 
 
+@pytest.mark.cpu_safe
 def test_streaming_constructor_preserves_merge_boundaries():
     constructor = StreamingConstructor(torch.nn.Linear(2, 2), tile_size=4)
 
@@ -85,6 +91,7 @@ class _AttentionResidual(torch.nn.Module):
         return self.merge(value, self.attention(value))
 
 
+@pytest.mark.cuda
 def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradient():
     """Residual identity ownership must not discard attention halo gradients."""
 
@@ -93,7 +100,7 @@ def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradien
     module = _AttentionResidual(channels)
     full_module = _AttentionResidual(channels)
     full_module.load_state_dict(module.state_dict())
-    streaming = StreamingCNN(module, tile_shape=(1, channels, 11, 13), copy_to_gpu=True)
+    streaming = StreamingCNN(module, tile_shape=(1, channels, 11, 13), copy_to_gpu=True, statistics_on_cpu=False)
 
     # Kernel-7 leaves 5x7 owned queries per regular tile.  Both 16 and 19
     # require the final tile to shift backwards and overlap its predecessor.
