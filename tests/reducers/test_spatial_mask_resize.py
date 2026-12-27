@@ -6,6 +6,9 @@ from lightstream.core.reducers.utils import prepare_spatial_mask
 from lightstream.core.reducers.adapter import ReducerAdapter
 
 
+pytestmark = pytest.mark.cuda
+
+
 @pytest.mark.parametrize("reducer_cls", [MeanReducer, SumReducer])
 def test_mask_resize_settings_survive_streaming_conversion_round_trip(reducer_cls):
     reducer = reducer_cls(mask_resize=True, mask_resize_mode="nearest")

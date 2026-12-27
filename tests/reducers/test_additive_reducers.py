@@ -9,7 +9,10 @@ from lightstream.core.reducers import (AdditiveReducer, MeanReducer, GeMReducer,
                                        SoftmaxAttentionReducer, MSEReducer,
                                        AttentionKLDivergenceReducer)
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN
+from tests.reducers._streaming import stream_head
+
+
+pytestmark = pytest.mark.cuda
 
 
 class WeightedMean(AdditiveReducer):
@@ -122,9 +125,7 @@ def test_custom_integer_count_end_to_end_and_checkpoint_identity():
     expected = reference(image, mask=mask)
     expected.backward(upstream)
 
-    streamed = StreamingCNN(model, tile_shape=(2, 3, 4, 4), deterministic=True,
-                            saliency=False, copy_to_gpu=False, statistics_on_cpu=False,
-                            normalize_on_gpu=False)
+    streamed = stream_head(model, batch=2)
     assert model.reducer.reducer.scale is parameter
     assert any(item is parameter for group in optimizer.param_groups for item in group["params"])
     assert set(model.state_dict()) == original_keys

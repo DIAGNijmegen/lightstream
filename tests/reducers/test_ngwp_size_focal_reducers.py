@@ -9,6 +9,9 @@ from lightstream.core.reducers import NGWPReducer, SizeFocalReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
 
 
+pytestmark = pytest.mark.cuda
+
+
 def _stream(reducer, inputs, mask=None):
     x = inputs[0]
     stream = ReducerAdapter(reducer)
