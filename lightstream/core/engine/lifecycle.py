@@ -1,16 +1,21 @@
 """Bound lifecycle callbacks for explicit image, pass and tile scopes.
 
 Create bindings when installation changes, and retain the same bindings and image
-scope until delayed replay finishes. The current engine routes do not use this
-module yet; later orchestration owns session reuse and replay traversal.
+scope until delayed replay finishes. The two traversals share the recorded plan
+and close their callbacks through the same image owner.
 """
 
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from lightstream.core.engine.image_tile_plan import ImageTilePlan
+from .planning import ImageTilePlan
 from lightstream.core.geometry import Sides
+from lightstream.core.layers.conv import StreamingConv2d
+from lightstream.core.layers.upsample import StreamingUpsample2d
+from lightstream.core.layers.layer_norm import StreamingChannelLayerNorm
+from lightstream.core.layers.layer_scale import StreamingLayerScale
+from lightstream.core.layers.neighborhood_attention import StreamingNeighborhoodAttention2D
 
 
 class FrozenBox(NamedTuple):
@@ -123,3 +128,27 @@ class LifecycleBindings:
     def tile(self, context):
         """Open a tile scope shared by all participating callbacks."""
         return self._scope(self._tile, context)
+
+
+BACKWARD_STREAMING_MODULE_TYPES = (
+    StreamingConv2d,
+    StreamingUpsample2d,
+    StreamingChannelLayerNorm,
+    StreamingLayerScale,
+    StreamingNeighborhoodAttention2D,
+)
+
+
+def _is_backward_streaming_module(module):
+    """Return True for streaming modules that need backward tile location state."""
+    return isinstance(module, BACKWARD_STREAMING_MODULE_TYPES)
+
+
+def bind_lifecycle(model):
+    """Discover optional callbacks and legacy location consumers once."""
+    modules = tuple(model.modules())
+    locations = tuple(
+        layer for layer in modules
+        if _is_backward_streaming_module(layer) and not hasattr(layer, "begin_tile")
+    )
+    return LifecycleBindings(modules), locations

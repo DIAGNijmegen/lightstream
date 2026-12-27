@@ -100,6 +100,8 @@ See [input gradient capture](../MANUAL_CHECKS.md#input-gradient-capture) for sal
 
 See [reducer masks and shared gradients](../MANUAL_CHECKS.md#reducer-masks-and-shared-gradients) for fully masked payloads and reducer gradient accumulation across domains.
 
+See [engine composition and public aliases](../MANUAL_CHECKS.md#engine-composition-and-public-aliases) for public compatibility paths, plan installation and restoration.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

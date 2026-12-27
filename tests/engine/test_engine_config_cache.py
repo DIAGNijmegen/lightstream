@@ -13,7 +13,8 @@ from lightstream.core.layers import (
 from lightstream.core.scnn.utils import Lost
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.state import ForwardState
+from lightstream.core.engine.tiled_backward import _single_head_traversal
 from lightstream.core.engine.layer_conversion import convert_modules_for_streaming, reset_converted_modules
 import logging
 import math
@@ -39,7 +40,7 @@ class _BackwardReplayPrecisionProbe(StreamingConv2d):
 def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
@@ -54,7 +55,7 @@ def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     return scnn.geometry.module_stats[module]["backward_valid_lost"]
 
@@ -89,7 +90,7 @@ class _BackwardReplayPrecisionProbe(StreamingConv2d):
 def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
@@ -104,7 +105,7 @@ def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     return scnn.geometry.module_stats[module]["backward_valid_lost"]
 def _seen_indices_by_module(scnn: StreamingCNN):
@@ -201,7 +202,7 @@ def test_backward_replay_uses_autocast_only_for_low_precision(
 def test_convert_and_reset_every_supported_layer_type():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn._streaming_reducers = []
 
     conv = nn.Conv2d(3, 3, kernel_size=1)
@@ -244,8 +245,9 @@ def test_convert_and_reset_every_supported_layer_type():
 def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
+    scnn.analytical_plan = None
     scnn.eps = 1e-5
     scnn.dtype = torch.float32
     scnn.device = torch.device("cpu")
@@ -259,7 +261,7 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
 
     with torch.no_grad():
         output = module(inpt)
-        scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     module_stats = scnn.geometry.module_stats[module]
     assert module_stats["dilation"] == (1, 2, 3)
@@ -278,8 +280,9 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
     state = scnn.get_tile_cache()
     restored = StreamingCNN.__new__(StreamingCNN)
     restored.geometry = ModelTileGeometry()
-    restored._forward_state = TiledForwardState()
+    restored._forward_state = ForwardState()
     nn.Module.__init__(restored)
+    restored.analytical_plan = None
     restored.stream_module = scnn.stream_module
     restored.geometry.module_stats = {}
     restored.disable = lambda: None
@@ -447,20 +450,16 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
 def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
     scnn.geometry.output_stride = torch.tensor([1, 1, 1])
     scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
-    scnn._compute_internal_alignment = lambda: (8, 8)
 
     image = torch.empty(1, 3, 4000, 1920)
     grad_tensors = [torch.empty(1, 1, 4000, 1920)]
 
-    tile_iter = scnn._prepare_backward_tile_iter_single_head(
-        image=image,
-        grad_tensors=grad_tensors,
-        tile_height=1920,
-        tile_width=1920,
+    _, tile_iter = _single_head_traversal(
+        scnn.geometry, (8, 8), image, grad_tensors, 1920, 1920,
     )
 
     y_starts = [input_y for input_y, _input_x, _sides in tile_iter]
@@ -471,22 +470,19 @@ def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
 def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
     scnn.geometry.output_stride = torch.tensor([1, 1, 1])
     scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
-    scnn._compute_internal_alignment = lambda: (8, 8)
     scnn.debug_backward_tile_alignment = True
 
     image = torch.empty(1, 3, 4022, 1920)
     grad_tensors = [torch.empty(1, 1, 4022, 1920)]
 
-    with caplog.at_level(logging.DEBUG, logger="lightstream.core.engine._shared"):
-        tile_iter = scnn._prepare_backward_tile_iter_single_head(
-            image=image,
-            grad_tensors=grad_tensors,
-            tile_height=1920,
-            tile_width=1920,
+    with caplog.at_level(logging.DEBUG, logger="lightstream.core.engine.tiled_backward"):
+        _, tile_iter = _single_head_traversal(
+            scnn.geometry, (8, 8), image, grad_tensors, 1920, 1920,
+            debug=scnn.debug_backward_tile_alignment,
         )
 
     bottom_tile_y, _bottom_tile_x, bottom_tile_sides = tile_iter[-1]

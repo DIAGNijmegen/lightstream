@@ -57,13 +57,13 @@ def test_named_nat_factory_uses_supplied_geometry_cache(monkeypatch):
     first = nat_factories.streaming_nat_nano(tile_size=8, pretrained=False, verbose=False,
         mean=(0, 0, 0), std=(1, 1, 1))
     cache = first.get_tile_cache()
-    from lightstream.core.engine.model_configuration import ModelConfigurationMixin
+    from lightstream.core.engine.streaming_engine import StreamingEngine
     measured = []
-    original = ModelConfigurationMixin._measure_geometry
+    original = StreamingEngine._measure_geometry
     def count_measure(engine):
         measured.append(True)
         return original(engine)
-    monkeypatch.setattr(ModelConfigurationMixin, "_measure_geometry", count_measure)
+    monkeypatch.setattr(StreamingEngine, "_measure_geometry", count_measure)
     engine = nat_factories.streaming_nat_nano(tile_size=8, pretrained=False, verbose=False,
         mean=(0, 0, 0), std=(1, 1, 1), tile_cache=cache)
     assert isinstance(engine.stream_module[0], StreamingNeighborhoodAttention2D)

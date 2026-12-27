@@ -653,7 +653,7 @@ def test_scnn_multi_input_reducer_failure_on_shape_mismatch():
     scnn._forward_state.reducer_input_indices = {0: (0, 1)}
     bad_outputs = (torch.randn(1, 3, 3, 3), torch.randn(1, 3, 2, 3), torch.randn(1, 3, 3, 3))
     with pytest.raises(RuntimeError, match="intersection"):
-        scnn._stitch_forward_outputs([None, None, None], bad_outputs, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
+        scnn._assembly()._stitch_forward_outputs([None, None, None], bad_outputs, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
 
 def test_scnn_multi_input_reducer_failure_on_input_order_mismatch():
     torch.manual_seed(113)
@@ -662,7 +662,7 @@ def test_scnn_multi_input_reducer_failure_on_input_order_mismatch():
     scnn._forward_state.reducer_head_map = {0: scnn.stream_module.reducer}
     scnn._forward_state.reducer_input_indices = {0: (0, 2, 1)}
     with pytest.raises(RuntimeError, match="input index order mismatch"):
-        scnn._stitch_forward_outputs([None, None, None], (torch.randn(1, 3, 3, 3),) * 3, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
+        scnn._assembly()._stitch_forward_outputs([None, None, None], (torch.randn(1, 3, 3, 3),) * 3, 0, 0, type('S', (), dict(top=False,left=False,right=False,bottom=False))(), None)
 
 def test_fused_attention_gem_adapter_captures_all_inputs():
     reducer = ReducerAdapter(FusedAttentionGeMReducer(value_weights=(0.2, 0.5, 0.3)))

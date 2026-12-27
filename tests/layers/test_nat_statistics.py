@@ -29,7 +29,7 @@ def _statistics_collector():
     collector._saved_tensors = {}
     collector.geometry.module_stats = {}
     collector._print_verbose = lambda *args, **kwargs: None
-    return collector
+    return collector._geometry_probe()
 
 
 @pytest.mark.parametrize("invalid_output_value", [0.0, float("nan")])

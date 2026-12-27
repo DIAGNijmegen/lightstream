@@ -126,7 +126,7 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
     from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
     from lightstream.core.analytical_geometry.operators.base import Operand
     from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
-    from lightstream.core.engine.image_tile_plan import ImageTilePlan
+    from lightstream.core.engine.planning import ImageTilePlan
     from lightstream.core.geometry import tile_grid
     from lightstream.core.registry import OperatorRegistration
 

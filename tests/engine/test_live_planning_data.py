@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lightstream.core.engine.image_tile_plan import ImageTilePlan
+from lightstream.core.engine.planning import ImageTilePlan
 from lightstream.core.engine.planning import (
     compute_full_output_sizes,
     compute_multi_output_input_step,

@@ -148,7 +148,7 @@ def test_bilinear_upsample_statistics_add_explicit_border_loss():
 
     with torch.no_grad():
         output = module(inpt)
-        scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     lost = scnn.geometry.module_stats[module]["lost"]
     assert (lost.top, lost.bottom, lost.left, lost.right) == (1, 1, 1, 1)
@@ -173,7 +173,7 @@ def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
 
     with torch.no_grad():
         output = module(inpt)
-        scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     lost = scnn.geometry.module_stats[module]["lost"]
     assert lost == Lost(0, 0, 0, 0)
@@ -204,7 +204,7 @@ def test_bilinear_upsample_statistics_scale_factor_loss_formula(scale_factor, ex
 
     with torch.no_grad():
         output = module(inpt)
-        scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     lost = scnn.geometry.module_stats[module]["lost"]
     assert (lost.top, lost.bottom, lost.left, lost.right) == (
@@ -394,8 +394,8 @@ def test_upsample_statistics_store_pre_upsample_output_stride():
     output = module(inpt)
 
     with torch.no_grad():
-        scnn._forward_gather_statistics_hook(module, (inpt,), output.detach().clone())
-    scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output.detach().clone())
+    scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     stats = scnn.geometry.module_stats[module]
     assert stats["output_stride"].tolist() == [1, 1, 1]
@@ -419,7 +419,7 @@ def test_upsample_backward_statistics_store_backward_valid_lost():
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     assert scnn.geometry.module_stats[module]["backward_valid_lost"] == Lost(0, 0, 0, 0)
 
@@ -440,7 +440,7 @@ def test_nearest_upsample_backward_statistics_do_not_store_bilinear_input_lost()
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     stats = scnn.geometry.module_stats[module]
     assert stats["backward_valid_lost"] == Lost(0, 0, 0, 0)
@@ -511,6 +511,7 @@ def test_single_output_valid_input_step_is_reduced_by_upsample_safe_step_without
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
     torch.nn.Module.__init__(scnn)
+    scnn.analytical_plan = None
     scnn.tile_shape = (1, 1, 64, 64)
     scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
     scnn.geometry.tile_output_shapes = [(1, 1, 32, 32)]

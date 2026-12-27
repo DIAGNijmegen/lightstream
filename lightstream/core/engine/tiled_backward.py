@@ -3,189 +3,112 @@
 Replay accumulates gradients across overlapping input tiles.
 """
 
+from dataclasses import dataclass
 import logging
 import math
 
 import torch
 
-from lightstream.core.geometry import Box, H_DIM, Lost, Sides, W_DIM, _new_value_indices
+from lightstream.core.geometry import Box, H_DIM, Sides, W_DIM, _new_value_indices
 from lightstream.core.outputs import _flatten_output_structure
 
-from ._shared import logger
-from .image_tile_plan import ImageTilePlan
-from .saliency import capture_input_gradient
+from .assembly import _slice_reducer_mask
+from .planning import ImageTilePlan
+
+logger = logging.getLogger(__name__)
 
 
-class TiledBackwardMixin:
-    """Prepare and execute backward replay for individual tiles.
-    """
-    def _prepare_backward_tile_iter_single_head(self, image, grad_tensors, tile_height, tile_width):
-        """Plan replay tiles for a single output head and its gradient.
+def _single_head_traversal(geometry, alignment, image, grad_tensors, tile_height, tile_width, *, debug=False):
+    """Keep the original output-space edge snap for unrecorded single heads."""
+    grad_lost = geometry.tile_gradient_lost
+    output_height = geometry.tile_output_shape[H_DIM]
+    output_width = geometry.tile_output_shape[W_DIM]
+    valid_grad_height = (tile_height - grad_lost.top - grad_lost.bottom) // int(geometry.output_stride[1])
+    valid_grad_height *= int(geometry.output_stride[1])
+    valid_grad_width = (tile_width - grad_lost.left - grad_lost.right) // int(geometry.output_stride[2])
+    valid_grad_width *= int(geometry.output_stride[2])
 
-        Parameters
-        ----------
-        image : torch.Tensor
-            Input tensor in NCHW layout.
-        grad_tensors : list of torch.Tensor or None
-            Flat gradients corresponding to the output heads.
-        tile_height : int
-            Input tile height in pixels.
-        tile_width : int
-            Input tile width in pixels.
-        """
-        _, tiles = self._single_head_traversal(image, grad_tensors, tile_height, tile_width)
-        return tiles
+    internal_align_h, internal_align_w = alignment
+    valid_grad_height = max(
+        internal_align_h,
+        (valid_grad_height // internal_align_h) * internal_align_h,
+    )
+    valid_grad_width = max(
+        internal_align_w,
+        (valid_grad_width // internal_align_w) * internal_align_w,
+    )
 
-    def _single_head_traversal(self, image, grad_tensors, tile_height, tile_width):
-        """Keep the original output-space edge snap for unrecorded single heads."""
-        grad_lost = self.geometry.tile_gradient_lost
-        output_height = self.geometry.tile_output_shape[H_DIM]
-        output_width = self.geometry.tile_output_shape[W_DIM]
-        valid_grad_height = (tile_height - grad_lost.top - grad_lost.bottom) // int(self.geometry.output_stride[1])
-        valid_grad_height *= int(self.geometry.output_stride[1])
-        valid_grad_width = (tile_width - grad_lost.left - grad_lost.right) // int(self.geometry.output_stride[2])
-        valid_grad_width *= int(self.geometry.output_stride[2])
+    logger.debug(
+        "Backward single-head tiling step: valid_grad_height=%s, valid_grad_width=%s, internal_alignment=(%s, %s)",
+        valid_grad_height,
+        valid_grad_width,
+        internal_align_h,
+        internal_align_w,
+    )
 
-        internal_align_h, internal_align_w = self._compute_internal_alignment()
-        valid_grad_height = max(
-            internal_align_h,
-            (valid_grad_height // internal_align_h) * internal_align_h,
-        )
-        valid_grad_width = max(
-            internal_align_w,
-            (valid_grad_width // internal_align_w) * internal_align_w,
-        )
+    n_rows = math.ceil(float(image.shape[H_DIM] - grad_lost.top - grad_lost.bottom) / float(valid_grad_height))
+    n_cols = math.ceil(float(image.shape[W_DIM] - grad_lost.left - grad_lost.right) / float(valid_grad_width))
 
-        logger.debug(
-            "Backward single-head tiling step: valid_grad_height=%s, valid_grad_width=%s, internal_alignment=(%s, %s)",
-            valid_grad_height,
-            valid_grad_width,
-            internal_align_h,
-            internal_align_w,
-        )
+    if image.shape[W_DIM] <= tile_width:
+        n_cols = 1
+    if image.shape[H_DIM] <= tile_height:
+        n_rows = 1
 
-        n_rows = math.ceil(float(image.shape[H_DIM] - grad_lost.top - grad_lost.bottom) / float(valid_grad_height))
-        n_cols = math.ceil(float(image.shape[W_DIM] - grad_lost.left - grad_lost.right) / float(valid_grad_width))
+    base_grad = grad_tensors[0]
+    tile_iter = []
+    for row in range(n_rows):
+        for col in range(n_cols):
+            output_y = row * valid_grad_height // int(geometry.output_stride[1])
+            output_x = col * valid_grad_width // int(geometry.output_stride[2])
 
-        if image.shape[W_DIM] <= tile_width:
-            n_cols = 1
-        if image.shape[H_DIM] <= tile_height:
-            n_rows = 1
+            sides_top = row == 0
+            sides_left = col == 0
+            sides_bottom = output_y + output_height >= base_grad.shape[H_DIM]
+            sides_right = output_x + output_width >= base_grad.shape[W_DIM]
 
-        base_grad = grad_tensors[0]
-        tile_iter = []
-        for row in range(n_rows):
-            for col in range(n_cols):
-                output_y = row * valid_grad_height // int(self.geometry.output_stride[1])
-                output_x = col * valid_grad_width // int(self.geometry.output_stride[2])
+            if sides_bottom:
+                output_y = max(base_grad.shape[H_DIM] - output_height, 0)
+            if sides_right:
+                output_x = max(base_grad.shape[W_DIM] - output_width, 0)
 
-                sides_top = row == 0
-                sides_left = col == 0
-                sides_bottom = output_y + output_height >= base_grad.shape[H_DIM]
-                sides_right = output_x + output_width >= base_grad.shape[W_DIM]
-
-                if sides_bottom:
-                    output_y = max(base_grad.shape[H_DIM] - output_height, 0)
-                if sides_right:
-                    output_x = max(base_grad.shape[W_DIM] - output_width, 0)
-
-                input_y = int(output_y * int(self.geometry.output_stride[1]))
-                input_x = int(output_x * int(self.geometry.output_stride[2]))
-                sides = Sides(sides_left, sides_top, sides_right, sides_bottom)
-                logger.debug(
-                    "Backward single-head tile start: y=%s, x=%s, sides=%s, internal_alignment=(%s, %s)",
-                    input_y,
-                    input_x,
-                    sides,
-                    internal_align_h,
-                    internal_align_w,
-                )
-                if getattr(self, "debug_backward_tile_alignment", False) or logger.isEnabledFor(logging.DEBUG):
-                    if not sides.bottom:
-                        assert input_y % internal_align_h == 0, (
-                            f"Backward single-head non-bottom-edge tile y-start {input_y} "
-                            f"is not a multiple of internal alignment {internal_align_h}"
-                        )
-                    if not sides.right:
-                        assert input_x % internal_align_w == 0, (
-                            f"Backward single-head non-right-edge tile x-start {input_x} "
-                            f"is not a multiple of internal alignment {internal_align_w}"
-                        )
-                tile_iter.append((input_y, input_x, sides))
-
-        plan = ImageTilePlan(
-            int(image.shape[H_DIM]), int(image.shape[W_DIM]), tile_height, tile_width,
-            valid_grad_height, valid_grad_width, n_rows, n_cols, (internal_align_h, internal_align_w),
-        )
-        return plan, tile_iter
-
-    def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
-        """Replay one input tile and accumulate gradients for its output heads.
-
-        Parameters
-        ----------
-        backward_ctx : BackwardContext
-            Replay context for the current backward tile.
-        input_y : int
-            Vertical tile origin in input-image pixels.
-        input_x : int
-            Horizontal tile origin in input-image pixels.
-        sides : Sides
-            Flags identifying tile edges that touch the image boundary.
-        """
-        input_loc = Box(input_y, backward_ctx.tile_height, input_x, backward_ctx.tile_width, sides)
-        tile = backward_ctx.image[
-            :,
-            :,
-            input_y : input_y + backward_ctx.tile_height,
-            input_x : input_x + backward_ctx.tile_width,
-        ]
-
-        self._saved_tensors = {}
-
-        if not self.copy_to_gpu:
-            tile = tile.to(self.device, non_blocking=True)
-
-        for layer in self._location_layers:
-            layer.input_loc = input_loc
-
-        if self.should_normalize:
-            tile = self._normalize_on_gpu(tile)
-
-        capture = getattr(self, "_input_saliency", None)
-        with capture_input_gradient(capture, tile, input_loc, self.saliency_input_module) as tile:
-            use_cuda_autocast = (
-                self.device.type == "cuda"
-                and torch.cuda.is_available()
-                and self.dtype in (torch.float16, torch.bfloat16)
+            input_y = int(output_y * int(geometry.output_stride[1]))
+            input_x = int(output_x * int(geometry.output_stride[2]))
+            sides = Sides(sides_left, sides_top, sides_right, sides_bottom)
+            logger.debug(
+                "Backward single-head tile start: y=%s, x=%s, sides=%s, internal_alignment=(%s, %s)",
+                input_y,
+                input_x,
+                sides,
+                internal_align_h,
+                internal_align_w,
             )
-            if use_cuda_autocast:
-                with torch.autocast(device_type="cuda", dtype=self.dtype):
-                    tile_output = self.stream_module(tile)
-            else:
-                tile_output = self.stream_module(tile)
-            tile_outputs, _ = self._flatten_output_structure(tile_output)
+            if debug or logger.isEnabledFor(logging.DEBUG):
+                if not sides.bottom:
+                    assert input_y % internal_align_h == 0, (
+                        f"Backward single-head non-bottom-edge tile y-start {input_y} "
+                        f"is not a multiple of internal alignment {internal_align_h}"
+                    )
+                if not sides.right:
+                    assert input_x % internal_align_w == 0, (
+                        f"Backward single-head non-right-edge tile x-start {input_x} "
+                        f"is not a multiple of internal alignment {internal_align_w}"
+                    )
+            tile_iter.append((input_y, input_x, sides))
 
-            trimmed_outputs = []
-            trimmed_grads = []
-            for idx, head_output in enumerate(tile_outputs):
-                head_grad = backward_ctx.grad_tensors[idx]
-                if head_grad is None:
-                    continue
-                paired_output, paired_grad = self._build_head_backward_pair(
-                    head_idx=idx,
-                    head_output=head_output,
-                    tile_outputs=tile_outputs,
-                    head_grad=head_grad,
-                    tile_input_y=input_y,
-                    tile_input_x=input_x,
-                    sides=sides,
-                    backward_ctx=backward_ctx,
-                )
-                trimmed_outputs.append(paired_output)
-                trimmed_grads.append(paired_grad)
+    plan = ImageTilePlan(
+        int(image.shape[H_DIM]), int(image.shape[W_DIM]), tile_height, tile_width,
+        valid_grad_height, valid_grad_width, n_rows, n_cols, (internal_align_h, internal_align_w),
+    )
+    return plan, tile_iter
 
-            torch.autograd.backward(trimmed_outputs, trimmed_grads)
+
+class ReplayHeads:
+    """Map owned public queries to the tile tensors whose gradients are replayed."""
+
+    def __init__(self, assembly, tile_shape):
+        self.assembly = assembly
+        self.tile_shape = tile_shape
+        self.ownership = [Box(0, 0, 0, 0, None) for _ in assembly.geometry.tile_output_shapes]
 
     def _build_head_backward_pair(
         self,
@@ -216,27 +139,27 @@ class TiledBackwardMixin:
             Horizontal input-tile origin in image pixels.
         sides : Sides
             Flags identifying tile edges that touch the image boundary.
-        backward_ctx : BackwardContext
+        backward_ctx : ReplayInputs
             Replay context for the current backward tile.
         """
-        head_lost = self._get_tile_lost_for_sides(sides, self.geometry.tile_output_lost_all[head_idx])
+        head_lost = self.assembly._get_tile_lost_for_sides(sides, self.assembly.geometry.tile_output_lost_all[head_idx])
         head_tile_height = head_output.shape[H_DIM]
         head_tile_width = head_output.shape[W_DIM]
-        head_output_y, head_output_x, is_reducer_head = self._build_head_output_window(
+        head_output_y, head_output_x, is_reducer_head = self.assembly._build_head_output_window(
             head_idx=head_idx,
             tile_input_y=tile_input_y,
             tile_input_x=tile_input_x,
             sides=sides,
-            output_heights=backward_ctx.output_heights,
-            output_widths=backward_ctx.output_widths,
+            output_heights=self.assembly.state.output_heights,
+            output_widths=self.assembly.state.output_widths,
             head_grad=head_grad,
             tile_output_shape=head_output.shape,
         )
 
         if is_reducer_head:
-            gradient = self._build_reducer_gradient(head_grad)
+            gradient = self.assembly._build_reducer_gradient(head_grad)
         else:
-            gradient = self._slice_non_reducer_gradient(
+            gradient = self.assembly._slice_non_reducer_gradient(
                 head_grad=head_grad,
                 head_output_y=head_output_y,
                 head_output_x=head_output_x,
@@ -244,8 +167,8 @@ class TiledBackwardMixin:
                 head_tile_width=head_tile_width,
             )
 
-        trimmed_output = self._trim_head_output(head_output, head_lost)
-        trimmed_output = trimmed_output.to(self.device, non_blocking=True)
+        trimmed_output = self.assembly._trim_head_output(head_output, head_lost)
+        trimmed_output = trimmed_output.to(self.assembly.device, non_blocking=True)
 
         if is_reducer_head:
             return self._build_reducer_backward_pair(
@@ -276,9 +199,9 @@ class TiledBackwardMixin:
         owned, updated = _new_value_indices(
             paired_output.shape,
             output_loc,
-            self._backward_head_seen_indices[head_idx],
+            self.ownership[head_idx],
         )
-        self._backward_head_seen_indices[head_idx] = updated
+        self.ownership[head_idx] = updated
         return (
             paired_output[
                 :,
@@ -293,6 +216,7 @@ class TiledBackwardMixin:
                 owned.x : owned.x + owned.width,
             ],
         )
+
     def _build_non_reducer_backward_pair(self, trimmed_output, gradient, head_lost, image):
         """Pair a trimmed spatial output with the matching gradient slice.
 
@@ -322,6 +246,7 @@ class TiledBackwardMixin:
             trimmed_grad = trimmed_grad[:, :, 0 : trimmed_output.shape[H_DIM], 0 : trimmed_output.shape[W_DIM]]
 
         return trimmed_output, trimmed_grad
+
     def _build_reducer_backward_pair(
         self,
         head_idx,
@@ -357,8 +282,8 @@ class TiledBackwardMixin:
         output_x : int
             Horizontal origin in output pixels.
         """
-        reducer = self._forward_state.reducer_head_map[head_idx]
-        ordered_indices = self._forward_state.reducer_input_indices.get(head_idx, (head_idx,))
+        reducer = self.assembly.state.reducer_head_map[head_idx]
+        ordered_indices = self.assembly.state.reducer_input_indices.get(head_idx, (head_idx,))
         if len(ordered_indices) == 1:
             reducer_input_tiles = trimmed_output
             common_dst_box = (
@@ -372,7 +297,7 @@ class TiledBackwardMixin:
                 valid_input_tiles,
                 _common_loc,
                 common_dst_box,
-            ) = self._align_reducer_input_tiles(
+            ) = self.assembly._align_reducer_input_tiles(
                 head_idx=head_idx,
                 tile_outputs=tile_outputs,
                 ordered_indices=ordered_indices,
@@ -380,12 +305,12 @@ class TiledBackwardMixin:
                 tile_input_x=tile_input_x,
                 sides=sides,
             )
-            reducer_input_tiles = tuple(t.to(self.device, non_blocking=True) for t in valid_input_tiles)
+            reducer_input_tiles = tuple(t.to(self.assembly.device, non_blocking=True) for t in valid_input_tiles)
 
         dst_y0, dst_y1, dst_x0, dst_x1 = common_dst_box
         ref = reducer_input_tiles[0] if isinstance(reducer_input_tiles, (tuple, list)) else reducer_input_tiles
-        reducer_domain_mask = self._get_prepared_reducer_domain_mask(head_idx)
-        valid_mask = self._slice_reducer_mask(
+        reducer_domain_mask = self.assembly._get_prepared_reducer_domain_mask(head_idx)
+        valid_mask = _slice_reducer_mask(
             reducer_domain_mask,
             dst_y0,
             dst_y1,
@@ -412,23 +337,51 @@ class TiledBackwardMixin:
         )
 
         return reduced_output, reduced_grad
-    def _get_tile_lost_for_sides(self, sides, output_lost=None):
-        """Omit border losses on tile sides that touch the full image boundary.
 
-        Parameters
-        ----------
-        sides : Sides
-            Flags identifying tile edges that touch the image boundary.
-        output_lost : Lost or None
-            Invalid output border widths.
-        """
-        output_lost = self.geometry.tile_output_lost if output_lost is None else output_lost
-        lost_top = output_lost.top if not sides.top else 0
-        lost_bottom = output_lost.bottom if not sides.bottom else 0
-        lost_left = output_lost.left if not sides.left else 0
-        lost_right = output_lost.right if not sides.right else 0
-        lost = Lost(lost_top, lost_left, lost_bottom, lost_right)
-        return lost
+
+@dataclass(frozen=True)
+class ReplayInputs:
+    """Hold image and output geometry for backward tile replay.
+
+    Attributes
+    ----------
+    image : torch.Tensor
+        Source image in NCHW layout.
+    grad_tensors : list
+        Flattened internal head gradients; auxiliary heads may contain None.
+    heads : ReplayHeads
+        Per-head output and ownership information for this replay.
+    """
+    image: torch.Tensor
+    grad_tensors: list
+    heads: ReplayHeads
+
+
+def replay_heads(tile_output, backward_ctx, input_y, input_x, sides):
+    """Pair every owned query once and let autograd sum common input dependencies."""
+    heads = backward_ctx.heads
+    tile_outputs, _ = _flatten_output_structure(tile_output)
+
+    trimmed_outputs = []
+    trimmed_grads = []
+    for idx, head_output in enumerate(tile_outputs):
+        head_grad = backward_ctx.grad_tensors[idx]
+        if head_grad is None:
+            continue
+        paired_output, paired_grad = heads._build_head_backward_pair(
+            head_idx=idx,
+            head_output=head_output,
+            tile_outputs=tile_outputs,
+            head_grad=head_grad,
+            tile_input_y=input_y,
+            tile_input_x=input_x,
+            sides=sides,
+            backward_ctx=backward_ctx,
+        )
+        trimmed_outputs.append(paired_output)
+        trimmed_grads.append(paired_grad)
+
+    torch.autograd.backward(trimmed_outputs, trimmed_grads)
 
 
 def map_gradients(grad, specification, public_indices, shapes, reducer_heads, head_count):

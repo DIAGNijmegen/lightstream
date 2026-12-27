@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from lightstream.core.engine.assembly import ModelOutputsMixin, claim_output_region
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.assembly import _normalize_reducer_mask, _slice_reducer_mask, OutputAssembly, claim_output_region
+from lightstream.core.engine.state import ForwardState
 from lightstream.core.geometry import Box, Sides
 
 
@@ -32,10 +32,9 @@ def test_shifted_rectangles_and_small_image_have_one_owner():
 
 
 def test_mask_grids_are_independent_and_equivalent_heads_share():
-    assembly = ModelOutputsMixin()
-    assembly._forward_state = TiledForwardState()
+    assembly = OutputAssembly(state=ForwardState())
     assembly.device = torch.device('cpu')
-    state = assembly._forward_state
+    state = assembly.state
     state.active_reducer_mask_image = torch.empty((1, 1, 3, 4))
     state.active_reducer_mask = torch.tensor([[1, 0, 0, 1], [0, 1, 1, 0], [1, 1, 0, 0]], dtype=torch.bool)
     reducer = SimpleNamespace(mask_resize=True, mask_resize_mode='nearest')
@@ -55,9 +54,9 @@ def test_mask_grids_are_independent_and_equivalent_heads_share():
 def test_invalid_mask_and_slice_are_rejected():
     image = torch.empty((2, 1, 3, 4))
     with pytest.raises(ValueError, match='must be'):
-        ModelOutputsMixin._normalize_reducer_mask(torch.ones((3, 3, 4)), image)
+        _normalize_reducer_mask(torch.ones((3, 3, 4)), image)
     with pytest.raises(ValueError, match='outside mask bounds'):
-        ModelOutputsMixin._slice_reducer_mask(torch.ones((3, 4), dtype=torch.bool), 0, 4, 0, 4,
+        _slice_reducer_mask(torch.ones((3, 4), dtype=torch.bool), 0, 4, 0, 4,
                                               context='test', expected_shape=(4, 4))
 
 
@@ -69,14 +68,13 @@ def test_mixed_dense_and_reducer_heads_are_dispatched():
         def accumulate_stream_tile(self, **kwargs):
             self.tiles.append(kwargs)
 
-    assembly = ModelOutputsMixin()
-    assembly._forward_state = TiledForwardState()
+    assembly = OutputAssembly(state=ForwardState())
     assembly.device = torch.device('cpu')
     reducer = Recorder()
-    assembly._forward_state.reducer_head_map = {1: reducer}
-    assembly._forward_state.reducer_input_indices = {1: (1,)}
-    assembly._forward_state.output_heights = [2, 2]
-    assembly._forward_state.output_widths = [3, 3]
+    assembly.state.reducer_head_map = {1: reducer}
+    assembly.state.reducer_input_indices = {1: (1,)}
+    assembly.state.output_heights = [2, 2]
+    assembly.state.output_widths = [3, 3]
     dense = torch.arange(6).reshape(1, 1, 2, 3)
     pooled_input = dense + 10
     outputs = [torch.empty_like(dense), None]
@@ -91,8 +89,7 @@ def test_mixed_dense_and_reducer_heads_are_dispatched():
 
 
 def test_dense_shifted_edge_keeps_first_owner():
-    assembly = ModelOutputsMixin()
-    assembly._forward_state = TiledForwardState()
+    assembly = OutputAssembly(state=ForwardState())
     outputs = [torch.full((1, 1, 5, 7), -1)]
     sides = Sides(False, False, False, False)
     for value, y, x in [(1, 0, 0), (2, 0, 3), (3, 2, 0), (4, 2, 3)]:
@@ -109,18 +106,17 @@ def test_dense_shifted_edge_keeps_first_owner():
 
 
 def test_release_clears_dense_ownership():
-    from lightstream.core.engine.tiled_forward import TiledForwardMixin
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
-    owner = TiledForwardMixin()
-    owner._forward_state = TiledForwardState()
+    owner = StreamingEngine.__new__(StreamingEngine)
+    owner._forward_state = ForwardState()
     owner._forward_state.dense_claimed_boxes[0] = Box(0, 3, 4, 0, None)
     owner.release_slide_state()
     assert owner._forward_state.dense_claimed_boxes == {}
 
 
 def test_dense_single_tile_clips_to_small_output():
-    assembly = ModelOutputsMixin()
-    assembly._forward_state = TiledForwardState()
+    assembly = OutputAssembly(state=ForwardState())
     outputs = [torch.full((1, 1, 2, 3), -1)]
     tile = torch.arange(20).reshape(1, 1, 4, 5)
     assembly._stitch_non_reducer_output(outputs, 0, tile, Box(0, -1, 0, -1, None))
@@ -128,14 +124,11 @@ def test_dense_single_tile_clips_to_small_output():
 
 
 def test_replay_shifted_asymmetric_edge_owns_last_gradient_once():
-    from lightstream.core.engine.tiled_backward import TiledBackwardMixin
     from lightstream.core.geometry import Lost
 
-    class AssemblyReplay(ModelOutputsMixin, TiledBackwardMixin):
-        pass
+    from lightstream.core.engine.tiled_backward import ReplayHeads
 
-    engine = AssemblyReplay()
-    engine._forward_state = TiledForwardState()
+    engine = OutputAssembly(state=ForwardState())
     engine.geometry = SimpleNamespace(
         tile_output_shapes=[(1, 1, 3, 4)],
         output_stride_per_output=[(1, 2, 2)],
@@ -143,9 +136,11 @@ def test_replay_shifted_asymmetric_edge_owns_last_gradient_once():
     )
     engine.device = torch.device('cpu')
     engine.tile_shape = (1, 1, 6, 8)
-    engine._backward_head_seen_indices = [Box(0, 0, 0, 0, None)]
+    heads = ReplayHeads(engine, engine.tile_shape)
     gradient = torch.arange(24).reshape(1, 1, 4, 6)
     context = SimpleNamespace(output_heights=[4], output_widths=[6], image=torch.empty((1, 1, 9, 13)))
+    engine.state.output_heights = context.output_heights
+    engine.state.output_widths = context.output_widths
     owned = []
     for y, x, height, width, sides in [
         (0, 0, 3, 4, Sides(True, True, False, False)),
@@ -154,7 +149,7 @@ def test_replay_shifted_asymmetric_edge_owns_last_gradient_once():
         (4, 6, 2, 3, Sides(False, False, True, True)),
     ]:
         tile = torch.empty((1, 1, height, width))
-        _, tile_gradient = engine._build_head_backward_pair(
+        _, tile_gradient = heads._build_head_backward_pair(
             0, tile, [tile], gradient, y, x, sides, context,
         )
         owned.extend(tile_gradient.flatten().tolist())
@@ -164,7 +159,7 @@ def test_replay_shifted_asymmetric_edge_owns_last_gradient_once():
         0, 4, 6, Sides(False, False, True, True), [4], [6], gradient,
         tile_output_shape=(1, 1, 2, 3),
     )[:2] == (2, 3)
-    engine._forward_state.reducer_head_map[0] = object()
+    engine.state.reducer_head_map[0] = object()
     assert engine._build_head_output_window(
         0, 4, 6, Sides(False, False, True, True), [4], [6], gradient,
         tile_output_shape=(1, 1, 2, 3),

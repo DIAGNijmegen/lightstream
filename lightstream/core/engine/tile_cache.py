@@ -5,7 +5,7 @@ The cache stores measured geometry and its format version, not a model parameter
 
 from lightstream.core.legacy_tile_schema import LEGACY_TILE_CACHE_VERSION
 
-from ._shared import (MappingProxyType)
+from types import MappingProxyType
 
 CACHE_VERSION = LEGACY_TILE_CACHE_VERSION
 

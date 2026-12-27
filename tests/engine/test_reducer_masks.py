@@ -129,7 +129,7 @@ def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain():
 
     assert len(scnn._forward_state.prepared_reducer_domain_masks) == 2
     for head_idx, reducer in scnn._forward_state.reducer_head_map.items():
-        prepared = scnn._get_prepared_reducer_domain_mask(head_idx)
+        prepared = scnn._assembly()._get_prepared_reducer_domain_mask(head_idx)
         target_shape = (
             scnn._forward_state.output_heights[head_idx],
             scnn._forward_state.output_widths[head_idx],

@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from lightstream import prepare_streaming
-from lightstream.core.engine.image_tile_plan import ImageTilePlan
+from lightstream.core.engine.planning import ImageTilePlan
 from lightstream.core.engine.lifecycle import LifecycleBindings
 from lightstream.core.engine.state import ForwardState, tensor_version, validate_image_shape
 from lightstream.core.engine.tiled_forward import bind_reducers
