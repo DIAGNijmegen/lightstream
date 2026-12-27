@@ -382,6 +382,14 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py
 
 Expect four passes and four CUDA cases deselected. The engine-first and legacy-first checks each launch an isolated Python interpreter. A stale alias, an eager engine import or a disabled stitch diagnostic should fail here. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
 
+### Specialized layers
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers
+```
+
+Expect 66 passes with 97 CUDA cases deselected by source count. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -391,7 +399,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 402 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 436 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -414,6 +422,20 @@ python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.
 ```
 
 Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Specialized layers on CUDA
+
+Run the section 3 preflight in the GPU allocation first. Stop on failure. Select ordinary FP64 and precision controls with:
+
+```sh
+python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers
+```
+
+By static inspection expect 73 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
+
+```sh
+python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/layers
+```
 
 ### Normalization and scaling on CUDA
 
@@ -580,7 +602,17 @@ try {
 }
 ```
 
-Expect one pass. The case checks CUDA at the attention boundary, compares full and streamed outputs, input and parameter gradients, and updated weights. A missing backend, incompatible version, skip or missing test ID leaves this check unverified. Do not retry on CPU or substitute the entire attention file.
+Expect one pass. The case checks CUDA at the attention boundary, compares full and streamed outputs, input and parameter gradients, and updated weights. A missing backend, incompatible version, skip or missing test ID leaves this check unverified. Stop on failure. Run the separate parity group only after this smoke passes.
+
+### Attention layer parity
+
+Use the section 4 allocation and environment only. After the strict smoke passes, compare native and streamed NCHW values, positional bias and gradients with the pinned backend, including shifted boundaries.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_streamingneighborhoodattention.py
+```
+
+Expect 21 selected. Record any backend or device skips separately. A failure to load the pinned backend is a setup gap. A mismatch in weights, border placement or argument order needs investigation.
 
 ## 5. Packaging and docs
 
