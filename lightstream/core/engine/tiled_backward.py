@@ -3,7 +3,6 @@
 Replay accumulates gradients across overlapping input tiles.
 """
 
-import copy
 import logging
 import math
 
@@ -14,6 +13,7 @@ from lightstream.core.outputs import _flatten_output_structure
 
 from ._shared import logger
 from .image_tile_plan import ImageTilePlan
+from .saliency import capture_input_gradient
 
 
 class TiledBackwardMixin:
@@ -152,63 +152,40 @@ class TiledBackwardMixin:
         if self.should_normalize:
             tile = self._normalize_on_gpu(tile)
 
-        if self.gather_input_gradient:
-            # A tile sliced from an input that already requires gradients is a
-            # non-leaf view whose flag cannot be assigned. It already tracks
-            # gradients, so only opt in explicitly for tiles from ordinary
-            # inference inputs.
-            if not tile.requires_grad:
-                tile.requires_grad_(True)
-            if self.saliency_input_module is None:
-                tile = tile.detach().requires_grad_(True)
-                saliency_tile = tile
-            else:
-                self.saliency_old_indices = copy.deepcopy(self.saliency_input_module.seen_indices)
-
-        use_cuda_autocast = (
-            self.device.type == "cuda"
-            and torch.cuda.is_available()
-            and self.dtype in (torch.float16, torch.bfloat16)
-        )
-        if use_cuda_autocast:
-            with torch.autocast(device_type="cuda", dtype=self.dtype):
-                tile_output = self.stream_module(tile)
-        else:
-            tile_output = self.stream_module(tile)
-        tile_outputs, _ = self._flatten_output_structure(tile_output)
-
-        del tile
-
-        trimmed_outputs = []
-        trimmed_grads = []
-        for idx, head_output in enumerate(tile_outputs):
-            head_grad = backward_ctx.grad_tensors[idx]
-            if head_grad is None:
-                continue
-            paired_output, paired_grad = self._build_head_backward_pair(
-                head_idx=idx,
-                head_output=head_output,
-                tile_outputs=tile_outputs,
-                head_grad=head_grad,
-                tile_input_y=input_y,
-                tile_input_x=input_x,
-                sides=sides,
-                backward_ctx=backward_ctx,
+        capture = getattr(self, "_input_saliency", None)
+        with capture_input_gradient(capture, tile, input_loc, self.saliency_input_module) as tile:
+            use_cuda_autocast = (
+                self.device.type == "cuda"
+                and torch.cuda.is_available()
+                and self.dtype in (torch.float16, torch.bfloat16)
             )
-            trimmed_outputs.append(paired_output)
-            trimmed_grads.append(paired_grad)
+            if use_cuda_autocast:
+                with torch.autocast(device_type="cuda", dtype=self.dtype):
+                    tile_output = self.stream_module(tile)
+            else:
+                tile_output = self.stream_module(tile)
+            tile_outputs, _ = self._flatten_output_structure(tile_output)
 
-        torch.autograd.backward(trimmed_outputs, trimmed_grads)
-        if self.gather_input_gradient and self.saliency_input_module is None:
-            if saliency_tile.grad is not None:
-                gradient = saliency_tile.grad.detach().cpu()
-                destination = (..., slice(input_y, input_y + gradient.shape[-2]),
-                               slice(input_x, input_x + gradient.shape[-1]))
-                self.saliency_map[destination] += gradient
-                if hasattr(self, "saliency_coverage_map"):
-                    self.saliency_coverage_map[destination] = True
-                    self.saliency_nonzero_coverage_map[destination] |= gradient.ne(0)
+            trimmed_outputs = []
+            trimmed_grads = []
+            for idx, head_output in enumerate(tile_outputs):
+                head_grad = backward_ctx.grad_tensors[idx]
+                if head_grad is None:
+                    continue
+                paired_output, paired_grad = self._build_head_backward_pair(
+                    head_idx=idx,
+                    head_output=head_output,
+                    tile_outputs=tile_outputs,
+                    head_grad=head_grad,
+                    tile_input_y=input_y,
+                    tile_input_x=input_x,
+                    sides=sides,
+                    backward_ctx=backward_ctx,
+                )
+                trimmed_outputs.append(paired_output)
+                trimmed_grads.append(paired_grad)
 
+            torch.autograd.backward(trimmed_outputs, trimmed_grads)
 
     def _build_head_backward_pair(
         self,

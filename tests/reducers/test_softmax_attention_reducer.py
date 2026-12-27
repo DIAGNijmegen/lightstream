@@ -9,7 +9,10 @@ from lightstream.core.reducers import (
 )
 from lightstream.core.reducers.adapter import ReducerAdapter
 from types import SimpleNamespace
-from lightstream.core.scnn.scnn import StreamingCNN
+from tests.reducers._streaming import stream_head
+
+
+pytestmark = pytest.mark.cuda
 
 
 class _PointwiseAttentionHead(nn.Module):
@@ -120,11 +123,7 @@ def test_independent_reducers_share_producers_without_losing_tile_gradients():
                 torch.randn(1, 2, 1, 1, dtype=torch.float64))
     full_features = features.clone().requires_grad_()
     torch.autograd.backward(reference(full_features), upstream)
-    streamed = StreamingCNN(
-        streamed_model, tile_shape=(1, 3, 4, 4), deterministic=True,
-        saliency=False, copy_to_gpu=False, statistics_on_cpu=False,
-        normalize_on_gpu=False,
-    )
+    streamed = stream_head(streamed_model, batch=1)
     streamed_features = features.clone().requires_grad_()
     for actual, expected in zip(streamed(streamed_features), reference(features)):
         torch.testing.assert_close(actual, expected)
@@ -146,11 +145,7 @@ def test_streamed_stopgrad_preserves_attention_branch_statistics(stopgrad):
     full_features = features.clone().requires_grad_()
     torch.autograd.backward(reference(full_features), upstream)
 
-    streamed = StreamingCNN(
-        streamed_model, tile_shape=(1, 3, 4, 4), deterministic=True,
-        saliency=False, copy_to_gpu=False, statistics_on_cpu=False,
-        normalize_on_gpu=False,
-    )
+    streamed = stream_head(streamed_model, batch=1)
     streamed_features = features.clone().requires_grad_()
     torch.testing.assert_close(streamed(streamed_features), reference(features))
     streamed.backward(streamed_features, upstream)
@@ -219,15 +214,7 @@ def test_streamed_backward_owns_each_reducer_position_once(height, width, monkey
     full_features = features.clone().requires_grad_()
     torch.autograd.backward(reference(full_features), upstream)
 
-    streamed = StreamingCNN(
-        streamed_model,
-        tile_shape=(1, 3, 4, 4),
-        deterministic=True,
-        saliency=False,
-        copy_to_gpu=False,
-        statistics_on_cpu=False,
-        normalize_on_gpu=False,
-    )
+    streamed = stream_head(streamed_model, batch=1)
     streamed.debug_reducer_replay = True
     streamed_features = features.clone().requires_grad_()
     stream_output = streamed(streamed_features)

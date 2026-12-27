@@ -7,6 +7,9 @@ from lightstream.core.reducers import NormalizedSigmoidAttentionReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
 
 
+pytestmark = pytest.mark.cuda
+
+
 def _reference(values, logits, mask=None):
     if logits.ndim == 3:
         logits = logits[:, None]
