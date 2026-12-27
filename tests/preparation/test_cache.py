@@ -144,6 +144,9 @@ def test_failed_symbolic_trace_releases_only_fx_constants():
 def test_data_round_trip_rebinds_sizes_and_rejects_stale_identity():
     trace, calls, plan = fixture()
     cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    assert cache["schema"] == 2
+    with pytest.raises(ValueError, match="schema"):
+        decode_analytical_cache(dict(cache, schema=1), trace, calls, (8, 10), 3, config)
     bound = decode_analytical_cache(cache, trace, calls, (8, 10), 3, config)
     assert bound.output_sizes((11, 13)) == ((11, 13),)
     assert bound.geometry.minimum_tile_size == (1, 1)

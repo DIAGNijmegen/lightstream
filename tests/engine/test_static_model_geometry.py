@@ -42,7 +42,8 @@ def test_static_plan_distinguishes_shared_target_calls_and_grid_strides():
 
 
 def test_analytical_schema_imports_no_engine_and_has_one_version():
-    assert ANALYTICAL_SCHEMA == 1
+    # Schema 1 cached search-derived minima. Schema 2 derives them from tile rules.
+    assert ANALYTICAL_SCHEMA == 2
     assert not hasattr(ModelGeometry, 'module_stats')
     root = Path(__file__).resolve().parents[2] / "lightstream" / "core" / "analytical_geometry"
     for path in root.glob("*.py"):
