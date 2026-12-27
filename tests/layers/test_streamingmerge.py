@@ -78,7 +78,9 @@ class _LocalMeanAttention(torch.nn.Module):
         self.scale = torch.nn.Parameter(torch.linspace(0.5, 1.5, channels))
 
     def forward(self, value):
-        nchw = value.permute(0, 3, 1, 2)
+        # Keep the NHWC attention boundary. The owner's CUDA stack gave
+        # incorrect channels-last pool gradients even without tile replay.
+        nchw = value.permute(0, 3, 1, 2).contiguous()
         local_mean = F.avg_pool2d(nchw, self.kernel_size, stride=1, padding=3)
         return (local_mean * self.scale[None, :, None, None]).permute(0, 2, 3, 1)
 
@@ -168,8 +170,11 @@ def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradien
     scale = streaming.stream_module.attention.attention.scale
     native_scale = full_module.attention.attention.scale
     native, tiled = full_input.grad, streamed_input.grad
+    _, adjoint, terms = _residual_adjoint(full_input, original_upstream, native_scale)
     gradients = (
         ("FP32 residual input", tiled, native),
+        ("untiled input vs explicit windows", native, adjoint.float()),
+        ("shifted input vs explicit windows", tiled, adjoint.float()),
         ("FP32 scale", scale.grad, native_scale.grad),
     )
     failures = []
@@ -180,13 +185,8 @@ def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradien
     if failures:
         # Distinguish a bad native reference from the loss of an input halo.
         # Neither the crop mask nor the placement logic participates in this VJP.
-        _, adjoint, terms = _residual_adjoint(full_input, original_upstream, native_scale)
         controls = _pool_layout_controls(full_input, original_upstream, native_scale, adjoint)
-        for label, actual, expected in (
-            *controls,
-            ("untiled input", native, adjoint),
-            ("shifted input", tiled, adjoint),
-        ):
+        for label, actual, expected in controls:
             difference = _comparison_failure(label, actual, expected.float(), 2e-4, 2e-5)
             failures.append(difference or f"{label}: matches the explicit windows")
         if native is not None and tiled is not None:

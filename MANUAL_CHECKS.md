@@ -497,7 +497,7 @@ python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/
 
 By static inspection expect 64 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
 
-On an allocated CUDA device after section 3 preflight, run the three remaining gradient cases together. The attention fixture uses an ordinary fixed 7 × 7 average and no optional backend. This invocation disables pytest's local result cache for read-only checkouts.
+On an allocated CUDA device after section 3 preflight, run the three gradient cases together after T40T. The attention fixture uses an ordinary fixed 7 × 7 average and no optional backend. This invocation disables pytest's local result cache for read-only checkouts.
 
 ```bash
 git rev-parse HEAD
@@ -505,7 +505,9 @@ python -c "import sys, torch; sys.exit('STOP: CUDA unavailable') if not torch.cu
 python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streaminglayernorm.py::test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients tests/layers/test_streamingmerge.py -k 'attention_residual or scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients' --tb=long -p no:cacheprovider
 ```
 
-Expect three passes on a working stack. Keep the full failure text if any comparison fails. The FP32 checks retain the original limits. The independent FP64 calculation visits both shifted tile shapes before reporting numerical differences.
+Expect three passes. Record the revision, PyTorch and CUDA versions and any failures. The pointwise comparison requests IEEE FP32 for the full and tiled convolutions. Both residual paths use contiguous NCHW storage inside the stand-in’s average pool. The surrounding attention interface stays NHWC. Both FP32 input gradients must also match the explicit window calculation. The FP64 test checks both shifted grids.
+
+If a residual fails, check the contiguous control first. The channels-last probe also failed outside the engine on the owner’s T40S stack. A failure confined to that diagnostic layout cannot establish a tile ownership error.
 
 - For attention, compare the direct pool gradient in channels-last storage and contiguous NCHW storage with the window sum. If both agree, isolate ownership and replay. If either fails outside the engine, keep the full-image gradient as disputed evidence and record the precise torch and CUDA versions.
 - For normalization, compare the gradient entering normalization from the full and replayed pointwise projections with the direct FP64 contraction. A difference before scale reduction is an upstream problem. A discrepancy with the same upstream calls for inspecting the saved inputs, the normalization derivative and the order of addition.
