@@ -27,24 +27,48 @@ class StreamingConstructor:
         cache_only: bool = False,
         *, registry=None,
     ):
-        """Collect installation, normalization and cache options.
+        """Store the model and options for analytical preparation.
 
         Parameters
         ----------
         model : nn.Module
-            Untiled model used for tracing and installation.
+            Native RGB model on its execution device. Installation can replace
+            child modules in place. Use the root returned by preparation.
         tile_size : int
-            Side of the square RGB tile, in input pixels.
+            Side length of a square input tile in pixels.
+        verbose : bool, optional
+            Enable setup messages. Tile diagnostics use the engine's debug log.
+        deterministic : bool, optional
+            Compatibility flag. Analytical preparation leaves global cuDNN settings unchanged.
+        saliency : bool, optional
+            Accumulate gradients of model inputs during replay.
+        diagnose_saliency_assembly : bool, optional
+            Retain additional full-resolution maps when saliency is enabled.
+        copy_to_gpu : bool, optional
+            Transfer the image as a whole instead of moving individual tiles.
         statistics_on_cpu : bool, optional
-            Compatibility placement check. False requires CUDA placement.
-            The symbolic planner never changes the model device.
+            Placement check. False requires CUDA parameters or buffers.
+            Analytical preparation traces symbolically and preserves placement.
+        normalize_on_gpu : bool, optional
+            Divide tiles by 255, then subtract the channel means and divide by
+            the standard deviations. Disable for inputs already in model units.
+        mean, std : tuple of float, optional
+            Per-channel values in RGB order. The default ImageNet constants
+            are for raw three-channel images. Disable normalization when
+            the caller already supplies model-ready values.
         tile_cache : dict, optional
-            Reusable data-only analytical plan. A hit skips both callbacks.
-        before_streaming_init_callbacks, after_streaming_init_callbacks : list, optional
-            On a miss, run before symbolic generation and after restoring
-            entry state. Preparation restores registrations and weights on failure.
-        add_keep_modules : list, optional
-            Registered module types to trace as leaves in a private registry.
+            Analytical plan from a compatible engine. Preparation validates
+            the current FX graph even on a hit.
+        add_keep_modules : list of module types, optional
+            Treat these registered operators as leaves during tracing.
+        before_streaming_init_callbacks, after_streaming_init_callbacks : list of callable, optional
+            Run on a cache miss. The first list sees the native model before
+            analysis. The second runs after entry state is restored and
+            before installation. Geometry-changing callbacks fail validation.
+        cache_only : bool, optional
+            Require a compatible supplied plan without regeneration.
+        registry : OperatorRegistry, optional
+            Geometry providers and installation rules for this model.
         """
         self.model = model
 
@@ -74,7 +98,18 @@ class StreamingConstructor:
         self._extra_leaves.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
-        """Prepare streaming and restore the caller's model if setup fails."""
+        """Prepare streaming and restore the caller's model if setup fails.
+
+        Returns
+        -------
+        StreamingEngine
+            Prepared module with analytical geometry and live layer bindings.
+
+        Raises
+        ------
+        ValueError
+            If the tile or configuration is invalid, or strict reuse fails.
+        """
         from lightstream._streaming_setup import prepare
 
         options = {name: getattr(self, name) for name in (

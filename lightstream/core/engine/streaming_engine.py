@@ -276,7 +276,29 @@ class StreamingEngine(torch.nn.Module):
         return deepcopy(self.analytical_cache)
 
     def load_tile_cache(self, state):
-        """Validate a saved plan against the installed trace before rebinding."""
+        """Validate cached geometry and enable the corresponding streaming layers.
+
+        Parameters
+        ----------
+        state : dict
+            Data returned by a compatible engine's ``get_tile_cache()``.
+            Analytical reload validates the saved native trace and requires
+            the same plan as the current installation. Prepare the native
+            model again to change the graph, tile size or provider rules.
+
+        Raises
+        ------
+        RuntimeError
+            If an image is active or awaiting replay.
+        ValueError
+            If validation fails, the registrations changed or the analytical
+            plan differs from the one already bound to this engine.
+
+        Notes
+        -----
+        A strict reload rejects measured cache data. To migrate, use normal
+        preparation on the restored model and keep the returned analytical plan.
+        """
         self._forward_state.check_available()
         if type(state) is dict and "engine_cache_version" in state:
             raise ValueError("Retired measured cache. Prepare again with cache_only=False.")

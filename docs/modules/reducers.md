@@ -23,6 +23,20 @@ For an empty \(V\), sum, mean and size-focal return zero; GeM returns
 \(\epsilon^{1/r}\). NGWP returns zero with its default positive eps;
 eps=0 leaves an empty denominator undefined.
 
+## Select the reducer domain
+
+Use one terminal instance per public result. Call a reducer from the model with spatial values first and `mask=mask` as a keyword. Supply the actual selection to the engine. A caller with several reducer heads should choose one mask compatible with each head's full grid. The [complete two-head example](../architecture/index.md#trace-one-image) checks both the pooled result and the upstream gradient.
+
+| Mask shape | Interpretation |
+| --- | --- |
+| `[H, W]` | One selection shared by the batch. |
+| `[N, H, W]` | One selection per image. |
+| `[N, C, H, W]` | Convert to Boolean and keep a position when any mask channel selects it. A singleton channel works too. |
+
+Use the reducer's feature grid for height and width. A mismatch raises `ValueError` unless the reducer requests `mask_resize=True`. The available mode is nearest. Resize on the global grid before slicing to avoid a different sampling phase at every seam. Unselected positions contribute neither weight nor value. A dense sibling retains all its owned pixels. During replay the adapter uses the same mask as forward. Leave the mask unchanged until replay is complete.
+
+By default, FP64 values accumulate in FP64. Lower-precision floating inputs accumulate in FP32. An explicit `accumulator_dtype` may select either FP32 or FP64. The public result uses the first input's dtype. Statistics live on the [active image](../architecture/index.md#state-lifetime). A strict cache hit reuses geometry and starts fresh statistics.
+
 ## Spatial consistency MSE
 
 `MSEReducer(x)` implements the formula in the question independently for every
@@ -50,13 +64,7 @@ The output has shape `[N,C,1,1]` and stays differentiable with respect to `x`.
 The softmax option can accept logits directly; inputs already normalized by a
 spatial softmax should use the default mode. An empty valid set returns zero.
 
-```python
-from lightstream.core.reducers import MSEReducer
-
-raw_consistency = MSEReducer()(instance_values)
-softmax_consistency = MSEReducer(use_softmax=True)(instance_logits)
-loss = softmax_consistency.mean()  # average over batch and channels if desired
-```
+For a whole-image call, pass logits to `MSEReducer(use_softmax=True)` or values to the default reducer. To obtain a scalar loss, average the result across samples and channels.
 
 The streaming form combines global centered moments for raw values, or a
 stable softmax maximum, denominator, and squared-weight sum for softmax mode.
@@ -123,20 +131,12 @@ where \(A_c=\sum_j a_j u_{cj}^{r}\) and
 derivatives are zero. A shared upstream network can still receive gradients
 from the value branch.
 
-```python
-from lightstream.core.reducers import AttentionGeMReducer, SoftmaxAttentionReducer
-
-gem = AttentionGeMReducer(r_init=3.0, stopgrad_attention=True)
-softmax = SoftmaxAttentionReducer(stopgrad_attention=True)
-
-pooled_positive = gem(values, attention_logits)
-pooled_raw_logits = softmax(instance_logits, attention_logits)
-```
+For positive values, pass the values and logits to `AttentionGeMReducer`. For raw scores, pass the scores and logits to `SoftmaxAttentionReducer`. Both attention branches can use the same spatial selection.
 
 Streaming execution uses a global running softmax maximum, denominator and
 weighted numerator; when the maximum changes, previous sums are rescaled.
-GeM also tracks the valid uniform sum and count. SCNN's setup pass keeps both
-branches connected to determine tile extents. Detachment applies only to the
+GeM also tracks the valid uniform sum and count. The FX trace keeps both
+spatial operands in one public group. Detachment applies only to the
 actual reduction and backward replay. Replay uses the finalized global
 normalization, and each spatial position contributes once even when tiles
 overlap. Both attention branches must themselves support tiled replay.
@@ -179,26 +179,13 @@ and class; average across samples and classes in the caller if desired.
 An empty valid set returns zero. This computes a KL objective, rather than
 pooling instance values.
 
-# Whole-image reducers
+## Implement an additive reducer
 
 Import reducers from `lightstream.core.reducers`. Each reducer is the same `nn.Module` in ordinary and streamed execution. Positional inputs are spatial tensors; the optional `mask` argument selects valid positions per sample. The result is one tensor. Trainable reducer parameters retain their identity when streaming is enabled, so optimizers created before configuration remain valid.
 
-To add a reducer, subclass `AdditiveReducer` and implement `compute_tile_statistics(*inputs, valid_mask=None)` and `compute_image_result(*statistics)`. Return a tuple of compact additive statistics from the first method. The second method receives their image-wide sums as separate arguments and returns a tensor. Statistics should stay independent of image height and width. For example:
+To add a reducer, subclass `AdditiveReducer` and implement `compute_tile_statistics(*inputs, valid_mask=None)` and `compute_image_result(*statistics)`. Return a tuple of compact additive statistics from the first method. The second method receives their image-wide sums as separate arguments and returns a tensor. Statistics should stay independent of image height and width. The first input must be NCHW. Aligned auxiliary inputs supplied as `[N,H,W]` are presented to `compute_tile_statistics` as `[N,1,H,W]` in both whole-image and tiled execution.
 
-The first input must be NCHW. Aligned auxiliary inputs supplied as `[N,H,W]` are presented to `compute_tile_statistics` as `[N,1,H,W]` in both whole-image and tiled execution.
-
-```python
-from lightstream.core.reducers import AdditiveReducer
-
-class WeightedMean(AdditiveReducer):
-    def compute_tile_statistics(self, values, weights, *, valid_mask=None):
-        if valid_mask is not None:
-            weights = weights * valid_mask
-        return (values * weights).sum((-2, -1), keepdim=True), weights.sum((-2, -1), keepdim=True)
-
-    def compute_image_result(self, value_sum, weight_sum):
-        return value_sum / weight_sum.clamp_min(1)
-```
+For a weighted mean, return two statistics per channel. Sum the products of valid values and weights, then sum those same valid weights. Divide the complete numerator by the complete denominator only at finalization. Specify how to handle an empty domain. The [custom reducer recipe](../developer_guide/extensions.md) includes native and tiled CUDA references.
 
 A streaming run accumulates statistics without retaining tile graphs. During backward it differentiates the whole-image result with respect to the statistics and recomputes each tile. Reducer parameters used in either method therefore participate in autograd. The internal adapter handles ownership of overlapping rectangles; extension code should apply the supplied validity mask without collapsing its batch dimension.
 
@@ -209,3 +196,133 @@ Softmax-based built-ins use shifted statistics and stable merging. MSE uses cent
 Replace `lightstream.core.reducer` imports with `lightstream.core.reducers`; remove `Streaming*Reducer` and calls to `to_streaming()` or `to_reducer()`. Construct the public reducer once and let the streaming engine capture it. Parameters and buffers keep their public module names, so ordinary model checkpoints can be loaded by their existing keys when the surrounding model structure is unchanged. Checkpoints containing separate streaming reducer objects or optimizer state tied to converted parameter objects require explicit migration and should be checked against the receiving model's state dictionary.
 
 For WEISS, update imports in `weiss/models/base/modules.py`, `weiss/models/decoders/swinmil/model.py`, `weiss/models/decoders/swinmil/segment_model.py`, `weiss/models/decoders/segmil/model.py`, and `weiss/models/decoders/wsss/model.py`. The custom reducer in `weiss/models/decoders/wsss/kl.py` must implement the two methods above, or use `AttentionKLDivergenceReducer` if its semantics match. Update `tests/test_hierarchical_reducers.py` accordingly. These are instructions for the separate WEISS repository; no WEISS files are changed here.
+
+## Reducer reference
+
+Import these classes from `lightstream.core.reducers`. The class entries below show their definition modules. The formulas above describe the positional payloads. The adapter handles the expanded gradients for multi-input calls.
+
+::: lightstream.core.reducers.base.AdditiveReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: ["compute_tile_statistics","compute_image_result","forward"]
+
+::: lightstream.core.reducers.basic.SumReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.basic.MeanReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.basic.GeMReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.basic.NGWPReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.basic.SizeFocalReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention.NormalizedSigmoidAttentionReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention.SoftmaxAttentionReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention.LogitAttentionPoolingReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention.SigmoidAttentionPoolingReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.mse.MSEReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention_gem.AttentionGeMReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.attention_gem.FusedAttentionGeMReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []
+
+::: lightstream.core.reducers.kl.AttentionKLDivergenceReducer
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: []

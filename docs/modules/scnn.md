@@ -1,218 +1,99 @@
 # Streaming CNN layers
 
-`lightstream.core.engine` exposes `StreamingEngine`, the tiled execution facade.
-Layer building blocks are exported from `lightstream.core.layers`:
+For an end-to-end CUDA example with one dense and one pooled prediction, start with [trace one image](../architecture/index.md#trace-one-image). Call the returned engine as a PyTorch module. Differentiate the external loss with respect to the stitched results, then give those derivatives to `engine.backward`.
+
+## Choose an entry point
+
+| Starting point | Entry point | Geometry |
+| --- | --- | --- |
+| A native model or zero-argument factory | [`lightstream.prepare_streaming`](preparation.md) | FX trace and analytical plan |
+| A caller using constructor options and an in-memory cache | [`StreamingConstructor`](constructor.md) | Same analytical delegate |
+| A caller with a prepared engine | `engine(image)`, then `engine.backward(image, grad)` for training | Reuse that engine's installed plan |
+
+The engine class is defined in `lightstream.core.engine.streaming_engine`. The names `lightstream.core.engine.StreamingEngine` and `lightstream.core.scnn.StreamingEngine` resolve to that class. The historical import `lightstream.core.scnn.scnn.StreamingCNN` also refers to the same class. Use the public factory for analytical geometry and portable plan data.
+
+### LayerScale for discoverable learned scaling
+
+A learnable per-channel multiplier in NCHW layout needs shape `(1, C, 1, 1)`. The shape `(C,)` aligns with the last axis under PyTorch broadcasting. Use a named `LayerScale` child so the registry can identify the scaling operation and retain the original weight parameter. A zero initial value suppresses a residual branch until the scale learns to open it.
 
 ```python
-from lightstream.core.layers import ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm
-```
+import torch
+from torch import nn
 
-An engine is configured with a model and tile shape. Call it for tiled forward,
-then pass the image and output gradients to `backward` for training. Use
-`get_tile_cache()` to save measured geometry and pass it as `state_dict` when
-constructing another engine; incompatible cache versions are remeasured.
-
-## LayerScale for discoverable learned scaling
-
-Use `LayerScale` when model code needs a learned multiplicative scale that the
-streaming converter can discover and replace with `StreamingLayerScale`. For
-example, replace a raw parameter such as this:
-
-```python
-class Block(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.gamma = torch.nn.Parameter(torch.zeros(1))
-
-    def forward(self, x):
-        return x * self.gamma
-```
-
-with a module-based scale:
-
-```python
+from lightstream import prepare_streaming
 from lightstream.core.layers import LayerScale
 
-class Block(torch.nn.Module):
+
+if not torch.cuda.is_available():
+    raise SystemExit("CUDA is required")
+
+
+class Residual(nn.Module):
     def __init__(self):
         super().__init__()
-        self.gamma_scale = LayerScale(shape=1, init_value=0.0)
+        self.branch = nn.Conv2d(3, 3, 1)
+        self.scale = LayerScale((1, 3, 1, 1), init_value=0.0)
 
-    def forward(self, x):
-        return self.gamma_scale(x)
+    def forward(self, image):
+        return image + self.scale(self.branch(image))
+
+
+with torch.device("cuda"):
+    native = Residual().double().eval()
+parameter = native.scale.weight
+engine = prepare_streaming(
+    native, tile_size=16, normalize_on_gpu=False, copy_to_gpu=False, verbose=False
+)
+assert engine.stream_module.scale.weight is parameter
+image = torch.randn(1, 3, 35, 39, device="cuda", dtype=torch.float64)
+with torch.inference_mode():
+    torch.testing.assert_close(engine(image), image, rtol=0, atol=0)
+engine.disable()
+assert native.scale.weight is parameter
 ```
 
-`LayerScale` is also useful in residual branches where the learnable `gamma`
-starts at zero:
-
-```python
-from lightstream.core.layers import LayerScale
-
-class ResidualBlock(torch.nn.Module):
-    def __init__(self, branch):
-        super().__init__()
-        self.branch = branch
-        self.gamma_scale = LayerScale(shape=1, init_value=0.0)
-
-    def forward(self, residual):
-        branch = self.branch(residual)
-        out = residual + self.gamma_scale(branch)
-        return out
-```
-
-Supported scale shapes follow PyTorch broadcasting semantics. Common choices
-include scalar `(1,)`, channel-wise `(1, C, 1, 1)`, or any shape broadcastable to
-the input tensor.
-
-Raw `nn.Parameter` multiplications inside arbitrary `forward` code are not
-represented as child modules, so the streaming converter cannot discover or
-replace them automatically. `LayerScale` makes the operation explicit in the
-module tree, allowing `StreamingEngine` conversion to replace it with
-`StreamingLayerScale` while preserving the `scale` state-dict key.
+With a pre-existing optimizer, check parameter identity after conversion and after restoration. A matching state dictionary verifies names and values. The optimizer also needs the same live parameter objects. See [layers and installation](../api/layers.md) for the conversion interface.
 
 ## Saliency and input gradients
 
-Input-gradient collection is optional and is separate from parameter-gradient
-training. Choose the mode when constructing the streaming model:
-
-```python
-from lightstream.models import streaming_sshr
-
-# Normal training: no input saliency overhead.
-network = streaming_sshr(
-    encoder="resnet18",
-    tile_size=3072,
-    saliency=False,  # Default
-)
-
-# Generate an input saliency map.
-network = streaming_sshr(
-    encoder="resnet18",
-    tile_size=3072,
-    saliency=True,
-)
-```
-
-| Use case | `saliency` | Assembly diagnostics |
+| Preparation options | What replay computes | Storage after success |
 | --- | --- | --- |
-| Production training | `False` | Off |
-| Production saliency generation | `True` | Off |
-| Basic gradient comparison | `True` | Off |
-| Detailed saliency debugging | `True` | On |
-| Parameter-only comparison | `False` | Off |
+| `saliency=False` | Gradients for trainable parameters | No full-resolution saliency map |
+| `saliency=True` | Parameter gradients and the derivative at the model input | CPU `engine.saliency_map`, same NCHW shape as the source |
+| `saliency=True, diagnose_saliency_assembly=True` | The same derivatives and additional coverage evidence | CPU candidate maps, counts and diagnostic records |
 
-### Normal production training
+Select the mode at preparation, when the engine installs its hooks. An image need not have `requires_grad=True` to request the map. Replay creates a temporary leaf when needed. For an existing differentiable image the engine observes an invocation-specific view. Take a copy of the completed map before evaluating a new image. An abandoned or failed replay cannot supply a completed map.
 
-Construct the model with `saliency=False`, which is the default. Parameter
-gradients continue to work: this setting disables only collection of the input
-gradient. No input-gradient hook or saliency map is required, avoiding their
-memory and backward-processing overhead.
+The derivative is with respect to the tile **after** normalization. For an independent input-gradient comparison pass already normalized floating-point images to both models and use `normalize_on_gpu=False`. If normalization is active, convert a derivative in model units to a raw-pixel derivative by dividing by `255 * std` per channel.
 
-### Production saliency generation
-
-Construct the model with `saliency=True`. In this mode,
-`StreamingEngine.backward` gathers input gradients and assembles `saliency_map`.
-This incurs additional memory use and backward-processing cost. Configure the
-mode at construction time; do not mutate `gather_input_gradient` after the
-constructor has installed the associated hooks.
-
-### Saliency assembly diagnostics
-
-Assembly diagnostics are disabled by default and should be enabled only with
-the comparison scripts' `--diagnose-saliency-assembly` option. The `raw` and
-`production` candidate maps must pass comparison with the non-streaming input
-gradient. The `grad_lost` and `ownership` candidates represent counterfactual
-legacy assembly stages and are expected to diverge; they characterize why
-those older assembly approaches are unsuitable rather than defining additional
-success criteria. Diagnostic candidate maps and write-count maps are not
-created during ordinary training.
-
-Full-resolution saliency mapsâ€”and, especially, diagnostic candidate mapsâ€”scale
-with the complete NCHW input tensor. A float64 RGB 4608 Ã— 4608 map is
-approximately 486 MiB, and detailed diagnostics may allocate several such
-maps. Use detailed diagnostics only when that memory cost is acceptable.
+Every owned query contributes to its input halo. [Overlapping gradients](../concepts/cnn_walkthrough.md#add-the-two-input-gradients) add at the original input coordinates. A full NCHW map costs `N × C × H × W × bytes_per_element` bytes. One FP64 RGB image of 4608 × 4608 pixels uses 486 MiB for that map. Diagnostic maps multiply this cost. The `raw` and `production` candidates should match the native input gradient. The `grad_lost` and `ownership` controls show what trimming those contributions would discard.
 
 ## Output stride and input-alignment metadata
 
-After `StreamingEngine` has been configured, it exposes four read-only metadata
-attributes:
-
-| Attribute | Type | Meaning |
-| --- | --- | --- |
-| `output_strides` | `tuple[tuple[int, int], ...]` | Spatial `(height, width)` input-relative stride for every flattened statistics output, in flattening order. |
-| `required_input_alignment` | `tuple[int, int]` | Input `(height, width)` lattice required by all internal strided convolutions and pooling operations. |
-| `output_metadata` | `tuple[Mapping, ...]` | Diagnostic entries pairing each flattened output's stable `path` with its `stride` and setup-time `shape`. Both the tuple and entries are immutable. |
-| `named_output_strides` | `Mapping[str, tuple[int, int]]` | Convenient immutable lookup from a stable output path directly to its spatial stride. |
-
-The existing `output_stride` remains the primary output's stride and keeps its
-legacy tensor form (`[1, height_stride, width_stride]`). For a single-output
-model, therefore, `tuple(scnn.output_stride[-2:])` describes the same spatial
-stride as `scnn.output_strides[0]`.
+| Attribute | Meaning |
+| --- | --- |
+| `output_strides` | Tuple of spatial `(height, width)` strides, in input pixels, in flattened internal head order. |
+| `named_output_strides` | Read-only lookup by path. Dictionary keys use dots between levels and sequence indices use brackets. |
+| `output_metadata` | Read-only entries with `path`, `stride` and the prepared tile `shape`. A terminal reducer can have several internal paths. |
+| `required_input_alignment` | Height and width multiples required by the internal sampling lattice, in input pixels. |
 
 ### Input alignment is not output stride
 
-`required_input_alignment` describes where internal sampling grids line up; it
-does not describe the resolution returned by the model. For example, an
-encoder feature at stride 8 followed by average pooling at stride 64 requires
-input alignment `(512, 512)`, even if the primary returned output has stride 8
-or is later upsampled to stride 1.
-
-Padding is deliberately left to the calling data pipeline. Read the property
-and independently round the image height and width upward according to your
-application's existing padding policy:
-
-```python
-align_h, align_w = scnn.required_input_alignment
-height, width = image.shape[-2:]
-
-padded_height = ((height + align_h - 1) // align_h) * align_h
-padded_width = ((width + align_w - 1) // align_w) * align_w
-# Apply your normal image/target padding to padded_height Ã— padded_width.
-```
-
-To fail early instead, either call the validator directly or opt into it on a
-forward pass:
-
-```python
-scnn.validate_input_alignment(image)
-
-# Equivalent validation immediately before tiled execution:
-prediction = scnn(image, validate_input_alignment=True)
-```
-
-An alignment error reports the received spatial shape, the required alignment,
-and the next valid padded shape. Validation is optional; the streaming merge
-checks remain active as defensive assertions.
+An encoder at stride 8 followed by stride-64 pooling requires a period of 512 pixels. A branch returned at stride 8 still advances eight input pixels per query. When preparing padding, round each input extent up to its lattice multiple. For height `H` and vertical period `a`, the target is `((H + a - 1) // a) * a`. Apply your application's padding and label policy explicitly. The engine can validate the extent through `validate_input_alignment(image)` or the matching forward keyword. Plans requiring aligned input check it automatically.
 
 ### Selecting the stride for an output
 
-Use `output_metadata` when a model returns nested dictionaries, lists, or
-tuples. Paths use dictionary names and bracketed sequence indices, and entries
-stay in the same order as `output_strides`:
+Find the required path in `output_metadata` and inspect its tile shape. A dense stride-one head can be cropped directly to the original dimensions. After downsampling or resampling, evaluate the head's full-image size rule before cropping. A stride by itself omits origin, padding and integer rounding. Reported spatial metadata for a reducer describes the feature payloads entering the [global reduction](reducers.md). Its public tensor can have extent 1 × 1.
 
-```python
-for index, metadata in enumerate(scnn.output_metadata):
-    assert metadata["stride"] == scnn.output_strides[index]
-    print(metadata["path"], metadata["stride"], metadata["shape"])
+## Engine methods
 
-# Example paths from a structured model:
-# loss_components[0][0] (8, 8) (1, 4, 64, 64)
-# loss_components[0][1] (8, 8) (1, 4, 64, 64)
-# p_fused              (1, 1) (1, 4, 512, 512)
-```
+Call `engine(image)` through PyTorch's module interface. See [state lifetime and failure cleanup](../architecture/index.md#state-lifetime) before deciding when to replay, release or change the installation.
 
-For frequent path-based stride lookups, use `named_output_strides` directly
-instead of rebuilding a dictionary from `output_metadata`:
-
-```python
-fused_stride = scnn.named_output_strides["p_fused"]
-loss_stride = scnn.named_output_strides["loss_components[0][0]"]
-```
-
-When cropping a stride-1 prediction after application-managed padding, crop it
-to the original height and width. For a native stride-4 or stride-8 output,
-first find that output by `path` in `output_metadata`, then translate the
-original extent using that entry's `stride`. Never use
-`required_input_alignment` (for example, 512) as an output-cropping stride.
-
-::: lightstream.core.engine.StreamingEngine
+::: lightstream.core.engine.streaming_engine.StreamingEngine
+    options:
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: ["forward","backward","release_slide_state","disable","enable","get_tile_cache","load_tile_cache","required_input_alignment","validate_input_alignment","output_strides","named_output_strides","output_metadata"]
