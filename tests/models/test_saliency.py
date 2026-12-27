@@ -30,6 +30,49 @@ def _diagnostic_model(device, dtype):
     return model, registry
 
 
+def _assert_testnet_crop(records, tile_size, input_size, reference_support):
+    """Derive the dependency envelope from the native network in input pixels."""
+    # Each valid Conv3, Conv3, Pool2 block grows the receptive field by
+    # (2 + 2 + 1) times its incoming step and doubles the outgoing step.
+    step = 2 ** 3
+    field = 1 + (2 + 2 + 1) * (1 + 2 + 4)
+    tile_queries = 1 + (tile_size - field) // step
+    image_queries = 1 + (input_size - field) // step
+    tile_span = (tile_queries - 1) * step + field
+    image_span = (image_queries - 1) * step + field
+    assert (tile_queries, tile_span) == (116, 956)
+    assert (image_queries, image_span) == (436, 3516)
+
+    # The first Conv3 uses three input pixels for each of its 958 outputs.
+    # The first 954 outputs cover [0, 956), leaving four unused on both grids.
+    trailing = tile_size - tile_span
+    expected_crop = {"top": 0, "left": 0, "bottom": trailing, "right": trailing}
+    assert not reference_support[..., image_span:, :].any()
+    assert not reference_support[..., :, image_span:].any()
+
+    final = input_size - tile_size
+    origins = set()
+    for index, record in enumerate(records):
+        location = record["input_loc"]
+        sides = record["sides"]
+        y, x = location["y"], location["x"]
+        origins.add((y, x))
+        actual = record["grad_lost"]
+        assert actual == expected_crop, (
+            f"record {index}: grad_lost={actual}, expected={expected_crop}, "
+            f"input_loc={location}, sides={sides}"
+        )
+        # The recorded loss is intrinsic. Only the projected write restores
+        # the full extent on axes touching the true bottom or right border.
+        assert sides["bottom"] == (y == final) and sides["right"] == (x == final)
+        bottom = input_size if y == final else y + tile_span
+        right = input_size if x == final else x + tile_span
+        assert record["candidate_destination_slices"]["grad_lost"] == (y, x, bottom, right)
+
+    interior = tile_queries * step
+    assert {(0, 0), (interior, interior), (0, final), (final, final)} <= origins
+
+
 def _legacy_crop_gap(records, tile_size):
     """Locate columns unreachable under the historical first-convolution crop."""
     origins = sorted({record["input_loc"]["x"] for record in records})
@@ -115,11 +158,7 @@ def test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions(tm
     assert not (raw_support & ~reference_support).any()
     torch.testing.assert_close(raw, reference, rtol=rtol, atol=atol)
 
-    # The 116 retained outputs reach first-convolution positions [0, 956).
-    # Its three taps extend input support to [0, 958), so the analytical
-    # two-pixel trailing crop discards only zeros on interior tile edges.
-    expected_crop = {"top": 0, "left": 0, "bottom": 2, "right": 2}
-    assert all(record["grad_lost"] == expected_crop for record in records)
+    _assert_testnet_crop(records, tile_size, input_size, reference_support)
     assert all(record["raw_nonzero"] == record["post_grad_lost_nonzero"] for record in records)
     assert torch.equal(cropped, raw)
     torch.testing.assert_close(cropped, reference, rtol=rtol, atol=atol)
