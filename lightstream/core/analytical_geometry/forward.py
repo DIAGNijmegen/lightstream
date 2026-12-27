@@ -5,13 +5,14 @@ module only handles grids and data-only size instructions; it never runs the
 model. Terminal reducers are represented by their grouped payload head IDs.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import lcm
 
 from lightstream.core.geometry import Lost
 from .errors import InvalidTileError
 from .model_geometry import CallGeometry, ModelGeometry, _require_data, _snapshot_grid
 from .operators.base import Operand, OperatorContext, SpatialOperand
+from .requirements import TileRequirements
 from .rules import Spatial
 
 
@@ -172,6 +173,8 @@ class BoundForwardPlan:
 
     geometry: ModelGeometry
     providers: tuple
+    # Cache validation already recovered these limits. They stay on the live binding.
+    requirements: TileRequirements | None = field(default=None, repr=False, compare=False)
 
     def output_sizes(self, image_size):
         """Evaluate each graph call once for an image and return internal sizes."""

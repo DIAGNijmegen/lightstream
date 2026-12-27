@@ -310,10 +310,10 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 For the public tile-independent API and the retained square report, use FX proxies, meta parameters and static call records only.
 
 ```bash
-python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_legacy_minimum.py -p no:cacheprovider
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_legacy_minimum.py tests/geometry/test_minimum_evidence.py -p no:cacheprovider
 ```
 
-Expect nine passes. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion.
+Expect 15 passes. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
 
 Check the analytical rule and minimum controls on data only.
 
@@ -503,7 +503,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 540 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 546 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -748,7 +748,7 @@ After section 3 preflight, run the CNN command from the repository root in the i
 python -m examples.tiling.compare_analytical_cnn --device cuda --tile-size 128 --image-height 368 --image-width 368 --strict --verbose
 ```
 
-Expect two final summaries, one for the single convolution and one for the small CNN. Both must reach backward and pass strict output, input and named parameter gradient comparisons. For the single convolution expect a step of 126 and starts 0, 126 and 240 on each axis. A printed forward time alone leaves parity open. Use the [comparison guide](examples/tiling/README.md) for the ResNet and other architectures.
+Expect two final summaries, one for the single convolution and one for the small CNN. Both must reach backward and pass strict output, input and named parameter gradient comparisons. For the single convolution expect a step of 126 and starts 0, 126 and 240 on each axis. A printed forward time alone leaves parity open. Use the [comparison guide](examples/tiling/README.md) for the ResNet and other architectures. In verbose mode check the limiting output and call per axis, the preceding blocked extent, the crop in output positions and the safe step in input pixels. If an apparently valid step produces a seam, retain the first mismatching coordinate and the tile report.
 
 Run the section 3 preflight first. Expect four passes for the comparison runner, including streamed outputs, masked input gradients and named weight gradients. Check the first masked rows for an unexpected contribution. No optional attention backend is needed.
 

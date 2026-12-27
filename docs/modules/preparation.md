@@ -15,13 +15,21 @@ analysis = analyze_geometry(model)
 print(analysis.minimum_tile_size)  # (3, 5)
 print(analysis.explain())
 tile = (64, 96)
-cache = analysis.for_tile(tile)
+cache = analysis.for_tile(tile, report=print)
 engine = prepare_streaming(model, tile_size=tile, tile_cache=cache, cache_only=True)
 ```
 
 The example requires CUDA. Use `required_input_alignment` for the spacing of tile origins. Use `tile_multiple` for divisibility of physical tile sizes. An ordinary strided convolution can accept an odd height even when origins must be even. A decoder that upsamples complete cells can require both dimensions to be aligned. Equality with the reported minimum is legal.
 
 Reuse the analysis for additional sizes before installing layers. Each valid request computes one concrete plan including crops, dependencies and the safe step. A blocked request identifies the output, axis and next legal extent. Repeat analysis after changing the graph, mode, provider or module configuration. The public preparation factory expects RGB. For other channel counts use `channels=` during analysis and the matching direct engine shape. Persist only the returned cache. Older plans regenerate in normal mode. Strict reuse rejects a stale schema or a different rectangle.
+
+### Read the tile report
+
+`analysis.explain()` identifies the public path and call that set each lower bound. Read the height and width independently. For the padded window above, a height of two leaves no complete three-row window. A width of four leaves no complete five-column window. Both replay periods are one input pixel.
+
+Pass `report=print` to `for_tile` or use `report=messages.append` to collect the text. One successful binding returns the cache and sends one message with the chosen grid. The crop counts output positions in top, left, bottom, right order at interior seams. This example discards `(1, 2, 1, 2)` from the 64 by 96 grid. Multiply the remaining span by its stride to recover the input-pixel bound. The common `safe_step` rounds the tightest bound down to the replay period on each axis. A real image boundary can retain additional positions.
+
+For a decoder with a two-pixel tile multiple and a four-pixel minimum, the preceding aligned candidate is two. A size of five clears the lower bound but cuts a source cell. Choose six. The diagnostic uses the analytical bounds for rejected requests and the selected plan for accepted requests.
 
 ## Generate a plan and require reuse
 
