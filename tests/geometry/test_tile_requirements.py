@@ -1,0 +1,87 @@
+"""Independent metadata-only minimum and replay requirements."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from lightstream.core.analytical_geometry.errors import InvalidTileError, UnsupportedGeometryError
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
+from lightstream.core.analytical_geometry.requirements import derive_requirements
+
+
+pytestmark = pytest.mark.cpu_safe
+
+
+def _call(name, rule, *operands):
+    def describe(call):
+        assert call.call_id == name
+        return rule
+
+    provider = SimpleNamespace(tile_rule=describe)
+    return SimpleNamespace(call_id=name, target=name, input_ids=operands,
+                           registration=SimpleNamespace(geometry=provider))
+
+
+def _solve(*calls, heads=None, groups=None):
+    heads = heads or (calls[-1].call_id,)
+    paths = tuple(f"head-{i}" for i in range(len(heads)))
+    groups = groups or tuple((i,) for i in range(len(heads)))
+    return derive_requirements(calls, "image", heads, paths, groups)
+
+
+def test_anisotropic_windows_have_exact_thresholds_and_no_dimension_scan():
+    # A full 3 by 5 kernel fits exactly, even with symmetric exterior padding.
+    analysis = _solve(_call("projection", TileRule.window((3, 5), padding=(1, 2)), "image"))
+    assert analysis.minimum_tile_size == (3, 5)
+    assert analysis.tile_multiple == (1, 1)
+    analysis.check((3, 5))
+    analysis.check((10**9, 10**9))
+    with pytest.raises(InvalidTileError, match="height 2.*at least 3"):
+        analysis.check((2, 5))
+    with pytest.raises(InvalidTileError, match="width 4.*at least 5"):
+        analysis.check((3, 4))
+    assert "projection" in analysis.explain()
+
+
+def test_stride_period_is_not_a_blanket_tile_divisibility_rule():
+    rule = TileRule.window(1, stride=(2, 3))
+    analysis = _solve(_call("decimate", rule, "image"))
+    assert analysis.minimum_tile_size == (2, 3)
+    assert analysis.required_input_alignment == (2, 3)
+    analysis.check((9, 11))
+
+
+def test_downstream_resampling_requires_whole_cells_and_one_complete_step():
+    # Two usable source cells yield four outputs minus a half cell at each end.
+    calls = (_call("encode", TileRule.window(1, stride=2), "image"),
+             _call("resize", TileRule.upsample(2, bilinear=True), "encode"))
+    result = _solve(*calls)
+    assert result.minimum_tile_size == (4, 4)
+    assert result.tile_multiple == (2, 2)
+    with pytest.raises(InvalidTileError, match="next valid width 8"):
+        result.check((4, 7))
+
+
+def test_neighborhood_branch_and_shared_head_constraints():
+    calls = (_call("shared", TileRule.neighborhood(7), "image"),
+             _call("fine", TileRule.neighborhood(7), "shared"),
+             _call("coarse", TileRule.window(1, stride=4), "shared"))
+    solution = _solve(*calls, heads=("fine", "coarse"))
+    # The fine branch loses six on both ends and must retain four for replay.
+    assert solution.minimum_tile_size == (16, 16)
+    assert solution.limits[0].call_id == "fine"
+    assert solution.limits[0].count == 4
+
+
+def test_reducer_payloads_and_elementwise_inputs_share_the_valid_intersection():
+    calls = (_call("wide", TileRule.window((1, 7), padding=(0, 3)), "image"),
+             _call("high", TileRule.window((5, 1), padding=(2, 0)), "image"))
+    bundled = _solve(*calls, heads=("wide", "high"), groups=((0, 1),))
+    summed = _solve(*calls, _call("sum", TileRule.merge(), "wide", "high"))
+    assert bundled.minimum_tile_size == summed.minimum_tile_size == (5, 7)
+
+
+def test_missing_rule_names_the_call_instead_of_sampling_it():
+    call = _call("unknown", None, "image")
+    with pytest.raises(UnsupportedGeometryError, match="unknown.*tile_rule"):
+        _solve(call)

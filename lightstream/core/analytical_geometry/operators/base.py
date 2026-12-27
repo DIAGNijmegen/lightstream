@@ -97,6 +97,17 @@ class GeometryOperator(ABC):
     can survive a cache round trip without engine-specific formula branches.
     """
 
+    def tile_rule(self, call):
+        """Describe spatial sizing from a bound call, before tile dimensions exist.
+
+        Use only static configuration. Return an immutable TileRule. Operators
+        implementing concrete geometry alone cannot certify a global minimum.
+        """
+        raise UnsupportedGeometryError(
+            call.target, call.call_id, "missing analytical tile_rule",
+            "declare tile_rule(call) using the analytical sizing primitives",
+        )
+
     @abstractmethod
     def forward(self, context: OperatorContext) -> ForwardGeometry:
         """Calculate local output geometry for one call."""
