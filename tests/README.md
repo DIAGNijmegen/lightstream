@@ -152,6 +152,8 @@ For the ordinary layer selection expect 64 CUDA cases by source count. The [shif
 
 The [three CUDA gradient cases](../MANUAL_CHECKS.md#specialized-layers-on-cuda) separate output ownership from local differentiation. The 1 × 1 projection has a direct matrix transpose control. The mean-pooling control uses the same fixed divisor in two storage layouts. A passing forward comparison alone leaves the gradient contract open. The shifted normalization case scopes full FP32 precision to both pointwise paths. The NHWC stand-in materializes NCHW before pooling because the channels-last backward failed independently on the owner’s GPU. Both FP32 input gradients also face the independent window check.
 
+The [private extension CUDA replay](../MANUAL_CHECKS.md#public-contracts-on-cuda) samples alternate rows and columns after projection. A full input step can cross unused convolution positions. Check the masked sum and all input and parameter derivatives against the native graph on all three grids.
+
 Use the [specialized layer selections](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for BF16, compiled execution and attention. Keep precision and compilation results separate. The [engine guide](../MANUAL_CHECKS.md#3-cuda-engine-check) lists shifted tiles, architecture parity, reducers, replay and shared gradients.
 
 ### Optional CUDA attention

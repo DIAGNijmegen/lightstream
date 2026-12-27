@@ -2,7 +2,7 @@
 
 **Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
 
-**Three CUDA checks remain open.** The owner’s [T40S results](#cuda-gradient-controls-at-t40s) locate a storage-dependent pool derivative and an upstream projection discrepancy. The revised fixtures await an owner run. Earlier selections remain pinned below.
+**Private extension replay.** The owner cleared the three focused gradient checks. The [preparation selection](#sampled-convolution-replay) then exposed two failures before gradient comparison. The corrected replay path awaits an owner run.
 
 ## Evidence by environment
 
@@ -73,7 +73,13 @@ Stephan confirmed [68b139d](https://github.com/DIAGNijmegen/lightstream/tree/68b
 - Pooling backward outside the engine disagreed with the padded-window sum for every channels-last input element in FP32 and FP64. Contiguous NCHW matched in both precisions. Both FP64 grids passed output and scale comparisons and failed 912 of 912 input entries with the same maximum absolute error of 0.50283 as the isolated channels-last control. T40T uses contiguous storage only inside the stand-in pool. The original FP32 parity check now also requires each input gradient to match the explicit derivative.
 - The full pointwise upstream differed from the direct FP64 product by at most 8.18e-8. Replay differed by 5.84e-4. Native normalization with replay upstream reproduced the streamed scale gradient. Scale, bias and input failed against the full image. Both TF32 flags were enabled. The flags permit reduced precision and do not identify the selected kernel. T40T requests IEEE FP32 on both paths to test this explanation.
 
-The original tolerances apply. The corrected fixtures, wider layer selection and optional backends remain owner-run and unverified.
+Stephan reported three passes for the [T40T correction](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8126259859). The supplied node results omit the revision. The wider layer selection and optional backends remain unverified.
+
+### Sampled convolution replay
+
+[Stephan’s CUDA selection](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8126555977) returned 18 passes, two failures and 13 deselections. The excerpt omits the revision. Both 14 × 18 and 26 × 30 reached backward on a warm plan and stopped with the diagnostic convolution cursor at x = 7 and the next valid region at x = 8. The 10 × 10 control passed. Import deprecations and pytest cache permissions are separate from the assertion.
+
+The external operator samples every second pixel. A seven-column dependency region can supply four samples, so advancing eight input columns need not omit a sample. The correction handles the gap only in the convolution diagnostic. Actual output ownership and input accumulation keep their existing rules. The [three-grid rerun](../../MANUAL_CHECKS.md#public-contracts-on-cuda) must complete the native FP64 comparisons. The revised public selection remains owner-run and unverified.
 
 [Stephan’s browser receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8123293094) confirms both operand definitions rendered on the earlier revision. It leaves the separate strict build exit status open.
 
@@ -89,7 +95,7 @@ From the repository root in the prepared environment, confirm the SHA against th
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, giving a projected 493 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
+The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, and T40U adds a convolution cursor check for a projected 494 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
 
 ```sh
 python -m pytest -ra -m cpu_safe tests
