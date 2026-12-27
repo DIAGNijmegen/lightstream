@@ -132,10 +132,11 @@ Expect 13 passes (8 registry, 3 traversal and 2 selector cases) plus the validat
 From the same checkout, check the last row and column of a shifted grid and the common step across heads.
 
 ```sh
-python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py -p no:cacheprovider
+python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py::test_data_round_trip_rebinds_sizes_and_rejects_stale_identity -p no:cacheprovider
 ```
 
-Expect 12 passes across the two files. Five cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+Expect 12 passes across the two files. Five cover planning. The static boundary pins analytical schema 2. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients. The separate cache case should pass once. It checks that a new plan rebinds and that the decoder rejects a version 1 header. A stale saved plan needs regeneration before strict reuse. Disabling the pytest cache lets you run this group on a read-only checkout.
 
 For the T35 image-binding regression first run the focused selection below. It uses shape metadata and rejects any attention execution.
 
