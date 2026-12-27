@@ -8,9 +8,8 @@ import pytest
 
 from lightstream.core.analytical_geometry.model_geometry import CallGeometry, GridGeometry, ModelGeometry
 from lightstream.core.analytical_geometry.rules import Spatial
-from lightstream.core.engine.tile_cache import CACHE_VERSION
+from lightstream.core.analytical_geometry.cache import ANALYTICAL_SCHEMA
 from lightstream.core.geometry import Lost
-from lightstream.core.legacy_tile_schema import LEGACY_TILE_CACHE_VERSION
 
 
 pytestmark = pytest.mark.cpu_safe
@@ -42,8 +41,9 @@ def test_static_plan_distinguishes_shared_target_calls_and_grid_strides():
     )
 
 
-def test_legacy_version_has_one_source_and_analytical_imports_no_engine():
-    assert CACHE_VERSION == LEGACY_TILE_CACHE_VERSION == 2
+def test_analytical_schema_imports_no_engine_and_has_one_version():
+    assert ANALYTICAL_SCHEMA == 1
+    assert not hasattr(ModelGeometry, 'module_stats')
     root = Path(__file__).resolve().parents[2] / "lightstream" / "core" / "analytical_geometry"
     for path in root.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -92,11 +92,12 @@ def test_plan_snapshots_input_border_values():
     assert plan.calls[0].inputs[0].lost.top == 1
 
 
-def test_probe_compatibility_export_and_layer_import_boundary():
-    from lightstream.core.engine.statistics_probe import StatisticsProbe as engine_probe
-    from lightstream.core.layers.statisticsprobe import StatisticsProbe as layer_probe
+def test_layer_import_boundary_excludes_retired_observer():
 
-    assert engine_probe is layer_probe
+    from lightstream.core import layers
+
+    assert "StatisticsProbe" not in layers.__all__
+    assert not hasattr(layers, "StatisticsProbe")
     root = Path(__file__).resolve().parents[2] / "lightstream" / "core" / "layers"
     for path in root.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

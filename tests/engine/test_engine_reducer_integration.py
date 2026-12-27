@@ -468,20 +468,20 @@ def test_ngwp_passthrough_preserves_two_input_payload_order():
     scores = torch.randn(1, 2, 4, 5, device="cuda", dtype=torch.float64)
     activation_masks = torch.rand(1, 2, 4, 5, device="cuda", dtype=torch.float64)
     reducer = NGWPReducer().double().cuda()
-    reducer._streaming_passthrough = True
+    from lightstream.core.reducers.base import capture_spatial_inputs
 
-    offline_payload = reducer(scores, activation_masks)
+    native_payload = capture_spatial_inputs((scores, activation_masks))
     streaming = ReducerAdapter(reducer)
-    streaming_payload = streaming(scores, activation_masks)
+    installed_payload = streaming(scores, activation_masks)
 
-    for owner, payload in ((reducer, offline_payload), (streaming, streaming_payload)):
+    for payload in (native_payload, installed_payload):
         assert len(payload) == 2
         assert torch.equal(payload[0], scores)
         assert torch.equal(payload[1], activation_masks)
         assert payload[0].data_ptr() == scores.data_ptr()
         assert payload[1].data_ptr() == activation_masks.data_ptr()
-        assert owner._last_inputs is payload
-        assert owner._last_output is payload[0]
+    assert streaming._last_inputs is installed_payload
+    assert streaming._last_output is installed_payload[0]
 
 
 def test_scnn_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_parity():

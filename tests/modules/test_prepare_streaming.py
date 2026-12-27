@@ -9,6 +9,13 @@ from lightstream import prepare_streaming
 from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
+@pytest.fixture(autouse=True)
+def require_device(request):
+    """Stop real-model selectors before constructing a network on a CPU-only host."""
+    if request.node.get_closest_marker("cuda") and not torch.cuda.is_available():
+        pytest.fail("CUDA is required for public engine and factory checks")
+
+
 def backbone(kernel=3):
     return nn.Sequential(nn.Conv2d(3, 2, kernel, padding=kernel // 2))
 
@@ -17,7 +24,7 @@ def backbone(kernel=3):
 def test_direct_engine_forward_backward_matches_reference(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     torch.manual_seed(7)
-    model = backbone().double()
+    model = backbone().double().cuda().eval()
     reference = copy.deepcopy(model)
     engine = prepare_streaming(model, tile_size=8, verbose=False,
                                normalize_on_gpu=False)
@@ -45,8 +52,8 @@ def test_geometry_fingerprint_regenerates_changed_kernel(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("tensor probe during geometry preparation")
 
-    monkeypatch.setattr(StreamingEngine, "_measure_geometry", forbidden, raising=False)
-    monkeypatch.setattr(StreamingEngine, "_capture_public_output_spec", forbidden, raising=False)
+    assert not hasattr(StreamingEngine, "_measure_geometry")
+    assert not hasattr(StreamingEngine, "_capture_public_output_spec")
     monkeypatch.setattr(nn.Conv2d, "forward", forbidden)
     path = tmp_path / "geometry.pt"
     generated = []
@@ -74,14 +81,14 @@ def test_geometry_fingerprint_regenerates_changed_kernel(tmp_path, monkeypatch):
 @pytest.mark.cuda
 def test_direct_engine_checkpoint_and_lightning_engine_factory(tmp_path):
     from lightstream.pl import LightningStreamingModule
-    engine = prepare_streaming(backbone(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
+    engine = prepare_streaming(backbone().double().cuda().eval(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
     state = engine.state_dict()
-    restored = prepare_streaming(backbone(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
+    restored = prepare_streaming(backbone().double().cuda().eval(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
     restored.load_state_dict(state, strict=True)
     for key, tensor in restored.state_dict().items():
         torch.testing.assert_close(tensor, state[key], rtol=0, atol=0)
     adapter = LightningStreamingModule(engine_factory=lambda: prepare_streaming(
-        backbone(), tile_size=8, verbose=False))
+        backbone().double().cuda().eval(), tile_size=8, verbose=False))
     assert adapter.tile_size is None
     with pytest.raises(RuntimeError, match="setup"):
         _ = adapter.stream_network
@@ -301,9 +308,9 @@ def test_standard_factory_extracts_complete_spatial_backbone(monkeypatch, family
 @pytest.mark.cuda
 def test_wss_has_three_encoder_stages_and_returns_four_outputs():
     from lightstream.models.segment.model import WSS
-    model = WSS("resnet18", weights=None).eval()
+    model = WSS("resnet18", weights=None).double().cuda().eval()
     with torch.no_grad():
-        image = torch.randn(1, 3, 64, 64, device="cuda")
+        image = torch.randn(1, 3, 64, 64, device="cuda", dtype=torch.float64)
         outputs = model(image)
         assert len(model.backbone(image)) == 3
     assert len(outputs) == 4
@@ -312,7 +319,7 @@ def test_wss_has_three_encoder_stages_and_returns_four_outputs():
 @pytest.mark.cuda
 def test_sshr_encoder_retains_four_stages():
     from lightstream.models.sshr.model import SSHR
-    model = SSHR("resnet18", weights=None).eval()
+    model = SSHR("resnet18", weights=None).double().cuda().eval()
     with torch.no_grad():
-        features = model.encoder(torch.randn(1, 3, 64, 64, device="cuda"))
+        features = model.encoder(torch.randn(1, 3, 64, 64, device="cuda", dtype=torch.float64))
     assert len(features) == 4

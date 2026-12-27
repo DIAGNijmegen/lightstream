@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from lightstream import prepare_streaming
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
+from lightstream.core.engine.planning import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.reducers import SumReducer, MeanReducer
@@ -17,9 +17,7 @@ def _metadata_only_scnn(module):
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
-    scnn.analytical_plan = None
     scnn.stream_module = module
-    scnn.geometry.module_stats = {}
     return scnn
 
 class AllReducerHeadsNet(nn.Module):

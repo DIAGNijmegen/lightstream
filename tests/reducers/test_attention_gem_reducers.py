@@ -16,6 +16,17 @@ from tests.reducers._streaming import stream_head
 pytestmark = pytest.mark.cuda
 
 
+@pytest.fixture(autouse=True)
+def require_cuda():
+    """Reject missing CUDA before allocating an attention oracle or adapter."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for reducer reference and payload gradients")
+    with torch.device("cuda"):
+        yield
+
+
+
+
 class _IndependentAttentionGeMHead(nn.Module):
     def __init__(self, stopgrad: bool):
         super().__init__()
@@ -462,7 +473,8 @@ def test_attention_gem_streaming_passthrough_logit_bias_gradient_uniform_shift_p
     )
     ref_bias_grad = reference.att_logits.bias.grad.detach().clone()
 
-    streaming_probe.reducer._streaming_passthrough = True
+    from lightstream.core.reducers.adapter import ReducerAdapter
+    streaming_probe.reducer = ReducerAdapter(streaming_probe.reducer)
     (stream_value, stream_logits), public_value, public_logits = streaming_probe(image.clone().requires_grad_(True), mask=mask)
     torch.autograd.backward(
         (stream_value, stream_logits, public_value, public_logits),
@@ -481,4 +493,3 @@ def test_attention_gem_streaming_passthrough_logit_bias_gradient_uniform_shift_p
     assert torch.allclose(stream_bias_grad, ref_bias_grad, atol=1e-5, rtol=1e-4)
     assert torch.allclose(ref_bias_grad, torch.zeros_like(ref_bias_grad), atol=1e-6, rtol=0)
     assert torch.allclose(stream_bias_grad, torch.zeros_like(stream_bias_grad), atol=1e-6, rtol=0)
-

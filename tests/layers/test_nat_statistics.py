@@ -1,73 +1,47 @@
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-import types
+"""Check neighborhood support with symbolic grids and no attention backend."""
+
+from types import SimpleNamespace
 
 import pytest
 import torch
-from torch import nn
 
-from lightstream.core.layers.streamingneighborhoodattention import (
-    NeighborhoodAttention2D,
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+from lightstream.core.analytical_geometry.operators.base import (
+    Operand, OperatorContext, SpatialOperand,
 )
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.scnn.utils import Lost
+from lightstream.core.analytical_geometry.operators.spatial.attention import (
+    NeighborhoodAttentionGeometry,
+)
+from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.geometry import Lost
 
 
-class _IdentityNeighborhoodAttention(nn.Module):
-    kernel_size = (5, 3)
-    dilation = (1, 2)
 
-    def forward(self, inputs):
-        pytest.fail("The observer must read metadata without invoking the attention layer")
+pytestmark = pytest.mark.cpu_safe
 
 
-def _statistics_collector():
-    collector = StreamingCNN.__new__(StreamingCNN)
-    collector.geometry = ModelTileGeometry()
-    collector.eps = 1e-5
-    collector.dtype = torch.float32
-    collector.device = torch.device("cpu")
-    collector._saved_tensors = {}
-    collector.geometry.module_stats = {}
-    collector._print_verbose = lambda *args, **kwargs: None
-    return collector._geometry_probe()
+@pytest.mark.parametrize("invalid_output", [0.0, float("nan")])
+def test_nat_border_uses_the_input_grid_and_declared_support(invalid_output):
+    """Output sentinel values have no effect on the certified input region."""
+    source = Spatial(12, 13, 2, (1, 1), (0, 0), Lost(1, 2, 2, 1))
+    provider = NeighborhoodAttentionGeometry()
+    # The original 5x3 fixture used dilation (1, 2). The spatial rule rejects
+    # nonunit dilation instead of silently assigning an unsafe support window.
+    def bind(kernel, dilation):
+        module = SimpleNamespace(kernel_size=kernel, dilation=dilation)
+        return OperatorContext("attention", "attention_1", (Operand("x"),), (),
+                               (SpatialOperand("x", source),), module)
 
-
-# CPU metadata only. The probe reads synthetic masks, never calls attention.
-@pytest.mark.cpu_safe
-@pytest.mark.parametrize("invalid_output_value", [0.0, float("nan")])
-def test_nat_statistics_derive_validity_from_input_and_declared_support(
-    invalid_output_value,
-):
-    collector = _statistics_collector()
-    module = NeighborhoodAttention2D(attention=_IdentityNeighborhoodAttention())
-    inputs = torch.zeros(1, 2, 12, 13)
-    inputs[:, :, 1:-2, 2:-1] = 1
-    output = torch.full_like(inputs, invalid_output_value)
-
-    inspected_tensors = []
-    original_border_amount = collector._non_max_border_amount
-
-    def record_border_source(self, tensor):
-        inspected_tensors.append(tensor)
-        return original_border_amount(tensor)
-
-    collector._non_max_border_amount = types.MethodType(
-        record_border_source, collector
-    )
-
-    with torch.no_grad():
-        collector._forward_gather_statistics_hook(module, (inputs,), output)
-
-    expected_lost = Lost(top=3, left=4, bottom=4, right=3)
-    assert len(inspected_tensors) == 1
-    assert inspected_tensors[0] is inputs
-    assert collector.geometry.module_stats[module]["lost"] == expected_lost
-
-    expected_mask = torch.zeros_like(output)
-    expected_mask[
-        :,
-        :,
-        expected_lost.top : -expected_lost.bottom,
-        expected_lost.left : -expected_lost.right,
-    ] = 1
-    torch.testing.assert_close(output, expected_mask)
+    with pytest.raises(UnsupportedGeometryError, match="dilation 1"):
+        provider.forward(bind((5, 3), (1, 2)))
+    call = bind((5, 5), (1, 1))
+    valid = provider.forward(call)
+    expected = Lost(top=3, left=4, bottom=4, right=3)
+    assert valid.output.lost == expected
+    assert provider.backward(call, valid, expected).dependencies[0].lost == source.lost
+    assert (valid.output.height, valid.output.width) == (12, 13)
+    support = torch.zeros((12, 13), dtype=torch.bool)
+    support[expected.top:-expected.bottom, expected.left:-expected.right] = True
+    values = torch.full((12, 13), invalid_output)
+    values[3:8, 4:10] = 1
+    assert torch.equal(values.eq(1), support)

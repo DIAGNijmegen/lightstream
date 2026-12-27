@@ -597,7 +597,10 @@ def test_streaming_metadata_conversion_cache_and_restoration():
     assert streaming.stream_module.directional_spatial_support == Lost(1, 1, 1, 1)
     torch.testing.assert_close(streaming(streaming_image.detach()), reference)
     cache = streaming.get_tile_cache()
-    assert cache["net_stats"][""]["directional_spatial_support"] == Lost(1, 1, 1, 1)
+    assert cache["plan"]
+    assert streaming.geometry.tile_output_lost_all[0] == Lost(1, 1, 1, 1)
+    streaming.load_tile_cache(cache)
+    assert streaming.stream_module.directional_spatial_support == Lost(1, 1, 1, 1)
 
     upstream = torch.randn_like(reference)
     reference.backward(upstream)
@@ -816,7 +819,9 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
     assert streamed_layers[0].seen_indices is not streamed_layers[1].seen_indices
 
     cache = streaming.get_tile_cache()
-    assert cache["net_stats"]["1"]["lost"] == expected_lost
+    assert cache["plan"]
+    record = next(item for item in streaming.analytical_plan.geometry.calls if item.target == "1")
+    assert record.output.lost == expected_lost
 
     full_optimizer = torch.optim.SGD(full_module.parameters(), lr=0.025)
     streaming_optimizer = torch.optim.SGD(

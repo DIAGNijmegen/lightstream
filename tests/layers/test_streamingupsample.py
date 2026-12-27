@@ -1,5 +1,3 @@
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-from lightstream.core.engine.layer_conversion import convert_modules_for_streaming
 import pytest
 import torch
 from copy import deepcopy
@@ -106,9 +104,11 @@ def test_streaming_upsample_rejects_align_corners_true_for_bilinear():
 
 @pytest.mark.cpu_safe
 def test_constructor_keeps_upsample_modules():
-    model = torch.nn.Sequential(torch.nn.Conv2d(3, 3, 1), torch.nn.Upsample(scale_factor=2.0, mode="nearest"))
-    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=False)
-    assert torch.nn.Upsample in constructor.keep_modules
+    from lightstream.core.defaults import production_registry
+
+    registration = production_registry().resolve_module(torch.nn.Upsample)
+    assert registration is not None and registration.leaf
+    assert registration.streaming_layer is StreamingUpsample2d
 
 
 @pytest.mark.cuda
@@ -136,57 +136,37 @@ def test_constructor_converts_nearest_upsample_to_streaming_upsample():
     assert converted.align_corners is None
 
 
-@pytest.mark.cuda
-def test_bilinear_upsample_statistics_add_explicit_border_loss():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = torch.nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False)
-    inpt = torch.ones(1, 3, 5, 7)
-
-    with torch.no_grad():
-        output = module(inpt)
-        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
-
-    lost = scnn.geometry.module_stats[module]["lost"]
-    assert (lost.top, lost.bottom, lost.left, lost.right) == (1, 1, 1, 1)
-    assert torch.all(output[:, :, :1, :] == 0)
-    assert torch.all(output[:, :, -1:, :] == 0)
-    assert torch.all(output[:, :, :, :1] == 0)
-    assert torch.all(output[:, :, :, -1:] == 0)
-    assert torch.all(output[:, :, 1:-1, 1:-1] == 1)
-
-@pytest.mark.cuda
-def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    inpt = torch.ones(1, 3, 5, 7)
-
-    with torch.no_grad():
-        output = module(inpt)
-        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
-
-    lost = scnn.geometry.module_stats[module]["lost"]
-    assert lost == Lost(0, 0, 0, 0)
-    assert output.shape[-2:] == (10, 14)
-    assert torch.all(output == 1)
+def _bound_resize(mode, factor):
+    """Provide an integer pre-resize lattice even for the eight-fold case."""
+    model = torch.nn.Sequential(
+        torch.nn.AvgPool2d(factor),
+        torch.nn.Upsample(scale_factor=factor, mode=mode,
+                          align_corners=False if mode == "bilinear" else None),
+    )
+    engine = StreamingCNN(model, (1, 3, factor * 5, factor * 5))
+    return engine, model[1]
 
 
-@pytest.mark.cuda
+@pytest.mark.cpu_safe
+def test_bilinear_interpolation_plan_removes_one_output_position_per_edge():
+    engine, layer = _bound_resize("bilinear", 2)
+    assert layer.upsample_forward_output_lost == Lost(1, 1, 1, 1)
+    assert engine._compute_valid_output_sizes() == ([8], [8])
+    assert engine.output_metadata[0]["shape"][-2:] == (10, 10)
+
+
+@pytest.mark.cpu_safe
+def test_nearest_interpolation_has_no_extra_loss():
+    model = torch.nn.Sequential(
+        torch.nn.AvgPool2d(2), torch.nn.Upsample(scale_factor=2, mode="nearest")
+    )
+    engine = StreamingCNN(model, (1, 3, 10, 14))
+    assert engine.geometry.tile_output_lost_all == [Lost(0, 0, 0, 0)]
+    assert engine._compute_valid_output_sizes() == ([10], [14])
+    assert model[1].upsample_forward_output_lost == Lost(0, 0, 0, 0)
+
+
+@pytest.mark.cpu_safe
 @pytest.mark.parametrize(
     ("scale_factor", "expected_loss"),
     [
@@ -195,30 +175,11 @@ def test_nearest_upsample_statistics_do_not_add_explicit_border_loss():
         (8, 4),
     ],
 )
-def test_bilinear_upsample_statistics_scale_factor_loss_formula(scale_factor, expected_loss):
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = torch.nn.Upsample(scale_factor=scale_factor, mode="bilinear", align_corners=False)
-    inpt = torch.ones(1, 3, 5, 5)
-
-    with torch.no_grad():
-        output = module(inpt)
-        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
-
-    lost = scnn.geometry.module_stats[module]["lost"]
-    assert (lost.top, lost.bottom, lost.left, lost.right) == (
-        expected_loss,
-        expected_loss,
-        expected_loss,
-        expected_loss,
-    )
+def test_bilinear_upsample_plan_scale_factor_loss_formula(scale_factor, expected_loss):
+    engine, layer = _bound_resize("bilinear", scale_factor)
+    lost = layer.upsample_forward_output_lost
+    assert (lost.top, lost.bottom, lost.left, lost.right) == (expected_loss,) * 4
+    assert engine.geometry.tile_output_lost_all == [lost]
 
 
 @pytest.mark.cuda
@@ -390,95 +351,47 @@ def test_local_rectification_shifted_tile_gradients_keep_bilinear_dependencies()
     )
 
 
-@pytest.mark.cuda
-def test_upsample_statistics_store_pre_upsample_output_stride():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._stats_per_grad_fn = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
+@pytest.mark.cpu_safe
+def test_upsample_binding_records_pre_upsample_output_stride():
+    engine, layer = _bound_resize("bilinear", 2)
+    assert layer.output_stride.tolist() == [1, 1, 1]
+    assert layer.pre_upsample_output_stride.tolist() == [1, 2, 2]
+    assert engine.output_strides == ((1, 1),)
+    assert engine.required_input_alignment == (2, 2)
+    assert layer.backward_valid_lost == Lost(0, 0, 0, 0)
 
-    module = torch.nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False)
-    inpt = torch.ones(1, 3, 5, 5, requires_grad=True)
-    output = module(inpt)
 
-    with torch.no_grad():
-        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output.detach().clone())
-    scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
+@pytest.mark.cpu_safe
+def test_upsample_installs_backward_valid_lost():
+    _, layer = _bound_resize("nearest", 2)
+    assert layer.backward_valid_lost == Lost(0, 0, 0, 0)
 
-    stats = scnn.geometry.module_stats[module]
-    assert stats["output_stride"].tolist() == [1, 1, 1]
-    assert stats["pre_upsample_output_stride"].tolist() == [1, 2, 2]
-    assert stats["backward_valid_lost"] == Lost(0, 0, 0, 0)
+
+@pytest.mark.cpu_safe
+def test_nearest_upsample_replay_has_no_bilinear_input_lost():
+    _, layer = _bound_resize("nearest", 2)
+    assert layer.backward_valid_lost == Lost(0, 0, 0, 0)
+    assert layer.upsample_backward_input_lost is None
 
 
 @pytest.mark.cuda
-def test_upsample_backward_statistics_store_backward_valid_lost():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
+def test_installed_nearest_upsample_uses_backward_valid_lost_without_bilinear_input_lost():
+    from types import SimpleNamespace
+    from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+    from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+    from lightstream.core.analytical_geometry.rules import Spatial
 
-    module = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    inpt = torch.ones(1, 1, 4, 4, requires_grad=True)
-    output = module(inpt)
-    scnn.geometry.module_stats[module] = {}
-
-    output.sum().backward()
-    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
-
-    assert scnn.geometry.module_stats[module]["backward_valid_lost"] == Lost(0, 0, 0, 0)
-
-
-@pytest.mark.cuda
-def test_nearest_upsample_backward_statistics_do_not_store_bilinear_input_lost():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cuda", torch.cuda.current_device())
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    inpt = torch.ones(1, 1, 4, 4, requires_grad=True)
-    output = module(inpt)
-    scnn.geometry.module_stats[module] = {}
-
-    output.sum().backward()
-    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
-
-    stats = scnn.geometry.module_stats[module]
-    assert stats["backward_valid_lost"] == Lost(0, 0, 0, 0)
-    assert stats.get("upsample_backward_input_lost") is None
-
-
-@pytest.mark.cuda
-def test_converted_nearest_upsample_uses_backward_valid_lost_without_bilinear_input_lost():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._streaming_reducers = []
-    torch_upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    scnn.geometry.module_stats = {
-        torch_upsample: {
-            "grad_lost": Lost(top=0, left=0, bottom=99, right=99),
-            "backward_valid_lost": Lost(top=1, left=1, bottom=1, right=1),
-            "upsample_backward_input_lost": Lost(top=0, left=0, bottom=0, right=0),
-            "output_stride": torch.tensor([1, 1, 1]),
-            "pre_upsample_output_stride": torch.tensor([1, 2, 2]),
-        }
-    }
-
-    module = convert_modules_for_streaming(torch_upsample, scnn.geometry, scnn._streaming_reducers)
+    reference = torch.nn.Upsample(scale_factor=2, mode="nearest")
+    grid = Spatial(4, 4, 1, (2, 2), (0, 0), Lost(0, 0, 0, 0))
+    call = OperatorContext("resize", "resize_1", (Operand("x"),), (),
+                           (SpatialOperand("x", grid),), ("nearest", 2, None))
+    binding = SimpleNamespace(
+        forward=InterpolationGeometry().forward(call),
+        backward_valid_lost=Lost(1, 1, 1, 1),
+        upsample_backward_input_lost=Lost(0, 0, 0, 0),
+    )
+    module = StreamingUpsample2d.from_reference(reference, binding)
+    module.grad_lost = Lost(0, 0, 99, 99)
     module.input_loc = Box(0, 0, 0, 0, Sides(left=0, top=0, right=0, bottom=0))
 
     assert isinstance(module, StreamingUpsample2d)
@@ -496,55 +409,34 @@ def test_converted_nearest_upsample_uses_backward_valid_lost_without_bilinear_in
 
 
 @pytest.mark.cpu_safe
-def test_safe_input_step_accounts_for_upsample_forward_and_backward_lost_regions():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    torch.nn.Module.__init__(scnn)
-    scnn.tile_shape = (1, 1, 64, 64)
-    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
-    scnn._print_verbose = lambda *args, **kwargs: None
+def test_safe_step_matches_distinct_branch_ownership_and_replay_period():
+    from types import SimpleNamespace
+    from lightstream.core.analytical_geometry.alignment import replay_alignment
+    from lightstream.core.analytical_geometry.rules import Spatial
 
-    module = StreamingUpsample2d(scale_factor=2, mode="bilinear", align_corners=False)
-    module.grad_lost = Lost(top=3, left=5, bottom=7, right=11)
-    module.upsample_backward_input_lost = Lost(top=2, left=4, bottom=6, right=8)
-    module.pre_upsample_output_stride = torch.tensor([1, 4, 4])
-    module.output_stride = torch.tensor([1, 2, 2])
-    module.post_upsample_output_stride = module.output_stride
-    scnn.stream_module = torch.nn.Sequential(module)
-    scnn.geometry.module_stats = {module: {"lost": Lost(top=3, left=5, bottom=7, right=11)}}
-
-    safe_h, safe_w = scnn._compute_internal_safe_input_step()
-
-    # Forward loss is in post-upsample output coordinates:
-    #   H: 64 - (3 + 7) * 2 = 44
-    #   W: 64 - (5 + 11) * 2 = 32
-    # Backward input loss is in pre-upsample low-resolution coordinates:
-    #   H: 64 - (2 + 6) * 4 = 32
-    #   W: 64 - (4 + 8) * 4 = 16
-    assert (safe_h, safe_w) == (32, 16)
+    post = Spatial(32, 32, 1, (2, 2), (0, 0), Lost(3, 5, 7, 11))
+    pre = Spatial(16, 16, 1, (4, 4), (0, 0), Lost(2, 4, 6, 8))
+    geometry = SimpleNamespace(
+        output_grids=(post, pre), output_paths=("fine", "coarse"),
+        required_input_alignment=(4, 4), reducer_groups=(),
+    )
+    period, step = replay_alignment(geometry, (post.lost, pre.lost))
+    assert period == (4, 4)
+    assert step == (32, 16)
 
 
 @pytest.mark.cpu_safe
-def test_single_output_valid_input_step_is_reduced_by_upsample_safe_step_without_losing_alignment():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    torch.nn.Module.__init__(scnn)
-    scnn.analytical_plan = None
-    scnn.tile_shape = (1, 1, 64, 64)
-    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
-    scnn.geometry.tile_output_shapes = [(1, 1, 32, 32)]
-    scnn.geometry.output_stride_per_output = [torch.tensor([1, 2, 2])]
-    scnn._print_verbose = lambda *args, **kwargs: None
+def test_single_head_safe_step_respects_decoder_phase():
+    """Ownership constrains the step even when a wider replay halo is available."""
+    from types import SimpleNamespace
+    from lightstream.core.analytical_geometry.alignment import replay_alignment
+    from lightstream.core.analytical_geometry.rules import Spatial
 
-    module = StreamingUpsample2d(scale_factor=2, mode="bilinear", align_corners=False)
-    module.grad_lost = Lost(top=0, left=0, bottom=0, right=0)
-    module.upsample_backward_input_lost = Lost(top=3, left=3, bottom=3, right=3)
-    module.pre_upsample_output_stride = torch.tensor([1, 4, 4])
-    module.output_stride = torch.tensor([1, 2, 2])
-    module.post_upsample_output_stride = module.output_stride
-    scnn.stream_module = torch.nn.Sequential(module)
-    scnn.geometry.module_stats = {module: {"lost": Lost(top=0, left=0, bottom=0, right=0)}}
-
-    step_h, step_w = scnn._compute_valid_input_step([32], [32])
-
-    assert (step_h, step_w) == (40, 40)
+    output = Spatial(32, 32, 1, (2, 2), (0, 0), Lost(6, 6, 6, 6))
+    geometry = SimpleNamespace(
+        output_grids=(output,), output_paths=("image",),
+        required_input_alignment=(4, 4), reducer_groups=(),
+    )
+    period, step = replay_alignment(geometry, (Lost(3, 3, 3, 3),))
+    assert period == (4, 4)
+    assert step == (40, 40)

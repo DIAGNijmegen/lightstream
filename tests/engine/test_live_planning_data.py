@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from lightstream.core.engine.planning import ImageTilePlan
-from lightstream.core.engine.planning import (
-    compute_full_output_sizes,
-    compute_multi_output_input_step,
-    compute_valid_input_step,
-    compute_valid_output_sizes,
-)
+from lightstream.core.engine.planning import compute_valid_output_sizes
+from lightstream.core.analytical_geometry.alignment import replay_alignment
+from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.geometry import Lost
+from lightstream.core.scnn.scnn import StreamingCNN
+from torch import nn
 from lightstream.core.geometry import Sides, tile_grid
 
 
@@ -35,34 +35,38 @@ def test_odd_rectangle_edge_snap_and_single_tile():
 
 
 def test_joint_periods_round_to_lcm():
-    geometry = SimpleNamespace(tile_output_shapes=[(1, 1, 20, 20)] * 2,
-                               output_stride_per_output=[(1, 2, 3), (1, 3, 2)])
-    step = compute_multi_output_input_step(
-        geometry, [10, 8], [8, 10], lambda: (18, 18), lambda: (4, 4)
+    """Distinct dense branches share an input origin on the common physical grid."""
+    geometry = SimpleNamespace(
+        output_grids=(
+            Spatial(10, 8, 1, (2, 3), (0, 0), Lost(0, 0, 0, 0)),
+            Spatial(8, 10, 1, (3, 2), (0, 0), Lost(0, 0, 0, 0)),
+        ),
+        output_paths=("first", "second"), required_input_alignment=(4, 4), reducer_groups=(),
     )
-    assert step == (12, 12)
+    alignment, step = replay_alignment(geometry, (Lost(0, 0, 0, 0),) * 2)
+    assert alignment == step == (12, 12)
 
 
 def test_strided_encoder_upsampling_decoder_sizes_and_alignment():
     loss = SimpleNamespace(top=1, bottom=1, left=2, right=2)
-    conv = dict(kernel_size=(3, 3), dilation=(1, 1), padding=(1, 1), stride=(2, 2))
-    geometry = SimpleNamespace(
-        tile_output_shapes=[(1, 1, 12, 14)], tile_output_lost_all=[loss],
-        output_stride_per_output=[(1, 1, 1)],
-        output_size_transforms_per_output=[[conv, {"scale_factor": (2, 2)}]],
-    )
-    assert compute_valid_output_sizes(geometry) == ([10], [10])
-    assert compute_full_output_sizes(geometry, (1, 1, 12, 14),
-                                     SimpleNamespace(shape=(1, 1, 25, 31))) == ([26], [32])
-    assert compute_valid_input_step(geometry, [10], [10], None,
-                                    lambda: (9, 9), lambda: (2, 2)) == (8, 8)
+    grid = SimpleNamespace(tile_output_shapes=[(1, 1, 12, 14)], tile_output_lost_all=[loss])
+    assert compute_valid_output_sizes(grid) == ([10], [10])
 
-
-def test_output_size_fallback_uses_input_tile_shape():
-    geometry = SimpleNamespace(
-        tile_output_shapes=[(1, 1, 6, 7)],
-        output_stride_per_output=[(1, 2, 2)],
-        output_size_transforms_per_output=None,
+    model = nn.Sequential(
+        nn.Conv2d(1, 1, 3, stride=2, padding=1),
+        nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False),
     )
+    engine = StreamingCNN(model, (1, 1, 12, 14))
     image = SimpleNamespace(shape=(1, 1, 25, 31))
-    assert compute_full_output_sizes(geometry, (1, 1, 12, 14), image) == ([12], [15])
+    assert engine._compute_full_output_sizes(image) == ([26], [32])
+    assert engine._compute_internal_alignment() == (2, 2)
+    assert engine._compute_valid_input_step([10], [10]) == (8, 10)
+
+
+def test_output_sizes_use_the_actual_stride_provider():
+    """A two-pixel unpadded pool floors each odd axis independently."""
+    model = nn.Sequential(nn.AvgPool2d(2))
+    engine = StreamingCNN(model, (1, 1, 12, 14))
+    image = SimpleNamespace(shape=(1, 1, 25, 31))
+    assert engine._compute_full_output_sizes(image) == ([12], [15])
+    assert (engine._plan_image(image).image_height, engine._plan_image(image).image_width) == (25, 31)

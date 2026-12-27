@@ -2,7 +2,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lightstream.core.constructor import StreamingConstructor
 from lightstream.core.layers import StreamingMerge
 from lightstream.core.layers.streamingneighborhoodattention import NeighborhoodAttention2D
 from lightstream.core.scnn.scnn import StreamingCNN
@@ -32,11 +31,10 @@ def test_streaming_merge_multiply_retains_pytorch_overflow_semantics():
 
 
 @pytest.mark.cuda
-def test_streaming_merge_multiply_statistics_mode_preserves_finite_gradients():
+def test_streaming_merge_multiply_gradient_is_the_unscaled_other_spatial_operand():
     merge = StreamingMerge("multiply")
-    merge._streaming_statistics_mode = True
-    a = torch.full((1, 1, 2, 2), 1e30, requires_grad=True)
-    b = torch.full((1, 1, 2, 2), 2e30, requires_grad=True)
+    a = torch.full((1, 1, 2, 2), 1e30, dtype=torch.float64, requires_grad=True)
+    b = torch.full((1, 1, 2, 2), 2e30, dtype=torch.float64, requires_grad=True)
 
     result = merge(a, b)
     result.sum().backward()
@@ -44,6 +42,9 @@ def test_streaming_merge_multiply_statistics_mode_preserves_finite_gradients():
     assert torch.isfinite(result).all()
     assert a.grad is not None and torch.isfinite(a.grad).all() and torch.count_nonzero(a.grad)
     assert b.grad is not None and torch.isfinite(b.grad).all() and torch.count_nonzero(b.grad)
+    torch.testing.assert_close(result, a * b, rtol=0, atol=0)
+    torch.testing.assert_close(a.grad, b, rtol=0, atol=0)
+    torch.testing.assert_close(b.grad, a, rtol=0, atol=0)
 
 
 @pytest.mark.cpu_safe
@@ -60,9 +61,10 @@ def test_streaming_merge_requires_matching_spatial_shapes():
 
 @pytest.mark.cpu_safe
 def test_streaming_constructor_preserves_merge_boundaries():
-    constructor = StreamingConstructor(torch.nn.Linear(2, 2), tile_size=4)
+    from lightstream.core.defaults import production_registry
 
-    assert StreamingMerge in constructor.keep_modules
+    registration = production_registry().resolve_module(StreamingMerge)
+    assert registration is not None and registration.leaf
 
 
 class _LocalMeanAttention(torch.nn.Module):
