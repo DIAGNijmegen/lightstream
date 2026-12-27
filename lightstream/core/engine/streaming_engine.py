@@ -16,7 +16,6 @@ from .layer_conversion import convert_modules_for_streaming, reset_converted_mod
 from .lifecycle import _is_backward_streaming_module, bind_lifecycle
 from .model_tile_geometry import ModelTileGeometry
 from .saliency import (
-    backward_saliency_hook,
     capture_input_gradient,
     initialize_input_saliency,
     register_input_saliency_hook,
@@ -434,6 +433,7 @@ class StreamingEngine(torch.nn.Module):
             state=self._forward_state, geometry=self.geometry,
             device=getattr(self, "device", None), dtype=getattr(self, "dtype", None),
             reducers=getattr(self, "_streaming_reducers", ()), groups=groups,
+            debug_forward_sentinel_check=getattr(self, "debug_forward_sentinel_check", False),
         )
 
     def _evaluation_state(self):
@@ -799,10 +799,6 @@ class StreamingEngine(torch.nn.Module):
         """Install the observer belonging to the current streaming model."""
         register_input_saliency_hook(self)
 
-    def _backward_saliency_hook(self, module, grad_in, grad_out, is_bias=False, change_grad=True):
-        """Preserve direct assembly callers and their positional hook signature."""
-        return backward_saliency_hook(self, module, grad_in, grad_out, is_bias, change_grad)
-
     # Direct construction retains the historical calibration transaction
     # until probe removal. Prepared engines enter through from_analytical.
     def _geometry_probe(self):
@@ -812,15 +808,10 @@ class StreamingEngine(torch.nn.Module):
             geometry=self.geometry, tile_shape=getattr(self, "tile_shape", None),
             dtype=getattr(self, "dtype", None), device=getattr(self, "device", None),
             eps=getattr(self, "eps", 1e-5),
-            _saved_tensors=getattr(self, "_saved_tensors", {}), _stats_per_grad_fn=getattr(self, "_stats_per_grad_fn", {}),
+            _saved_tensors=getattr(self, "_saved_tensors", {}),
+            _stats_per_grad_fn=getattr(self, "_stats_per_grad_fn", {}),
             _print_verbose=self._print_verbose, _hooks=getattr(self, "_hooks", []),
         )
-
-    def _forward_gather_statistics_hook(self, module, inpt, output):
-        return self._geometry_probe()._forward_gather_statistics_hook(module, inpt, output)
-
-    def _backward_gather_statistics_hook(self, module, grad_in, grad_out):
-        return self._geometry_probe()._backward_gather_statistics_hook(module, grad_in, grad_out)
 
     def _print_verbose(self, *args: object, **kwargs: object) -> None:
         """Print the supplied arguments only when verbose setup reporting is enabled.
@@ -939,9 +930,10 @@ class StreamingEngine(torch.nn.Module):
 
     def _measure_geometry(self):
         """Measure forward and backward tile geometry using temporary model state."""
-        self._reset_parameters_to_constant()
-        self._geometry_probe()._set_reducer_passthrough(True)
-        self._set_channel_layer_norm_statistics_passthrough(True)
+        probe = self._geometry_probe()
+        probe._reset_parameters_to_constant()
+        probe._set_reducer_passthrough(True)
+        probe._set_channel_layer_norm_statistics_passthrough(True)
         self._stats_per_grad_fn = {}
         if self.statistics_on_cpu:
             self.stream_module = self.stream_module.cpu()
@@ -963,9 +955,10 @@ class StreamingEngine(torch.nn.Module):
             self.stream_module = self.stream_module.to(original_device)
             self.device = original_device
         self._remove_hooks()
-        self._geometry_probe()._set_reducer_passthrough(False)
-        self._set_channel_layer_norm_statistics_passthrough(False)
-        self._geometry_probe()._restore_parameters(state_dict)
+        probe = self._geometry_probe()
+        probe._set_reducer_passthrough(False)
+        probe._set_channel_layer_norm_statistics_passthrough(False)
+        probe._restore_parameters(state_dict)
         for module, _, training in original_modules:
             module.training = training
 
@@ -976,12 +969,6 @@ class StreamingEngine(torch.nn.Module):
             output = self.stream_module(spec_tile)
         _, output_spec = _flatten_output_structure(output)
         self.geometry.output_spec = output_spec
-
-    def _set_channel_layer_norm_statistics_passthrough(self, enabled: bool):
-        return self._geometry_probe()._set_channel_layer_norm_statistics_passthrough(enabled)
-
-    def _reset_parameters_to_constant(self):
-        return self._geometry_probe()._reset_parameters_to_constant()
 
     def _set_cudnn_flags(self, deterministic_flag, benchmark_flag):
         """Set the process-wide cuDNN deterministic and benchmark flags.

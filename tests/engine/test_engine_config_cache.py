@@ -55,7 +55,7 @@ def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     return scnn.geometry.module_stats[module]["backward_valid_lost"]
 
@@ -105,7 +105,7 @@ def _conv2d_backward_valid_lost_for_dilation(dilation):
     scnn.geometry.module_stats[module] = {}
 
     output.sum().backward()
-    scnn._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
+    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
 
     return scnn.geometry.module_stats[module]["backward_valid_lost"]
 def _seen_indices_by_module(scnn: StreamingCNN):
@@ -260,7 +260,7 @@ def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
 
     with torch.no_grad():
         output = module(inpt)
-        scnn._forward_gather_statistics_hook(module, (inpt,), output)
+        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
 
     module_stats = scnn.geometry.module_stats[module]
     assert module_stats["dilation"] == (1, 2, 3)

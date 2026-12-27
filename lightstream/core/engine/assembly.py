@@ -5,9 +5,6 @@ internal outputs to public heads, prepares masks in each head's coordinate
 domain, and supplies shared crop and placement operations for both passes.
 """
 
-from types import MappingProxyType
-
-
 import torch
 
 from lightstream.core.geometry import _new_value_indices, claim_output_region
@@ -166,13 +163,15 @@ class OutputAssembly:
     materialization and upstream transfers.
     """
 
-    def __init__(self, state=None, geometry=None, device=None, dtype=None, reducers=(), groups=()):
+    def __init__(self, *, state=None, geometry=None, device=None, dtype=None, reducers=(), groups=(),
+                 debug_forward_sentinel_check=False):
         self.state = state
         self.geometry = geometry
         self.device = device
         self.dtype = dtype
         self.reducers = reducers
         self.groups = groups
+        self.debug_forward_sentinel_check = debug_forward_sentinel_check
 
     def _prepare_reducer_domain_mask(
         self,
@@ -320,7 +319,7 @@ class OutputAssembly:
         return (
             f"public_indices={list(public_indices)}, "
             f"reducer_auxiliary_indices={sorted(reducer_aux_indices)}, "
-            f"self.state.reducer_input_indices={self.state.reducer_input_indices}"
+            f"reducer_input_indices={self.state.reducer_input_indices}"
         )
 
     def _validate_public_output_indices(self, public_indices) -> None:
@@ -366,7 +365,7 @@ class OutputAssembly:
             output = outputs[idx]
             if output is None:
                 raise RuntimeError(f"Public output head {idx} was not populated during streaming forward; {context}")
-            if getattr(self, "debug_forward_sentinel_check", False) and torch.all(output == 999):
+            if self.debug_forward_sentinel_check and torch.all(output == 999):
                 raise RuntimeError(
                     f"Public output head {idx} still contains only the unstitched sentinel value 999; {context}"
                 )

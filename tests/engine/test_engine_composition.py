@@ -32,6 +32,7 @@ def test_pass_owners_share_one_image_record():
 
     from lightstream.core.engine.assembly import OutputAssembly
     from lightstream.core.engine.tiled_backward import ReplayHeads
+
     image = ForwardState()
     geometry = SimpleNamespace(tile_output_shapes=[(1, 2, 8, 8)])
     assembly = OutputAssembly(state=image, geometry=geometry)
@@ -41,6 +42,15 @@ def test_pass_owners_share_one_image_record():
     assert first.ownership == second.ownership
     assert first.ownership is not second.ownership
     assert assembly.geometry is geometry
+
+    # A caller's optional failed-stitch check must reach the pass owner.
+    engine = StreamingEngine.__new__(StreamingEngine)
+    engine.geometry = geometry
+    engine._forward_state = image
+    engine.debug_forward_sentinel_check = True
+    sentinel = torch.full((1, 2, 8, 8), 999.)
+    with pytest.raises(RuntimeError, match="sentinel"):
+        engine._assembly()._validate_public_forward_outputs([sentinel], [0])
 
 
 @pytest.mark.cuda

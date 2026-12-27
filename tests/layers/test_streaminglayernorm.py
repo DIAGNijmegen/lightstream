@@ -68,10 +68,10 @@ def test_scnn_toggles_channel_layer_norm_statistics_passthrough(monkeypatch):
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
-    scnn._set_channel_layer_norm_statistics_passthrough(True)
+    scnn._geometry_probe()._set_channel_layer_norm_statistics_passthrough(True)
     assert norm._streaming_statistics_passthrough is True
 
-    scnn._set_channel_layer_norm_statistics_passthrough(False)
+    scnn._geometry_probe()._set_channel_layer_norm_statistics_passthrough(False)
     assert norm._streaming_statistics_passthrough is False
 
 
@@ -157,7 +157,7 @@ def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm(monk
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
-    StreamingCNN._reset_parameters_to_constant(scnn)
+    scnn._geometry_probe()._reset_parameters_to_constant()
 
     torch.testing.assert_close(model[1].weight, torch.ones(3))
     torch.testing.assert_close(model[1].bias, torch.zeros(3))
@@ -430,7 +430,7 @@ def test_streaming_channel_layer_norm_without_affine_backpropagates_input():
 def test_backward_streaming_module_predicate_includes_existing_and_layer_norm_types(monkeypatch):
     monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
 
-    from lightstream.core.scnn.scnn import _is_backward_streaming_module
+    from lightstream.core.engine.lifecycle import _is_backward_streaming_module
     from lightstream.core.layers import StreamingChannelLayerNorm, StreamingConv2d, StreamingUpsample2d
 
     assert _is_backward_streaming_module(StreamingConv2d(3, 3, kernel_size=1))
