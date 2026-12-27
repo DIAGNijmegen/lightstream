@@ -1,11 +1,105 @@
 # Streaming preparation
 
-`prepare_streaming` returns a prepared engine directly. Use named factories
-such as `streaming_resnet18` for supported backbones. For Lightning, supply an
-`engine_factory` so preparation happens during `setup()`.
+Use `lightstream.prepare_streaming` to prepare a PyTorch module or a zero-argument factory. The returned `StreamingEngine` is an `nn.Module`. Preparation resolves the model's sampling grids for one tile size. The same engine can handle different compatible image sizes.
+
+## Generate a plan and require reuse
+
+This example requires CUDA. It writes to a new temporary directory and then loads the file using a fresh model with the same configuration. A path is optional. The height and width below are in input pixels.
+
+```python
+import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import torch
+from torch import nn
+
+from lightstream import prepare_streaming
+
+
+if not torch.cuda.is_available():
+    raise SystemExit("CUDA is required")
+
+with torch.device("cuda"):
+    model = nn.Sequential(nn.Conv2d(3, 4, 3, padding=1), nn.ReLU()).double().eval()
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "conv32.json"
+    options = dict(tile_size=32, tile_cache_path=path,
+                   normalize_on_gpu=False, copy_to_gpu=False, verbose=False)
+    first = prepare_streaming(copy.deepcopy(model), **options)
+    saved = first.get_tile_cache()
+    first.disable()
+
+    engine = prepare_streaming(copy.deepcopy(model), cache_only=True, **options)
+    assert engine.get_tile_cache() == saved
+    image = torch.ones(1, 3, 67, 83, device="cuda", dtype=torch.float64)
+    with torch.inference_mode():
+        output = engine(image)
+    assert output.shape == (1, 4, 67, 83)
+```
+
+The three-pixel convolution preserves image size. Its valid interior on a 32-pixel tile spans 30 positions per axis. ReLU preserves that region. The file contains geometry. Trainable weights come from the second copy. Removing the temporary directory leaves the installed engine usable.
+
+For a training loop, see [prepare a custom model](../tutorials/custom_models.md). For three convolutions and a shifted final crop, follow the [CNN walkthrough](../concepts/cnn_walkthrough.md). To register your own rule, use the [external operator guide](../developer_guide/extensions.md).
+
+## What preparation checks
+
+1. **Trace and resolve.** FX follows the model's Python wiring with symbolic inputs. Resolve module types, function targets and method names against a registry. Lightstream records public output paths and ordered internal reducer payloads separately. Even a warm hit must establish these bindings on the current model.
+2. **Verify or calculate.** Check the schema, graph fingerprint, integrity digest and plan structure. A hit reuses geometry and binds the live size providers. A miss runs the forward geometry rules, walks dependencies backward and computes the minimum tile, alignment and safe step. No synthetic image or measured fallback is needed.
+3. **Install.** Bind the resolved call sites to the current native modules, install specialized layers and attach callbacks. Treat the passed module as converted in place. Keep an independent unmodified copy if you need a reference. A failed installation rolls back replacements. A managed file is published atomically after successful setup.
+4. **Plan each image.** Evaluate full-image sizes via the bound providers. The analytical plan holds the rules. Origins, claims, masks and reducer statistics belong to the current image. Complete replay or release retained state before disabling the engine.
+
+### Select one cache source
+
+| Input | Ordinary preparation | With `cache_only=True` |
+| --- | --- | --- |
+| Neither source | Compute in memory. | Reject the missing plan. |
+| `tile_cache=payload` | Validate and reuse or regenerate in memory. The caller retains the original dictionary. | Reject invalid or stale data. |
+| `tile_cache_path=path` | Validate and reuse or publish a regenerated plan at that path. | Require a valid existing file. Never regenerate or replace it. |
+| Both | Reject conflicting inputs. | Reject conflicting inputs. |
+
+Use `engine.get_tile_cache()` for a defensive copy. Feed it to a new `prepare_streaming` call with the **native** model and the same registry rules. `engine.load_tile_cache(saved)` is narrower. It validates the existing installed plan and can reinstall it after `disable()`. Changed layer registrations or a different plan require fresh preparation. Keep the cache separate from the model's `state_dict()`.
+
+A current cache contains `schema`, `fingerprint`, `plan` and `digest`. The fingerprint includes graph wiring and operand order, registrations and versions, operator configuration, tile size, modes and output structure. New ordinary weight values with the same geometry can reuse the plan. A changed stride, graph edge or provider version can force regeneration. The file holds primitive data. Operators, images, autograd state and gradients stay out of it.
+
+### Migrate a measured cache
+
+Preserve the old file if you still need the old revision. Choose a fresh `tile_cache_path` and prepare the native model once in ordinary mode. Persist the new plan and repeat with `cache_only=True`. A retired measured dictionary can also be supplied in ordinary mode for regeneration. Retrieve the new analytical dictionary from the returned engine. Strict mode rejects the old schema. Never rename legacy fields or copy their border values into a new plan.
+
+### Constructor settings and callbacks
+
+`StreamingConstructor.prepare_streaming_model()` uses the same analytical route. The public factory forwards preparation options such as `mean`, `std`, `normalize_on_gpu`, `copy_to_gpu` and `saliency`. Inputs already normalized by the caller need `normalize_on_gpu=False`. The constructor preserves model placement. Move the model to its execution device before preparation. Explicit `statistics_on_cpu=False` requires CUDA parameters or buffers and rejects a model with no device-bearing state. No placement option turns symbolic preparation into a measurement run.
+
+On a cold or stale plan, `before_streaming_init_callbacks` run on the native module before analytical generation. Preparation restores the entry state before `after_streaming_init_callbacks`. Graph or configuration changes must survive validation against the current trace. A valid warm hit skips both callback lists. Apply permanent architecture changes in the factory, with the intended mode set before preparation. `add_keep_modules` requires an existing rule for every type. To support a new leaf, supply a [private registry](../developer_guide/extensions.md).
+
+### Coordinate workers
+
+Call preparation on every rank after initializing the group. Use the same tile size, cache source, path and strict policy. Each peer resolves its own model. Rank zero alone handles managed file access and generation. Peers validate the broadcast plan against their local bindings. A peer mismatch fails the group before publication. Successful installations are restored on coordinated failure. Capture the rank, phase and original diagnostic before retrying.
+
+## Diagnose a preparation error
+
+| Symptom | Inspect first | Action |
+| --- | --- | --- |
+| `Unsupported FX node` | The node name, kind and exact callable or method in the message. | Expand a transparent composite, or register that exact operation. For example, `torch.sin(x)` and `x.sin()` require different registrations. |
+| Symbolic control flow fails | A proxy used as a Boolean, a dynamic Python loop or a shape computed from tensor data. | Move fixed decisions to configuration or encapsulate a verified local rule as a leaf. A global dependency still needs a model split. |
+| Missing provider or `register geometry` | The registry passed to preparation and its leaf rules. | Use the same production registry copy for registration and preparation. A keep-list entry cannot supply missing geometry. |
+| `provider version required` or unverifiable data | The provider, the external module and any validator callable. | Use an integer or nonempty string version and stable data fingerprints on external types. Exclude live objects, lambdas, tensors and nonfinite numbers. Recreate registrations in every process. |
+| Empty valid interior or no positive aligned step | The failing call, input extent, lost borders and period in the diagnostic. | Increase the tile until the [smallest valid head span](../tiling_systems.md#choose-a-step-for-every-head) covers one full period. A phase mismatch at a merge requires compatible branches. |
+| Alignment error at a real edge | The model's `required_input_alignment` in input pixels and any resampling. | Choose a compatible tile and pad the image to the required multiple before streaming. Account for padding in the output domain and mask. Use `validate_input_alignment=True` for an early check. |
+| Cold preparation fails | The first failing trace, rule or layer constructor. | Fix the rejected assumption. Removing the cache cannot add an unsupported rule. Installation exceptions propagate without a second attempt. |
+| A warm hit regenerates | Training mode, graph topology, provider configuration, tile size and the file location. | Reproduce with `cache_only=True` for a diagnostic. Restore the matching options or regenerate intentionally. An inaccessible path is an I/O error. Check permissions separately. |
+
+For a quick source check, use a small irregular rectangle and compare to an independently copied network on CUDA. A repeated last strip points to [ownership at the seam](../concepts/cnn_walkthrough.md#shift-the-last-tile). An incorrect shape only on reuse points to the provider's metadata and rebound `output_size`.
+
+## Public API
+
+The direct PyTorch engine also remains available through the historical `StreamingCNN` alias. Use the factory here when starting from a native model. A user-supplied registry controls exactly this preparation, including validation on a hit.
 
 ::: lightstream.streaming.prepare_streaming
 
 ## Lightning adapter
 
-::: pl.module.LightningStreamingModule
+Supply an `engine_factory` to defer preparation until `setup()`. See the [interface tutorial](../tutorials/interfaces.md) for the factory pattern and [constructor reference](constructor.md) for compatibility options.
+
+::: lightstream.pl.module.LightningStreamingModule

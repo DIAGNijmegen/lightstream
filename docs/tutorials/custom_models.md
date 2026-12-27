@@ -1,112 +1,84 @@
-# Custom models
+# Prepare a custom PyTorch model
 
-Use `lightstream.prepare_streaming` for a plain PyTorch loop. For Lightning,
-subclass `lightstream.pl.LightningStreamingModule`, or use
-`lightstream.pl.StreamingClassifier` for classification. Preparation returns a
-`StreamingEngine` inheriting `torch.nn.Module`; the Lightning adapter and template inherit
-`lightning.LightningModule`.
+Start with a model built from ordinary PyTorch layers. Lightstream can trace through your own Python modules when it knows how to tile the operations inside them. This example trains a small residual block with channel-only normalization.
 
-The [interface guide](interfaces.md) shows a complete PyTorch training step,
-the Lightning factory pattern, and when distributed preparation happens.
+## Train one image
 
-## Model prerequisites
-Before implementing a streaming version of your model, make sure that the following conditions hold:
-
-- Your model is at least partly a CNN
-- Within the CNN, fully connected layers or global pooling layers are not used. This also means it should not have Squeeze and Excite (SE) blocks, since these are global operations, rather than local.
-    - Most normalization layers are not streamable during training because they can depend on spatial or other global context to calculate statistics such as means and standard deviations. If your model contains such normalization layers, they must be set to `eval()` both during inference **and** training. During inference, frozen means and standard deviations can be applied tile-wise.
-    - `ChannelLayerNorm` is the supported exception for trainable normalization in streamed CNNs. It normalizes only the channel dimension independently at each spatial position, so it does not mix information across height or width locations.
-    - Raw `torch.nn.LayerNorm` (`nn.LayerNorm`) is not automatically converted because its `normalized_shape` may include spatial dimensions. Use `ChannelLayerNorm(num_channels)` when you want per-position channel normalization that SCNN can convert automatically to `StreamingChannelLayerNorm`.
+Use a CUDA installation. The guard precedes both model construction and preparation. The input is already a floating-point CUDA tensor in model units, so the engine leaves its values unchanged.
 
 ```python
-import torch.nn as nn
+import torch
+from torch import nn
 
+from lightstream import prepare_streaming
 from lightstream.core.layers import ChannelLayerNorm
 
-num_channels = 64
-streamable_block = nn.Sequential(
-    nn.Conv2d(3, num_channels, kernel_size=3, padding=1),
-    ChannelLayerNorm(num_channels),
-    nn.GELU(),
+
+class Block(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.filter = nn.Conv2d(3, 3, 3, padding=1)
+        self.norm = ChannelLayerNorm(3)
+
+    def forward(self, image):
+        features = self.norm(self.filter(image))
+        return image + features * torch.sigmoid(features)
+
+
+if not torch.cuda.is_available():
+    raise SystemExit("CUDA is required")
+
+with torch.device("cuda"):
+    model = Block().double().train()
+
+engine = prepare_streaming(
+    model, tile_size=32, normalize_on_gpu=False, copy_to_gpu=False
 )
+optimizer = torch.optim.SGD(engine.parameters(), lr=1e-3)
+image = torch.randn(1, 3, 65, 73, device="cuda", dtype=torch.float64)
+optimizer.zero_grad(set_to_none=True)
+with torch.no_grad():
+    output = engine(image)
+features = output.detach().requires_grad_()
+loss = features.square().mean()
+loss.backward()
+engine.backward(image, features.grad)
+optimizer.step()
 ```
 
+The loss lives outside the tiled network. PyTorch differentiates it with respect to the stitched features. The engine replays the same tiles with those derivatives to update the backbone's parameter gradients. Leave the image and model weights unchanged between passes. For inference only, wrap the engine call in `torch.inference_mode()` and omit the optimization step.
 
-## Splitting a model
+## Decide where to split the model
 
-Prepare the local backbone with `prepare_streaming` and keep global pooling and the
-classification head outside it. Use the stitched feature gradient to replay
-backbone tiles with `engine.backward(image, features.grad)`. The Lightning
-classification template performs this step for you.
+| What an output reads | Where to put the operation |
+| --- | --- |
+| The current position or a supported bounded neighborhood | Inside the prepared model. Check the [tile geometry](../tiling_systems.md) for receptive width, stride and alignment. |
+| A compact statistic of the whole feature map | Use a [terminal reducer](../modules/reducers.md) if its statistics can be combined across tiles. |
+| Global context needed by every local query | Split at the stitched feature map. Apply global pooling, a classifier or the global block outside the tiled backbone. |
 
-For your own Lightning subclass, pass `engine_factory` returning a prepared engine
-and implement your task's loss, optimizer, accumulation and synchronization.
-If you override `setup`, call `super().setup(stage)`. If you override a start
-hook (`on_train_start`, `on_validation_start`, `on_test_start`, or
-`on_predict_start`) or `on_train_epoch_start`, call the corresponding parent
-hook so device, dtype and frozen normalization settings are applied.
+For a classifier, replace the example's loss with a pooling layer, classifier and loss on `features`. Include the classifier's parameters in the optimizer. Differentiate the loss first and pass `features.grad` to replay. A squeeze-and-excitation block that feeds a global mean back into a spatial branch needs a different split. Simply declaring it pointwise would change its predictions.
 
-## Constructor and engine
+## Check locality before tracing
 
-`StreamingConstructor` sits below the preparation API. On a cache miss it
-replaces unsupported leaf layers temporarily with identities, runs the
-before-initialization callbacks, measures geometry through `StreamingEngine`,
-restores original layers and weights, and runs the after-initialization
-callbacks. Supported local layers, reducers, channel normalization and layer
-scaling are retained. Compatible cached geometry skips this preprocessing and
-both callback lists. The engine executes the tiled forward and backward passes;
-`StreamingCNN` remains an alias of the engine.
+- A per-pixel transform can mix channels. `ChannelLayerNorm` normalizes channels independently at each pixel. For `nn.LayerNorm`, put channels last and normalize that trailing channel dimension alone. Normalizing height or width mixes locations.
+- Use BatchNorm with running statistics in evaluation mode, including during streamed training. Freezing affine weights alone leaves batch statistics active. Reapply the intended modes after any recursive `train()` call. Keep stochastic operations such as dropout in a supported deterministic mode for replay.
+- Put shape-independent decisions in configuration. A Python branch on `image.sum()` cannot be decided by an FX proxy. Changing the cache cannot make the branch traceable.
+- Keep a terminal reducer at a distinct public output. For a dictionary, tuple or list, supply gradients with the same keys, container types and tensor extents. A reducer's hidden value and attention maps remain internal. Pass `mask=mask` at forward and reuse the stored mask by omitting it in backward.
 
-Pass constructor options such as `statistics_on_cpu`, `normalize_on_gpu`,
-`mean`, `std`, `saliency`, `add_keep_modules`, and the two callback lists as
-keyword arguments to `prepare_streaming`. A backbone factory can defer model
-construction until coordinated preparation. Named model factories keep their
-family-specific callbacks and preserved layers inside shared helpers. See the
-[constructor reference](../modules/constructor.md) for the full interface.
+The block above expands into a convolution, normalization, sigmoid, multiplication and addition. The two references to `features` share one intermediate. Forward validity must hold on both branches. Replay adds the gradients of both uses.
 
-## Saliency and input gradients
+## When a module needs a rule
 
-The `saliency=False` default affects only collection of the input gradient; it
-does **not** disable parameter gradients or parameter training. Use
-`saliency=True` when a production run needs `StreamingEngine.backward` to assemble
-an input `saliency_map`. Select this at construction time rather than mutating
-`gather_input_gradient` after input-gradient hooks have been installed. See
-[Saliency and input gradients](../modules/scnn.md#saliency-and-input-gradients)
-for the complete mode table and lifecycle guidance.
+Look at the first unsupported FX call. A transparent composite can often be expressed using supported calls. A local operation that must remain opaque needs a registered leaf and an explicit provider. A changed output size also needs a size rule. An execution-time change needs a specialized layer only when the native operator cannot perform the required tiled work.
 
-The gradient-comparison scripts print a concise summary and collect input
-gradients by default, while keeping expensive assembly diagnostics off. Add
-`--verbose` (for example, `python examples/compare_grad_resnet.py --verbose`)
-to print every parameter comparison. Their synchronized backbone timings
-exclude the loss derivative. These examples report diagnostics without
-enforcing tolerances; the specialized NAT comparison exits with a failure
-status when its configured tolerances are exceeded. GeM and NAT retain
-specialized comparison flows.
+Follow the [external extension recipe](../developer_guide/extensions.md) for a private registry, an axis validator, custom sampling, a tile-aware layer and a masked reducer. The [CNN walkthrough](../concepts/cnn_walkthrough.md) shows how a declaration affects a shifted seam. Use the [preparation guide](../modules/preparation.md) for cache reuse and diagnostics.
 
-```bash
-# Ordinary comparison with production saliency parity.
-python examples/compare_grad_sshr.py
+## Integrate with Lightning
 
-# Detailed raw/grad_lost/ownership characterization.
-python examples/compare_grad_sshr.py --diagnose-saliency-assembly
+For a supported backbone, a named factory such as `streaming_resnet18` already prepares an engine. For your own backbone, pass an `engine_factory` to `lightstream.pl.LightningStreamingModule` so preparation happens during `setup()`. The adapter and `lightstream.pl.StreamingClassifier` inherit from Lightning. The direct PyTorch engine inherits from `torch.nn.Module`.
 
-# Disable input-gradient gathering and comparison entirely.
-python examples/compare_grad_sshr.py --no-input-grad
-```
+In a custom subclass, implement the task loss, optimizer, accumulation and synchronization. If overriding `setup`, call `super().setup(stage)`. Preserve the parent start hooks for device, precision and frozen normalization settings. See the [interface tutorial](interfaces.md) for both training styles.
 
-The same modes are available for the ResNet and TestNet comparisons:
+## Collect input gradients
 
-```bash
-python examples/compare_grad_resnet.py
-python examples/compare_grad_resnet.py --diagnose-saliency-assembly
-python examples/compare_grad_resnet.py --no-input-grad
-
-python examples/compare_grad_testnet.py
-python examples/compare_grad_testnet.py --diagnose-saliency-assembly
-python examples/compare_grad_testnet.py --no-input-grad
-```
-
-Full-resolution saliency and diagnostic candidate maps scale with the complete
-NCHW input tensor. A float64 RGB 4608 Ã— 4608 map is approximately 486 MiB;
-detailed diagnostics may allocate several such maps. Diagnostic candidate and
-write-count maps are not allocated during ordinary training.
+`saliency=False` leaves trainable parameter gradients enabled. Request `saliency=True` at preparation to assemble the CPU `saliency_map` during replay. Hooks are bound during setup, so changing a flag later cannot install them. Coverage diagnostics need additional full-resolution storage. See [saliency and input gradients](../modules/scnn.md#saliency-and-input-gradients) for the mode table and map lifetime.
