@@ -113,8 +113,9 @@ def test_constructor_keeps_upsample_modules():
 
 @pytest.mark.cuda
 def test_constructor_converts_nearest_upsample_to_streaming_upsample():
+    # Nearest doubling restores the unit grid after a stride-two projection.
     upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    model = torch.nn.Sequential(torch.nn.Conv2d(3, 3, 1), upsample).eval()
+    model = torch.nn.Sequential(torch.nn.Conv2d(3, 3, 1, stride=2), upsample).eval()
     constructor = StreamingConstructor(
         model,
         tile_size=8,
