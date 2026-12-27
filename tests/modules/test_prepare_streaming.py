@@ -13,23 +13,28 @@ def backbone(kernel=3):
     return nn.Sequential(nn.Conv2d(3, 2, kernel, padding=kernel // 2))
 
 
+@pytest.mark.cuda
 def test_direct_engine_forward_backward_matches_reference(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     torch.manual_seed(7)
-    model = backbone()
+    model = backbone().double()
     reference = copy.deepcopy(model)
     engine = prepare_streaming(model, tile_size=8, verbose=False,
                                normalize_on_gpu=False)
     assert isinstance(engine, StreamingEngine)
     assert not list(tmp_path.iterdir())
-    image = torch.rand(1, 3, 16, 16)
-    result = engine(image)
+    image = torch.rand(1, 3, 16, 16, device="cuda", dtype=torch.float64)
+    with torch.no_grad():
+        result = engine(image)
     expected = reference(image)
-    torch.testing.assert_close(result, expected)
+    torch.testing.assert_close(result, expected, rtol=1e-9, atol=1e-11)
     gradient = torch.rand_like(result)
-    engine.backward(image, gradient)
+    engine.backward(image, gradient.clone())
     expected.backward(gradient)
-    torch.testing.assert_close(model[0].weight.grad, reference[0].weight.grad)
+    for name, parameter in reference.named_parameters():
+        observed = dict(model.named_parameters())[name].grad
+        assert observed is not None and parameter.grad is not None
+        torch.testing.assert_close(observed, parameter.grad, rtol=1e-9, atol=1e-11)
 
 
 @pytest.mark.cpu_safe
@@ -66,28 +71,36 @@ def test_geometry_fingerprint_regenerates_changed_kernel(tmp_path, monkeypatch):
     assert TileCacheStore(path, {}).load_analytical() == stale.get_tile_cache()
 
 
+@pytest.mark.cuda
 def test_direct_engine_checkpoint_and_lightning_engine_factory(tmp_path):
     from lightstream.pl import LightningStreamingModule
     engine = prepare_streaming(backbone(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
     state = engine.state_dict()
     restored = prepare_streaming(backbone(), tile_size=8, tile_cache_path=tmp_path / "a.pt", verbose=False)
     restored.load_state_dict(state, strict=True)
+    for key, tensor in restored.state_dict().items():
+        torch.testing.assert_close(tensor, state[key], rtol=0, atol=0)
     adapter = LightningStreamingModule(engine_factory=lambda: prepare_streaming(
         backbone(), tile_size=8, verbose=False))
+    assert adapter.tile_size is None
+    with pytest.raises(RuntimeError, match="setup"):
+        _ = adapter.stream_network
     adapter.setup("fit")
     engine = adapter.stream_network
+    assert engine.device.type == "cuda"
     adapter.setup("validate")
     assert adapter.stream_network is engine
     assert adapter.tile_size == 8
 
 
 @pytest.mark.parametrize("variant", ["18", "34", "50"])
+@pytest.mark.cpu_safe
 def test_resnet_factory_forwards_weights_options_and_keeps_batch_norm(monkeypatch, variant):
     from lightstream.models.resnet import factories
     captured = {}
     def builder(**kwargs):
         captured["kwargs"] = kwargs
-        return nn.Identity()
+        return object()
     monkeypatch.setattr(factories, "resnet" + variant, builder)
     monkeypatch.setattr(factories, "split_resnet", lambda model: model)
     def prepare(factory, **options):
@@ -104,32 +117,24 @@ def test_resnet_factory_forwards_weights_options_and_keeps_batch_norm(monkeypatc
     assert nn.BatchNorm2d in captured["options"]["add_keep_modules"]
 
 
+@pytest.mark.cpu_safe
 def test_gamma_factory_keeps_family_and_user_callbacks(monkeypatch):
     from lightstream.models.inceptionnext import factories
     captured = {}
     def prepare(build, **options):
+        assert callable(build)
         captured.update(options)
-        return build()
-    class Toy(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.stem = nn.Identity()
-            self.stages = nn.Sequential(*[nn.Identity() for _ in range(4)])
+        return "deferred"
+
     monkeypatch.setattr(factories, "prepare_streaming", prepare)
-    monkeypatch.setattr(factories.models, "inceptionnext_atto", lambda **kwargs: Toy())
     callback = lambda model: None
     factories.streaming_inceptionnext_atto(tile_size=16, before_streaming_init_callbacks=[callback])
     assert captured["before_streaming_init_callbacks"] == [factories._set_layer_gamma, callback]
 
 
+@pytest.mark.cpu_safe
 def test_nat_factory_accepts_zero_rates_and_in_memory_cache(monkeypatch):
-    pytest.importorskip("timm")
-    try:
-        pytest.importorskip("natten")
-    except RuntimeError as exc:
-        if "Found no NVIDIA driver on your system" in str(exc):
-            pytest.skip("NATTEN import requires a CUDA runtime in this environment")
-        raise
+    """Check option forwarding against a stub builder without loading the attention backend."""
     from lightstream.models.nat import factories
     captured = {}
     def prepare(build, **options):
@@ -137,7 +142,7 @@ def test_nat_factory_accepts_zero_rates_and_in_memory_cache(monkeypatch):
         return build()
     def builder(**kwargs):
         captured["kwargs"] = kwargs
-        return backbone()
+        return object()
     monkeypatch.setattr(factories, "prepare_streaming", prepare)
     monkeypatch.setattr(factories.models, "nchw_nat_nano", builder)
     cache = {"example": True}
@@ -149,6 +154,7 @@ def test_nat_factory_accepts_zero_rates_and_in_memory_cache(monkeypatch):
         factories.streaming_nat_nano(tile_size=16, model_kwargs={"drop_rate": 0.1})
 
 
+@pytest.mark.cuda
 def test_custom_family_factories_use_existing_recipes(monkeypatch):
     from lightstream.models.segment import factories as wss_factories
     from lightstream.models.sshr import factories as sshr_factories
@@ -181,16 +187,12 @@ def test_custom_family_factories_use_existing_recipes(monkeypatch):
     assert testnet_factories.streaming_testnet_segment(tile_size=32) is not None
 
 
+@pytest.mark.cpu_safe
 def test_every_named_factory_is_lazy_and_exposed_from_family():
     import lightstream.models as models
     import importlib
     for name in models.__all__:
-        try:
-            factory = getattr(models, name)
-        except RuntimeError as exc:
-            if name.startswith("streaming_nat_") and "Found no NVIDIA driver on your system" in str(exc):
-                continue
-            raise
+        factory = getattr(models, name)
         assert callable(factory), name
         if name.startswith("streaming_resnet"):
             family = "resnet"
@@ -209,16 +211,24 @@ def test_every_named_factory_is_lazy_and_exposed_from_family():
         assert getattr(importlib.import_module("lightstream.models." + family), name) is factory
 
 
+@pytest.mark.cpu_safe
 def test_plot_does_not_mutate_constant_negative_image():
     import matplotlib
     matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
     from lightstream.visualization import plot
     image = torch.full((3, 4, 4), -2.0)
     original = image.clone()
-    plot([image])
-    torch.testing.assert_close(image, original)
+    figures = set(plt.get_fignums())
+    try:
+        plot([image])
+        torch.testing.assert_close(image, original)
+    finally:
+        for number in set(plt.get_fignums()) - figures:
+            plt.close(number)
 
 
+@pytest.mark.cuda
 def test_cache_miss_runs_callbacks_and_restores_weights_then_hit_skips_callbacks(tmp_path):
     class GammaModel(nn.Module):
         def __init__(self):
@@ -233,6 +243,7 @@ def test_cache_miss_runs_callbacks_and_restores_weights_then_hit_skips_callbacks
     def before(model):
         events.append("before")
         _set_layer_gamma(model)
+        assert model.gamma.item() == 1.0
     def after(model):
         events.append("after")
         assert model.gamma.item() == 0.25
@@ -253,6 +264,7 @@ def test_cache_miss_runs_callbacks_and_restores_weights_then_hit_skips_callbacks
 
 
 @pytest.mark.parametrize("family", ["resnet", "convnext", "inceptionnext"])
+@pytest.mark.cuda
 def test_standard_factory_extracts_complete_spatial_backbone(monkeypatch, family):
     import importlib
     factories = importlib.import_module(f"lightstream.models.{family}.factories")
@@ -286,18 +298,21 @@ def test_standard_factory_extracts_complete_spatial_backbone(monkeypatch, family
         assert model.head not in list(result.modules())
 
 
+@pytest.mark.cuda
 def test_wss_has_three_encoder_stages_and_returns_four_outputs():
     from lightstream.models.segment.model import WSS
     model = WSS("resnet18", weights=None).eval()
     with torch.no_grad():
-        outputs = model(torch.randn(1, 3, 64, 64))
-    assert len(model.backbone(torch.randn(1, 3, 64, 64))) == 3
+        image = torch.randn(1, 3, 64, 64, device="cuda")
+        outputs = model(image)
+        assert len(model.backbone(image)) == 3
     assert len(outputs) == 4
 
 
+@pytest.mark.cuda
 def test_sshr_encoder_retains_four_stages():
     from lightstream.models.sshr.model import SSHR
     model = SSHR("resnet18", weights=None).eval()
     with torch.no_grad():
-        features = model.encoder(torch.randn(1, 3, 64, 64))
+        features = model.encoder(torch.randn(1, 3, 64, 64, device="cuda"))
     assert len(features) == 4

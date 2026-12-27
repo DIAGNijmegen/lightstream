@@ -20,27 +20,35 @@ def _tiny_model(dtype=torch.float32):
     return nn.Sequential(nn.Conv2d(3, 2, 3, padding=1)).to(dtype=dtype)
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_normalized_tiled_forward_backward_preserves_input(dtype, tmp_path):
     model = _tiny_model(dtype)
     reference = copy.deepcopy(model)
-    mean = torch.tensor((0.3, 0.4, 0.5), dtype=dtype).view(1, 3, 1, 1)
-    std = torch.tensor((0.7, 0.8, 0.9), dtype=dtype).view(1, 3, 1, 1)
+    # Use the same stored precision as the public RGB options.
+    mean = torch.tensor((0.3, 0.4, 0.5), device="cuda").view(3, 1, 1)
+    std = torch.tensor((0.7, 0.8, 0.9), device="cuda").view(3, 1, 1)
     engine = prepare_streaming(model, tile_size=8, tile_cache_path=tmp_path / f"cache-{dtype}.pt",
-                               mean=tuple(mean.flatten().tolist()), std=tuple(std.flatten().tolist()),
-                               verbose=False)
-    image = torch.rand((1, 3, 16, 16), dtype=dtype)
+                               mean=mean.clone(), std=std.clone(), verbose=False)
+    image = torch.rand((1, 3, 16, 16), dtype=dtype, device="cuda")
     unchanged = image.clone()
-    output = engine(image)
+    with torch.no_grad():
+        output = engine(image)
     torch.testing.assert_close(image, unchanged, rtol=0, atol=0)
     assert output.shape == (1, 2, 16, 16) and output.dtype == dtype
-    expected = reference((image / 255.0 - engine.mean.to(dtype)) / engine.std.to(dtype))
-    torch.testing.assert_close(output, expected, rtol=2e-5, atol=2e-6)
+    expected = reference((unchanged / 255.0 - mean.to(dtype)) / std.to(dtype))
+    # FP32 retains the original bounds. FP64 only changes reduction order.
+    tolerance = (2e-5, 2e-6) if dtype == torch.float32 else (1e-9, 1e-11)
+    torch.testing.assert_close(output, expected, rtol=tolerance[0], atol=tolerance[1])
     grad = torch.randn_like(output)
-    engine.backward(image, grad)
+    engine.backward(image, grad.clone())
     torch.testing.assert_close(image, unchanged, rtol=0, atol=0)
-    (reference((image / 255.0 - engine.mean.to(dtype)) / engine.std.to(dtype)) * grad).sum().backward()
-    torch.testing.assert_close(model[0].weight.grad, reference[0].weight.grad, rtol=3e-5, atol=3e-6)
+    expected.backward(grad)
+    tolerance = (3e-5, 3e-6) if dtype == torch.float32 else (1e-9, 1e-11)
+    for name, parameter in reference.named_parameters():
+        observed = dict(model.named_parameters())[name].grad
+        assert observed is not None and parameter.grad is not None
+        torch.testing.assert_close(observed, parameter.grad, rtol=tolerance[0], atol=tolerance[1])
 
 
 class SymbolicOnly(nn.Module):
@@ -193,7 +201,7 @@ def test_prepared_cache_cuda_output_shape(tmp_path, extent):
     """Retain real output checks for stale and supplied caches on CUDA only."""
     if not torch.cuda.is_available():
         pytest.fail("CUDA is required for cache prediction")
-    options = dict(tile_size=8, mean=(0, 0, 0), std=(1, 1, 1), verbose=False)
+    options = dict(tile_size=8, normalize_on_gpu=False, verbose=False)
     if extent == 16:
         path = tmp_path / "saved.json"
         saved = prepare_streaming(_tiny_model(torch.float64).cuda(), tile_cache_path=path, **options)
@@ -204,9 +212,11 @@ def test_prepared_cache_cuda_output_shape(tmp_path, extent):
                                cache_only=extent == 16, **options)
     assert engine.device.type == "cuda"
     image = torch.rand((1, 3, extent, extent), device="cuda", dtype=torch.float64)
-    assert engine(image).shape == (1, 2, extent, extent)
+    with torch.inference_mode():
+        assert engine(image).shape == (1, 2, extent, extent)
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("dtype,precision", [(torch.float32, "32-true"), (torch.float64, "64-true")])
 def test_lightning_precision_hook_keeps_engine_dtype(dtype, precision, tmp_path):
     from lightstream.pl import LightningStreamingModule
@@ -214,14 +224,64 @@ def test_lightning_precision_hook_keeps_engine_dtype(dtype, precision, tmp_path)
         _tiny_model(dtype), tile_size=8, tile_cache_path=tmp_path / f"dtype-{precision}.pt",
         mean=(0, 0, 0), std=(1, 1, 1), verbose=False))
     adapter.setup("predict")
+    adapter.cuda()
     adapter._trainer = SimpleNamespace(precision=precision)
-    adapter._prepare_start_for_streaming()
+    adapter.on_predict_start()
+    assert adapter.stream_network.device.type == "cuda"
+    assert adapter.stream_network.mean.is_cuda and adapter.stream_network.std.is_cuda
     assert adapter.stream_network.dtype == dtype
     engine = adapter.stream_network
     adapter.setup("validate")
     assert adapter.stream_network is engine
 
 
+@pytest.mark.cpu_safe
+def test_named_factory_lightning_strict_failure_then_retry(tmp_path, monkeypatch, forbid_probes):
+    """Keep the real public factory and setup path, replacing only the weight builder."""
+    from lightstream.models import streaming_resnet18
+    from lightstream.models.resnet import factories
+    from lightstream.pl import LightningStreamingModule
+
+    builds = []
+
+    def symbolic_backbone(**kwargs):
+        assert kwargs["weights"] is None
+        builds.append(kwargs)
+        return SimpleNamespace(
+            conv1=SymbolicOnly(), bn1=nn.Identity(), relu=nn.Identity(), maxpool=nn.Identity(),
+            layer1=nn.Identity(), layer2=nn.Identity(), layer3=nn.Identity(), layer4=nn.Identity(),
+        )
+
+    monkeypatch.setattr(factories, "resnet18", symbolic_backbone)
+    path = tmp_path / "factory.json"
+    registry, cold = _registry(1)
+    options = dict(tile_size=8, tile_cache_path=path, verbose=False)
+    first = streaming_resnet18(registry=registry, **options)
+    assert cold.calls > 0
+    original = path.read_bytes()
+    incompatible, stale = _registry(2)
+    current, fresh = _registry(1)
+    choices = iter((incompatible, current))
+    adapter = LightningStreamingModule(engine_factory=lambda: streaming_resnet18(
+        registry=next(choices), cache_only=True, **options,
+    ))
+    assert len(builds) == 1
+    with pytest.raises(ValueError, match="fingerprint"):
+        adapter.setup("fit")
+    assert adapter.tile_size is None and stale.calls == 0
+    with pytest.raises(RuntimeError, match="setup"):
+        _ = adapter.stream_network
+    adapter.setup("fit")
+    adapter.setup("test")
+    assert len(builds) == 3 and adapter.tile_size == 8
+    assert fresh.calls == 0 and path.read_bytes() == original
+    engine = adapter.stream_network
+    assert engine.get_tile_cache() == first.get_tile_cache()
+    assert all(provider is fresh for provider in engine.analytical_plan.providers)
+    assert len(engine.analytical_plan.providers) == 8
+
+
+@pytest.mark.cpu_safe
 def test_streaming_and_lightning_imports_are_lazy_and_legacy_api_is_gone():
     script = r"""
 import sys
@@ -232,6 +292,8 @@ assert "lightning" not in sys.modules
 assert not hasattr(lightstream, "StreamingModule")
 assert not hasattr(lightstream, "ImageNetClassifier")
 from lightstream.pl import StreamingClassifier, LightningStreamingModule
+assert lightstream.StreamingClassifier is StreamingClassifier
+assert lightstream.LightningStreamingModule is LightningStreamingModule
 assert callable(StreamingClassifier) and callable(LightningStreamingModule)
 assert not hasattr(__import__("lightstream.pl", fromlist=["ImageNetClassifier"]), "ImageNetClassifier")
 """

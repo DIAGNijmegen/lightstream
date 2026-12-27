@@ -104,6 +104,8 @@ See [engine composition and public aliases](../MANUAL_CHECKS.md#engine-compositi
 
 See [specialized layers](../MANUAL_CHECKS.md#specialized-layers) for operator geometry and explicit device selection for layer controls.
 
+See [public preparation and rollback](../MANUAL_CHECKS.md#public-preparation-and-rollback) for transactional public preparation, callbacks and distributed failure handling.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes two model files that import NATTEN at module scope. The layer checks load the optional backend only after GPU checks. These exclusions are outside the skip and deselection totals.
