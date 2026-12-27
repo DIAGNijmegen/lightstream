@@ -39,7 +39,7 @@ By default, FP64 values accumulate in FP64. Lower-precision floating inputs accu
 
 ## Spatial consistency MSE
 
-`MSEReducer(x)` implements the formula in the question independently for every
+`MSEReducer(x)` computes the mean squared deviation separately for each
 sample and channel. It uses the population mean over valid spatial positions:
 
 \[
