@@ -10,6 +10,8 @@ from lightstream.core.analytical_geometry.cache import encode_analytical_cache, 
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
+from lightstream.core.analytical_geometry.requirements import derive_requirements
 from lightstream.core.analytical_geometry.tracer import trace_calls
 from lightstream.core.defaults import default_registry
 from lightstream.core.geometry import Lost
@@ -28,8 +30,11 @@ class ExtraBorder(GeometryOperator):
     def __init__(self):
         self.forbid_output_size = False
 
+    def tile_rule(self, call):
+        return TileRule.border(after=(1, 2))
+
     def cache_fingerprint(self):
-        return ("extra-border", 1)
+        return ("extra-border", self.version)
 
     def forward(self, context):
         source = context.resolve(context.args[0]).grid
@@ -62,7 +67,15 @@ def test_external_size_rule_round_trips_and_rebinds():
 
     original = ExtraBorder()
     first = trace(original)
-    cache = encode_analytical_cache(first, bind_calls(first), (4, 5), 3, config)
+    calls = bind_calls(first)
+    requirements = derive_requirements(
+        calls, first.image, first.heads, first.paths, first.head_groups,
+    )
+    # The extra row and two columns are entirely invalid. A single input
+    # position in each direction still yields one usable result.
+    assert requirements.minimum_tile_size == (1, 1)
+    assert requirements.required_input_alignment == (1, 1)
+    cache = encode_analytical_cache(first, calls, (4, 5), 3, config)
     original.forbid_output_size = True
     second = trace(ExtraBorder())
     bound = decode_analytical_cache(cache, second, bind_calls(second), (4, 5), 3, config)
@@ -70,3 +83,9 @@ def test_external_size_rule_round_trips_and_rebinds():
     assert bound.geometry.output_grids[0].lost == Lost(0, 0, 1, 2)
     assert bound.output_sizes((7, 11)) == ((8, 13),)
     assert bound.output_sizes((13, 5)) == ((14, 7),)
+
+    revised = ExtraBorder()
+    revised.version += 1
+    changed = trace(revised)
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(cache, changed, bind_calls(changed), (4, 5), 3, config)

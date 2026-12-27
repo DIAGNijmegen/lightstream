@@ -22,6 +22,7 @@ from lightstream.core.analytical_geometry.operators.base import (
 from lightstream.core.analytical_geometry.operators.pointwise.common import (
     PointwiseGeometry,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
@@ -136,15 +137,20 @@ Try changing the normalization axis to 3 in the model below. On a cold preparati
 
 ```python
 class PickEven(nn.Module):
+    step = 2
+
     def forward(self, image):
-        return image[:, :, ::2, ::2]
+        return image[:, :, ::self.step, ::self.step]
 
     def cache_fingerprint(self):
-        return ("even-samples", 2)
+        return ("even-samples", self.step)
 
 
 class PickGeometry(GeometryOperator):
     version = 1
+
+    def tile_rule(self, call):
+        return TileRule.window(1, stride=call.configuration.step)
 
     def cache_fingerprint(self):
         return ("sample-from-index-zero", self.version)
@@ -157,7 +163,7 @@ class PickGeometry(GeometryOperator):
                 context.target, context.call_id, "sampling expects NCHW",
                 "move the two spatial axes to the end",
             )
-        step = 2
+        step = context.configuration.step
         output = window_geometry(grid, 1, step, 0, 1, grid.channels)
         lost = output.lost
         if (output.height <= lost.top + lost.bottom
@@ -184,6 +190,32 @@ class PickGeometry(GeometryOperator):
 
 registry.register_module(PickEven, geometry=PickGeometry(), leaf=True)
 ```
+
+The planner first asks `tile_rule` for the sampling pattern on a bound `ForwardCall`. At this point there is no candidate tile or concrete grid. Read the module's static options from `call.configuration`. Use `call.input_ids` for the distinct spatial bindings in first-use order. The returned `TileRule` describes how much support the operator needs to advance by one aligned step. For example, the following check uses only metadata.
+
+```python
+from lightstream.core.analytical_geometry.binding import bind_calls
+from lightstream.core.analytical_geometry.requirements import derive_requirements
+
+
+trace = trace_calls(PickEven(), registry)
+calls = bind_calls(trace)
+requirements = derive_requirements(
+    calls, trace.image, trace.heads, trace.paths, trace.head_groups,
+)
+assert requirements.minimum_tile_size == (2, 2)
+assert requirements.required_input_alignment == (2, 2)
+assert requirements.tile_multiple == (1, 1)
+requirements.check((17, 19))
+```
+
+A stride-two sampler needs two input pixels per axis to advance its origin. Tile extents can be odd. On a 17 × 19 tile it retains nine rows and ten columns. A replay origin must still start on an even pixel. The `forward` and `backward` methods compute the concrete grid and dependencies for the chosen tile.
+
+Use integer pairs in height, width order. `TileRule.window` takes a floor-mode kernel, stride, symmetric padding and dilation on the operand grid. A centered odd neighborhood uses `TileRule.neighborhood`. Compose stages in forward order with `.then()`. For example, `TileRule.window(1, stride=2).then(TileRule.neighborhood(3))` needs taps at positions 0, 2 and 4 to keep one central query. Five input pixels per axis suffice.
+
+Use `TileRule.identity()` for an unchanged grid or `TileRule.merge()` for aligned operands with a shared valid interior. Integer `TileRule.upsample` requires each scale to divide the incoming grid stride. Set `bilinear=True` for half-pixel interpolation. `TileRule.border(after=(1, 2))` adds one unused bottom row and two unused right columns in output cells. These cells supply no valid samples. Set convolution padding on the window itself.
+
+A missing declaration raises `UnsupportedGeometryError` with the target, call ID and a request for `tile_rule(call)`. The planner cannot infer a global minimum by trying some tile dimensions. Include every rule setting in the cache identity. Here `PickEven.cache_fingerprint()` includes the sampling step. If the provider owns a configurable sequence, include `rule.fingerprint()` in its own fingerprint.
 
 The one-tap window uses kernel 1, padding 0 and dilation 1. Its local stride is two positions on the source grid. The new grid's stride and alignment use input-image pixels. On a unit grid the doubled origin stays zero. All four losses are counted in positions on the grid they describe. Reverse propagation records the enclosing source range, including the gaps between selected taps. Ordinary indexing autograd sends zeros to those gaps.
 

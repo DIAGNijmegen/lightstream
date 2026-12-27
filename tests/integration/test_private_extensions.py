@@ -11,6 +11,7 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
 from lightstream.core.analytical_geometry.operators.pointwise.common import PointwiseGeometry
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
@@ -48,11 +49,13 @@ class Wave(nn.Module):
 class EvenSamples(nn.Module):
     """Keep the top left pixel of each two-by-two cell."""
 
+    step = 2
+
     def cache_fingerprint(self):
-        return ("even", 2)
+        return ("even", self.step)
 
     def forward(self, image):
-        return image[:, :, ::2, ::2]
+        return image[:, :, ::self.step, ::self.step]
 
 
 class SampleGeometry(GeometryOperator):
@@ -60,14 +63,18 @@ class SampleGeometry(GeometryOperator):
 
     version = 1
 
+    def tile_rule(self, call):
+        return TileRule.window(1, stride=call.configuration.step)
+
     def cache_fingerprint(self):
         return ("even-origin", self.version)
 
     def forward(self, context):
         source, = context.operands
         grid = source.grid
-        output = window_geometry(grid, 1, 2, 0, 1, grid.channels)
-        return ForwardGeometry(output, (2,), output.stride)
+        step = context.configuration.step
+        output = window_geometry(grid, 1, step, 0, 1, grid.channels)
+        return ForwardGeometry(output, (step,), output.stride)
 
     def backward(self, context, forward, output_lost):
         source, = context.operands
