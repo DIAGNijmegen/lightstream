@@ -1056,7 +1056,6 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
         attention_backend="natten",
         drop_path_rate=0.0,
         kernel_size=3,
-        attention_backend="natten",
         drop_rate=0.0,
         attn_drop_rate=0.0,
         layer_scale=None,
