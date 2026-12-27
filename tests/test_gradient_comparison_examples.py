@@ -3,11 +3,21 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
 import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 from gradient_comparison import report_gradients, run_comparison
+
+
+@pytest.fixture
+def gpu():
+    """Require CUDA before constructing a network, including the runner double."""
+    if not torch.cuda.is_available():
+        pytest.fail("The comparison runner requires a CUDA device")
+    with torch.device("cuda"):
+        yield
 
 
 class Model(torch.nn.Module):
@@ -39,8 +49,9 @@ class Engine:
         pass
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("multiple", [False, True])
-def test_runner_tensor_and_masked_multioutput(multiple, capsys):
+def test_runner_tensor_and_masked_multioutput(multiple, capsys, gpu):
     args = SimpleNamespace(input_grad=False, verbose=False)
     engine = Engine(multiple)
     mask = torch.tensor([1.0, 0.0]) if multiple else None
@@ -57,8 +68,13 @@ def test_runner_tensor_and_masked_multioutput(multiple, capsys):
     assert "MISSING" not in text
 
 
+@pytest.mark.cpu_safe
 def test_report_missing_and_verbose(capsys):
-    model = torch.nn.Linear(2, 1)
+    """Read fixed gradient snapshots without constructing a linear layer."""
+    values = {"weight": torch.zeros(1, 2), "bias": torch.zeros(1)}
+    for value in values.values():
+        value.requires_grad_()
+    model = SimpleNamespace(named_parameters=values.items, parameters=values.values)
     grads = {name: torch.ones_like(p) for name, p in model.named_parameters()}
     report_gradients(model, grads, {"weight": grads["weight"]}, verbose=True)
     text = capsys.readouterr().out
@@ -66,7 +82,8 @@ def test_report_missing_and_verbose(capsys):
     assert "weight:" in text
 
 
-def test_real_streaming_tensor_gradients(monkeypatch):
+@pytest.mark.cuda
+def test_real_streaming_tensor_gradients(monkeypatch, gpu):
     import gradient_comparison as comparison
     from lightstream import prepare_streaming
 
@@ -78,9 +95,10 @@ def test_real_streaming_tensor_gradients(monkeypatch):
         mean=[0, 0, 0],
         std=[1, 1, 1],
         normalize_on_gpu=False,
+        statistics_on_cpu=False,
         saliency=True,
     )
-    comparison.place_engine(engine, torch.device("cpu"), torch.float64)
+    comparison.place_engine(engine, torch.device("cuda"), torch.float64)
     args = SimpleNamespace(
         input_grad=True,
         verbose=False,
@@ -98,17 +116,22 @@ def test_real_streaming_tensor_gradients(monkeypatch):
 
     monkeypatch.setattr(comparison, "report_gradients", capture_gradients)
     monkeypatch.setattr(comparison, "report_tensor", capture_tensor)
-    image = torch.rand(1, 3, 12, 12, dtype=torch.float64)
+    image = torch.rand(1, 3, 12, 12, dtype=torch.float64, device="cuda")
     run_comparison(engine, image, lambda outputs: outputs[0].square().sum(), args)
     torch.testing.assert_close(
         observed["stream"]["0.weight"], observed["normal"]["0.weight"]
     )
     torch.testing.assert_close(*observed["Input gradient"])
+    assert observed["Input gradient"][0].is_cuda
+    torch.testing.assert_close(*observed["Output 0"])
 
 
-def test_real_masked_multioutput_gradients(monkeypatch):
+@pytest.mark.cuda
+def test_real_masked_multioutput_gradients(monkeypatch, gpu):
     import gradient_comparison as comparison
     from lightstream import prepare_streaming
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.core.defaults import production_registry
     from lightstream.core.reducers import MeanReducer
 
     class MaskedModel(torch.nn.Module):
@@ -123,15 +146,20 @@ def test_real_masked_multioutput_gradients(monkeypatch):
             return self.first(x, mask=mask), self.second(x.square(), mask=mask)
 
     torch.manual_seed(7)
+    # Keep the second head's exact formula with a fixture-local pointwise rule.
+    registry = production_registry()
+    registry.register_method("square", geometry=PointwiseGeometry())
     engine = prepare_streaming(
         MaskedModel(),
+        registry=registry,
         tile_size=8,
         mean=[0, 0, 0],
         std=[1, 1, 1],
         normalize_on_gpu=False,
+        statistics_on_cpu=False,
         saliency=True,
     )
-    comparison.place_engine(engine, torch.device("cpu"), torch.float64)
+    comparison.place_engine(engine, torch.device("cuda"), torch.float64)
     args = SimpleNamespace(
         input_grad=True,
         verbose=False,
@@ -148,8 +176,8 @@ def test_real_masked_multioutput_gradients(monkeypatch):
 
     monkeypatch.setattr(comparison, "report_gradients", capture_gradients)
     monkeypatch.setattr(comparison, "report_tensor", capture_tensor)
-    image = torch.rand(1, 3, 12, 12, dtype=torch.float64)
-    mask = torch.ones(12, 12, dtype=torch.bool)
+    image = torch.rand(1, 3, 12, 12, dtype=torch.float64, device="cuda")
+    mask = torch.ones(12, 12, dtype=torch.bool, device="cuda")
     mask[:3] = False
     run_comparison(
         engine,
@@ -162,33 +190,63 @@ def test_real_masked_multioutput_gradients(monkeypatch):
         observed["stream"]["conv.weight"], observed["normal"]["conv.weight"]
     )
     torch.testing.assert_close(*observed["Input gradient"])
+    assert observed["Input gradient"][0].is_cuda
+    torch.testing.assert_close(*observed["Output 0"])
+    torch.testing.assert_close(*observed["Output 1"])
+    assert torch.count_nonzero(observed["Input gradient"][0][..., :3, :]) == 0
 
 
+@pytest.mark.cpu_safe
 def test_nat_mapping_strict_gradients_and_optimizer_deltas(capsys):
     from compare_grad_natformer import (
         _linear_shape,
         _mapped_names,
         _optimizer_deltas,
-        _parameter_comparison,
+        _compare_named,
     )
 
-    reference = torch.nn.Module()
-    reference.norm = torch.nn.LayerNorm(2)
-    reference.head = torch.nn.Linear(2, 1)
-    nchw = torch.nn.Module()
-    nchw.norm = torch.nn.Module()
-    nchw.norm.norm = torch.nn.LayerNorm(2)
+    # Exercise the example's real name mapping and SGD update on standalone
+    # tensors. This metadata fixture has no forward or backend dependency.
+    def metadata(shapes):
+        values = {
+            name: torch.zeros(shape, requires_grad=True)
+            for name, shape in shapes.items()
+        }
+        for value in values.values():
+            value.grad = torch.ones_like(value)
+        return SimpleNamespace(named_parameters=values.items, parameters=values.values)
+
+    reference = metadata(
+        {"norm.weight": (2,), "norm.bias": (2,), "head.weight": (1, 2), "head.bias": (1,)}
+    )
+    nchw = metadata({"norm.norm.weight": (2,), "norm.norm.bias": (2,)})
     mapping = _mapped_names(reference)
     assert mapping == {"norm.norm.weight": "norm.weight", "norm.norm.bias": "norm.bias"}
-    for model in (reference, nchw):
-        for parameter in model.parameters():
-            parameter.grad = torch.ones_like(parameter)
-    ok, _ = _parameter_comparison("matching", reference, nchw, mapping, 0, 0)
-    assert ok
-    nchw.norm.norm.bias.grad = None
-    ok, _ = _parameter_comparison("missing", reference, nchw, mapping, 0, 0)
-    assert not ok and "MISSING GRADIENT" in capsys.readouterr().out
-    nchw.norm.norm.bias.grad = torch.ones_like(nchw.norm.norm.bias)
+
+    def compare(label):
+        normal = {
+            name: value.grad
+            for name, value in reference.named_parameters()
+            if not name.startswith("head.")
+        }
+        tiled = {name: value.grad for name, value in nchw.named_parameters()}
+        return _compare_named(label, normal, tiled, mapping, 0, 0, verbose=True)
+
+    assert compare("matching")
+    assert "compared=2/2 complete=True failures=0" in capsys.readouterr().out
+    bias = dict(nchw.named_parameters())["norm.norm.bias"]
+    bias.grad = None
+    assert not compare("missing")
+    assert "compared=1/2 complete=True failures=1" in capsys.readouterr().out
+    bias.grad = torch.zeros_like(bias)
+    assert not compare("different")
+    assert "max_abs=1.000000e+00" in capsys.readouterr().out
+
+    bias.grad = torch.ones_like(bias)
     delta = _optimizer_deltas(nchw, 0.125)
-    torch.testing.assert_close(delta["norm.norm.weight"], torch.full((2,), -0.125))
-    assert _linear_shape(torch.ones(2, 3, 1, 1), torch.ones(2, 3)).shape == (2, 3)
+    for name in mapping:
+        torch.testing.assert_close(delta[name], torch.full((2,), -0.125))
+    matrix = torch.arange(6).reshape(2, 3)
+    adapted = _linear_shape(matrix[:, :, None, None], matrix)
+    assert adapted.shape == (2, 3)
+    torch.testing.assert_close(adapted, matrix)
