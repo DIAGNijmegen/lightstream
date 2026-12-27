@@ -193,7 +193,7 @@ Expect three passes with metadata alone. Three padded convolutions should reduce
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_pointwise_contract.py
 ```
 
-Expect eight passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site. The fixed geometry group omits these cases.
+Expect nine passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site. The fixed geometry group omits these cases.
 
 ### Interpolation geometry
 
@@ -463,7 +463,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 494 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 495 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -601,6 +601,14 @@ python -m pytest -ra -v -m cuda tests/reducers
 ```
 
 By static count expect 187 selected and three deselected. Two BF16 cases can skip on unsupported hardware. Report the skip reasons. To isolate masked replay, append `/test_masked_replay.py` to the directory in this command (43 cases). Compare all public heads, the input gradient and every named parameter gradient. Watch for NaNs on an empty mask, a reordered six-input payload feeding one prediction or a branch losing its share of a shared weight gradient on shifted edges.
+
+For the reducer regression, use the same CUDA preflight and rerun the three affected groups. This includes all 40 shared-domain cases so you can check shifted, disjoint and single tiles against the same reference.
+
+```sh
+python -m pytest -ra -v -m cuda tests/reducers/test_additive_reducers.py::test_custom_integer_count_end_to_end_and_checkpoint_identity tests/reducers/test_masked_replay.py::test_shared_reducer_domains tests/reducers/test_reducer_spatial_inputs.py -p no:cacheprovider
+```
+
+Expect 46 passes. Check the custom reducer's parameter and cache identity, every recorded tile origin and the rank of the auxiliary attention input. The attention cases must reach the native output and gradient comparisons.
 
 ### Input gradient capture on CUDA
 

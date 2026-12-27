@@ -96,7 +96,7 @@ def register_pointwise(registry):
     plain = PointwiseGeometry()
     registry.register_modules(nn.ReLU, nn.Identity, nn.GELU, nn.Sigmoid,
                               geometry=plain, leaf=True)
-    registry.register_functions(F.gelu, torch.relu, torch.sigmoid, torch.logit, geometry=plain)
+    registry.register_functions(F.gelu, F.softplus, torch.relu, torch.sigmoid, torch.logit, geometry=plain)
     registry.register_methods("sigmoid", "logit", geometry=plain)
     registry.register_module(nn.BatchNorm2d, geometry=PointwiseGeometry(validate_batch_norm), leaf=True)
     registry.register_module(nn.Dropout, geometry=PointwiseGeometry(validate_dropout), leaf=True)

@@ -30,6 +30,10 @@ class NHWAttentionHead(nn.Module):
 
 
 class RankSensitiveReducer(AdditiveReducer):
+    def cache_fingerprint(self):
+        """Identify the single-channel sigmoid weighting and mask policy."""
+        return ("rank-sensitive", 1, str(self.accumulator_dtype), self.mask_resize, self.mask_resize_mode)
+
     def compute_tile_statistics(self, values, attention, *, valid_mask=None):
         assert attention.ndim == 4 and attention.shape[1] == 1
         weights = torch.where(valid_mask, attention.sigmoid(), 0)

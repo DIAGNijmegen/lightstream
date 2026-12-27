@@ -156,6 +156,8 @@ The [private extension CUDA replay](../MANUAL_CHECKS.md#public-contracts-on-cuda
 
 Use the [specialized layer selections](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for BF16, compiled execution and attention. Keep precision and compilation results separate. The [engine guide](../MANUAL_CHECKS.md#3-cuda-engine-check) lists shifted tiles, architecture parity, reducers, replay and shared gradients.
 
+For [CUDA reducer parity](../MANUAL_CHECKS.md#reducer-parity-on-cuda), check grid placement independently of the numerical oracle. A shifted final row can coincide with a disjoint final column. The raw attention map has shape N × H × W and the reducer sees N × 1 × H × W.
+
 ### Optional CUDA attention
 
 Stephan runs this group on a CUDA host with compatible PyTorch, timm and the pinned NATTEN 0.17.5 Blackwell build after the backend checks in the [owner guide](../MANUAL_CHECKS.md). Set `LIGHTSTREAM_REQUIRE_NATTEN=1` only for the selected command. Missing CUDA or an import failure after opt-in fails the check. Without the opt-in the six cases skip.

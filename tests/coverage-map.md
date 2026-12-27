@@ -120,6 +120,8 @@ T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile 
 
 T39 adds `tests/reducers` for fully masked payloads and reducer gradient accumulation across domains. Existing assertions remain in place.
 
+T40V keeps the 187 CUDA reducer cases. The stride-two oracle checks all origins, including the disjoint final column at width 11 with tile 4. Both external reducer fixtures declare configuration identities. The data-only pointwise contract checks the auxiliary channel boundary and functional Softplus.
+
 T35 adds `tests/engine/test_engine_composition.py` for lazy imports in both orders, alias identity, the failed stitch diagnostic, cache reload, and delayed gradients via each constructor. Observer, saliency, private predicate, output and reducer assembly checks import their live owners. Existing selectors and device markers stay in place.
 
 T40 retains specialized-layer assertions in `tests/layers/`. Default controls cover geometry, masks, parameter metadata and layer aliases. Real forwards and gradients require CUDA. BF16, Inductor and pinned attention parity have separate selectors. The strict backend smoke keeps its historical node ID.
