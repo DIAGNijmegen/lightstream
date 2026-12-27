@@ -53,6 +53,18 @@ If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at 
 
 Avoid unrestricted selections. Some legacy tests still create models on CPU even with CUDA visible. The NATTEN environment flag checks backend availability. Section 4 also verifies CUDA placement.
 
+## Integration checkpoint
+
+Use the [integration report](planning/refactor/verification.md) to compare the historical receipts with the exact revision in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). On a laptop with the installed test environment, use the separate checkout in section 1. Confirm `git rev-parse HEAD` matches the checkpoint before reporting results.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
+```
+
+Expect five passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The example file checks missing gradients, name mapping and a synthetic optimizer step. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
+
+For a larger check, use section 5 for artifacts, the strict site and three data examples. Sections 3 and 4 require owner hardware. Record model parity, documentation and timing separately.
+
 ## 1. Prepare a separate checkout
 
 Keep Sol's working directory untouched. From an existing clone, run this once per machine. Choose a new directory if the example path already exists.
