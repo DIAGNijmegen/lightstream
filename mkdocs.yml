@@ -82,8 +82,8 @@ plugins:
       handlers:
         python:
           paths: [.]
-          allow_inspection: false
           options:
+            allow_inspection: false
             docstring_section_style: table
             docstring_style: numpy
   - caption:
