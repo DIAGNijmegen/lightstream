@@ -96,6 +96,8 @@ See [forward lifetime and delayed replay](../MANUAL_CHECKS.md#forward-lifetime-a
 
 See [backward replay controls](../MANUAL_CHECKS.md#backward-replay-controls) for gradient structure, replay order and cleanup after partial failure.
 
+See [input gradient capture](../MANUAL_CHECKS.md#input-gradient-capture) for saliency at shifted tile boundaries and cleanup after interruption.
+
 ## Device selection (T03)
 
 The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.

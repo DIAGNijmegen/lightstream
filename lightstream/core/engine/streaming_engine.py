@@ -15,7 +15,8 @@ from .model_outputs import ModelOutputsMixin
 from .tiled_forward import TiledForwardMixin, bind_lifecycle, bind_reducers, clear_tile_references
 from .state import ForwardState, tensor_version, validate_image_shape
 from .tiled_backward import TiledBackwardMixin, map_gradients, reset_replay_layer
-from .input_saliency import InputSaliencyMixin, initialize_input_saliency
+from .input_saliency import InputSaliencyMixin
+from .saliency import initialize_input_saliency
 from . import tile_cache
 from .model_tile_geometry import ModelTileGeometry
 
@@ -207,6 +208,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self.debug_forward_sentinel_check = False
         self.debug_backward_tile_alignment = False
         self._hooks = []
+        self.saliency_input_module = None
         self._forward_state = ForwardState()
         self._bindings = None
         self._location_layers = ()
@@ -412,6 +414,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         state = ForwardState(phase="forward", repeat_key=repeat_key, source_shape=tuple(image.shape))
         self._forward_state = state
         try:
+            initialize_input_saliency(self, image)
             state.active_source_image = image
             state.active_source_image_version = tensor_version(image)
             state.mask_version = tensor_version(mask)
@@ -421,9 +424,6 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             state.active_reducer_mask = mask
             state.result_device = torch.device("cpu") if result_on_cpu else self.device
             plan, state.output_heights, state.output_widths = self._plan_image(image)
-            if self.gather_input_gradient:
-                initialize_input_saliency(self, image)
-
             state.open_image(self._bindings, plan)
             bind_reducers(state, self._streaming_reducers)
             output = self._assemble_image(state)
@@ -482,6 +482,8 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
 
         state.phase = "backward"
         try:
+            if state.plan is None:
+                initialize_input_saliency(self, image)
             context = self._prepare_replay(state, image, grad, mask)
             self._log_backward_tile_starts(state.tiles)
             with state.bindings.pass_(state.plan, "backward"), torch.enable_grad():
