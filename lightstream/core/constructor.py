@@ -47,34 +47,48 @@ class StreamingConstructor:
         cache_only: bool = False,
         *, registry=None,
     ):
-        """Initialize a streaming model constructor.
+        """Store the model and options for analytical preparation.
 
         Parameters
         ----------
         model : nn.Module
-            Model to convert for streaming.
+            Native RGB model on its execution device. Installation can replace
+            child modules in place. Use the root returned by preparation.
         tile_size : int
-            Spatial height and width of square NCHW tiles.
-        verbose : bool
-            If True, print constructor progress and setup-time tile statistics.
-            Per-forward tiling diagnostics are emitted through the StreamingEngine
-            logger at DEBUG level. Defaults to True.
-        deterministic : bool
-            Whether to use deterministic cudnn algorithms during streaming setup.
-        saliency : bool
-            Whether to gather gradients for the input image.
-        tile_cache : dict, optional
-            Compatible measured geometry skips preprocessing and both callback
-            lists. Fresh or stale caches run before callbacks, build the engine,
-            restore original layers and preparation-entry weights, then run
-            after callbacks. Failed preparation restores module registrations,
-            weights, gradients, and training flags.
+            Side length of a square input tile in pixels.
+        verbose : bool, optional
+            Enable setup messages. Tile diagnostics use the engine's debug log.
+        deterministic : bool, optional
+            Analytical setup stores this flag without changing cuDNN settings.
+            Only the legacy measured route requests deterministic cuDNN setup.
+        saliency : bool, optional
+            Accumulate gradients of model inputs during replay.
+        diagnose_saliency_assembly : bool, optional
+            Retain additional full-resolution maps when saliency is enabled.
+        copy_to_gpu : bool, optional
+            Transfer the image as a whole instead of moving individual tiles.
+        statistics_on_cpu : bool, optional
+            Legacy placement option. False requires CUDA parameters or buffers.
+            Analytical preparation traces symbolically and preserves placement.
+        normalize_on_gpu : bool, optional
+            Divide tiles by 255, then subtract the channel means and divide by
+            the standard deviations. Disable for inputs already in model units.
         mean, std : tuple of float, optional
-            Per-channel RGB normalization values. When omitted, the engine uses
-            its ImageNet RGB defaults.
+            Per-channel normalization values in RGB order. ImageNet defaults
+            apply when omitted.
+        tile_cache : dict, optional
+            Analytical plan from a compatible engine. Preparation validates
+            the current FX graph even on a hit.
+        add_keep_modules : list of module types, optional
+            Treat these registered operators as leaves during tracing.
         before_streaming_init_callbacks, after_streaming_init_callbacks : list of callable, optional
-            Callbacks receiving the model, respectively before engine creation
-            and after original layers and weights have been restored.
+            Run on a cache miss. The first list sees the native model before
+            analysis. The second runs after entry state is restored and
+            before installation. Geometry-changing callbacks fail validation.
+        cache_only : bool, optional
+            Require a compatible supplied plan without regeneration.
+        registry : OperatorRegistry, optional
+            Geometry providers and installation rules for this model.
         """
         self.model = model
 
@@ -136,7 +150,18 @@ class StreamingConstructor:
         self._analytical_add_keep_modules.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
-        """Prepare streaming and restore the caller's model if setup fails."""
+        """Prepare streaming and restore the caller's model if setup fails.
+
+        Returns
+        -------
+        StreamingEngine
+            Prepared module with analytical geometry and live layer bindings.
+
+        Raises
+        ------
+        ValueError
+            If the tile or configuration is invalid, or strict reuse fails.
+        """
         from lightstream._streaming_setup import prepare
 
         options = {name: getattr(self, name) for name in (

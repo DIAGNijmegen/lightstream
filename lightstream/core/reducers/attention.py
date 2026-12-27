@@ -5,6 +5,14 @@ from torch import nn
 from .base import AdditiveReducer, spatial_sum, normalize_attention_logits, softmax_statistics
 
 class NormalizedSigmoidAttentionReducer(AdditiveReducer):
+    """Weight NCHW values by a shared spatial field of sigmoid scores.
+
+    Notes
+    -----
+    Pass values followed by attention logits. Normalize the sigmoid weights
+    across valid positions separately for each sample. Return zero when
+    the sum of weights is zero."""
+
     def compute_tile_statistics(self, *inputs, valid_mask=None):
         values, valid = self._values(inputs, valid_mask, 2)
         logits = normalize_attention_logits(inputs[1], values).to(values.dtype)
@@ -18,6 +26,25 @@ class NormalizedSigmoidAttentionReducer(AdditiveReducer):
 
 
 class SoftmaxAttentionReducer(AdditiveReducer):
+    """Pool NCHW values by the spatial softmax of a separate logit map.
+
+    Parameters
+    ----------
+    accumulator_dtype : torch.dtype, optional
+        Precision for image statistics, either float32 or float64.
+    mask_resize : bool, optional
+        Permit resizing of the optional selection mask.
+    mask_resize_mode : str, optional
+        Only nearest-neighbor resizing is supported.
+    stopgrad_attention : bool, optional
+        Detach attention logits while preserving the gradient through values.
+
+    Notes
+    -----
+    Pass values first and attention logits second. Multiple logit channels
+    are averaged before spatial normalization. The output has shape
+    (N, C, 1, 1), with zero for empty selections."""
+
     def __init__(self, accumulator_dtype=None, mask_resize=False, mask_resize_mode="nearest", stopgrad_attention=False):
         super().__init__(accumulator_dtype, mask_resize, mask_resize_mode)
         self.stopgrad_attention = bool(stopgrad_attention)
@@ -45,6 +72,26 @@ class SoftmaxAttentionReducer(AdditiveReducer):
 
 
 class LogitAttentionPoolingReducer(SoftmaxAttentionReducer):
+    """Use the same class logits as pooling values and attention scores.
+
+    Parameters
+    ----------
+    tau_init : float, optional
+        Initial temperature, strictly above the lower bound.
+    learnable_temperature : bool, optional
+        Register the raw temperature as a trainable parameter.
+    stopgrad_attention : bool, optional
+        Detach the scores before dividing by the temperature. Gradients
+        through the pooled values and any learned temperature remain active.
+    accumulator_dtype : torch.dtype, optional
+        Precision for image statistics, either float32 or float64.
+    mask_resize : bool, optional
+        Permit resizing of the optional selection mask.
+    mask_resize_mode : str, optional
+        Only nearest-neighbor resizing is supported.
+    tau_min : float, optional
+        Nonnegative lower bound added to the softplus of the raw temperature."""
+
     def __init__(self, tau_init=1.0, learnable_temperature=False, stopgrad_attention=False,
                  accumulator_dtype=None, mask_resize=False, mask_resize_mode="nearest", tau_min=1e-6):
         super().__init__(accumulator_dtype, mask_resize, mask_resize_mode, stopgrad_attention)
@@ -73,6 +120,14 @@ class LogitAttentionPoolingReducer(SoftmaxAttentionReducer):
 
 
 class SigmoidAttentionPoolingReducer(LogitAttentionPoolingReducer):
+    """Pool logits using their sigmoid values as attention scores.
+
+    Notes
+    -----
+    Apply sigmoid before division by temperature and the spatial softmax.
+    The values being pooled stay in logit units. Constructor options follow
+    LogitAttentionPoolingReducer."""
+
     def _attention_scores(self, values):
         return values.sigmoid()
 

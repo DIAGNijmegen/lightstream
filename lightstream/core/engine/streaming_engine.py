@@ -302,17 +302,28 @@ class StreamingEngine(torch.nn.Module):
         return tile_cache.get_tile_cache(self)
 
     def load_tile_cache(self, state):
-        """Install geometry from a compatible cache and enable streaming layers.
+        """Validate cached geometry and enable the corresponding streaming layers.
 
         Parameters
         ----------
         state : dict
-            Cache containing the supported engine cache version and measurements.
+            Data returned by a compatible engine's ``get_tile_cache()``.
+            Analytical reload validates the saved native trace and requires
+            the same plan as the current installation. Prepare the native
+            model again to change the graph, tile size or provider rules.
 
         Raises
         ------
+        RuntimeError
+            If an image is active or awaiting replay.
         ValueError
-            If the cache version is incompatible.
+            If validation fails, the registrations changed or the analytical
+            plan differs from the one already bound to this engine.
+
+        Notes
+        -----
+        A directly constructed measured engine uses its own versioned cache.
+        Both routes require an idle engine before changing bindings.
         """
         self._forward_state.check_available()
         if self.analytical_plan is not None:
