@@ -23,6 +23,14 @@ from tests.helpers.equivalence import Result, assert_equivalent
 pytestmark = pytest.mark.cuda
 
 
+def _cuda_options(tile_size, registry):
+    """Keep the native FP64 input in model units on its existing CUDA device."""
+    return dict(
+        tile_size=tile_size, registry=registry, normalize_on_gpu=False,
+        copy_to_gpu=False, statistics_on_cpu=False, verbose=False,
+    )
+
+
 class Gate(nn.Module):
     """Expand this composite into two ordinary registered calls."""
 
@@ -190,7 +198,8 @@ def test_external_graph_strict_constructor_replay(native, height, width, tiles, 
     reference = _result(native, image, expected)
 
     for size in tiles:
-        cold = prepare_streaming(copy.deepcopy(native), tile_size=size, registry=registry)
+        options = _cuda_options(size, registry)
+        cold = prepare_streaming(copy.deepcopy(native), **options)
         cache = cold.get_tile_cache()
         cold.disable()
         events = []
@@ -203,10 +212,10 @@ def test_external_graph_strict_constructor_replay(native, height, width, tiles, 
 
             hit.setattr(SampleGeometry, "forward", forbid_generation)
             constructor = StreamingConstructor(
-                model, size, registry=registry, tile_cache=cache, cache_only=True,
-                normalize_on_gpu=False, verbose=False,
+                model, tile_cache=cache, cache_only=True,
                 before_streaming_init_callbacks=[lambda module: events.append("before")],
                 after_streaming_init_callbacks=[lambda module: events.append("after")],
+                **options,
             )
             engine = constructor.prepare_streaming_model()
         assert events == [] and engine.get_tile_cache() == cache
@@ -236,10 +245,10 @@ def test_external_install_failure_is_atomic(native, tmp_path, monkeypatch, stric
     """A failed conversion must leave both the user model and cache reusable."""
     registry = private_rules()
     path = tmp_path / "extensions.json"
-    options = dict(tile_size=8, tile_cache_path=path, registry=registry, cache_only=strict)
+    options = dict(_cuda_options(8, registry), tile_cache_path=path)
     if strict:
-        prepare_streaming(copy.deepcopy(native), tile_size=8, tile_cache_path=path,
-                          registry=registry).disable()
+        prepare_streaming(copy.deepcopy(native), **options).disable()
+    options["cache_only"] = strict
     previous = path.read_bytes() if strict else None
     original = dict(native.named_modules())
     weight = native.project.weight
