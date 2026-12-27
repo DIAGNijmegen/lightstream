@@ -88,6 +88,8 @@ T37 adds `tests/modules/test_prepare_streaming.py` and `tests/modules/test_strea
 
 T38 adds `tests/equivalence/test_architecture_parity.py` with parity controls in `tests/engine` and `tests/models` for ownership, optimizer movement and full input gradients at shifted edges. Existing assertions remain in place.
 
+T47 adds `tests/engine/test_engine_config_cache.py` for direct and public analytical setup, cold and strict cache ownership, removed helper diagnostics. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.

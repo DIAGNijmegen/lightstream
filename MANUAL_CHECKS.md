@@ -301,7 +301,7 @@ Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weight
 python -m pytest -ra -v -m cpu_safe tests/modules/test_tile_cache_store.py
 ```
 
-Expect 24 passes and zero skips in temporary directories. The tuple must survive a disk round trip. A failed write or replacement must preserve the previous file and leave no temporary files. A truncated file, malformed legacy metadata and invalid versions should miss. Permission and device failures must propagate. A distributed launch is outside this selection.
+Expect 22 passes and zero skips in temporary directories. The analytical plan should preserve tuples across a JSON round trip. A failed write or replacement must preserve the previous file and leave no temporary files. A truncated file, malformed legacy metadata and invalid versions should miss. Permission and device failures must propagate. A distributed launch is outside this selection.
 
 ### Hand-calculated geometry and external sizing
 
@@ -317,7 +317,7 @@ Expect 3 passes and zero skips. For the three padded convolutions, check interio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 35 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 48 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Public preparation and cache reuse
 
@@ -380,7 +380,7 @@ Expect three passes with 187 GPU cases deselected. One checks mask reuse. Two us
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py
 ```
 
-Expect four passes and four CUDA cases deselected. The engine-first and legacy-first checks each launch an isolated Python interpreter. A stale alias, an eager engine import or a disabled stitch diagnostic should fail here. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
+Expect four passes and ten CUDA cases deselected. The engine-first and legacy-first checks each launch an isolated Python interpreter. A stale alias, an eager engine import or a disabled stitch diagnostic should fail here. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
 
 ### Specialized layers
 
@@ -388,7 +388,7 @@ Expect four passes and four CUDA cases deselected. The engine-first and legacy-f
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 66 passes with 97 CUDA cases deselected by source count. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect 77 passes with 86 CUDA cases deselected by source count. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
@@ -406,6 +406,20 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_output_structure_forward_b
 
 Expect 17 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
 
+### Analytical setup after probe retirement
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py tests/engine/test_engine_config_cache.py tests/modules/test_tile_cache_store.py tests/preparation/test_analytical_setup.py
+```
+
+Expect 62 passes with no skips. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.py
+```
+
+Expect two passes without the optional attention backend. The two constructor cases inspect shapes on the meta device and reject any neural call. An eager dependency import is a regression. See [analytical preparation on CUDA](#analytical-only-preparation-on-cuda) for the model checks.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -415,7 +429,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 457 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 489 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes one optional model variants file with eager NATTEN imports. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -447,7 +461,7 @@ Run the section 3 preflight in the GPU allocation first. Stop on failure. Select
 python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers
 ```
 
-By static inspection expect 73 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
+By static inspection expect 63 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
 
 ```sh
 python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/layers
@@ -539,6 +553,17 @@ python -m pytest -ra -v -m cuda tests/engine/test_saliency_lifecycle.py
 
 Expect 15 passes, zero skips. Compare the FP64 input map, outputs and named parameter gradients with untiled PyTorch. The shifted 11 × 13 case must finish at (3, 5). Watch for an offset on a strided first layer, clipped contributions from branches, double writes, or a stale map after a failed pass. Diagnostics must distinguish a recorded zero from a missed pixel.
 
+### Analytical-only preparation on CUDA
+
+Run the section 3 preflight and stop on failure. Use a single CUDA device with FP64 support. Run both groups from the checkout root.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_engine_composition.py::test_raw_pixels_use_cuda_fp64_channel_constants_outside_device_context
+python -m pytest -ra -v -m cuda tests/equivalence/test_reference.py
+```
+
+Expect six normalization passes and four native reference passes. Use ordinary CPU default allocation while the images and networks reside on CUDA. Compare FP64 predictions, parameter gradients and original image bytes. Default RGB statistics and explicit one- and four-channel constants must agree over two tile sizes. Check seams and stale device buffers after binding a saved plan. The optional [real attention controls](#attention-layer-parity) remain separate. Only a fixture-local geometry rule opts in to five dilation-two parity cases. The public provider must still reject non-unit dilation.
+
 ### Engine composition on CUDA
 
 Run the section 3 preflight in the same CUDA allocation. Stop if it fails.
@@ -548,11 +573,11 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_composition.py
 python -m pytest -ra -v -m cuda tests/engine/test_replay_lifecycle.py
 ```
 
-Expect four composition passes and fourteen replay passes with no skips. Compare FP64 outputs, input and named parameter gradients across shifted edges on the constructor and analytical paths. After disable and cache reload the weights should still receive gradients. A stale hook can double a contribution. A mismatched output tree or a missing gradient needs investigation before interpreting tolerances. Repeat [the reference gradient selection](#reference-gradients-on-cuda) for the residual and root convolution controls.
+Expect ten composition passes including the six normalization cases, and fourteen replay passes with no skips. Compare FP64 outputs, input and named parameter gradients across shifted edges on the constructor and analytical paths. After disable and cache reload the weights should still receive gradients. A stale hook can double a contribution. A mismatched output tree or a missing gradient needs investigation before interpreting tolerances. Repeat [the reference gradient selection](#reference-gradients-on-cuda) for the residual and root convolution controls.
 
 ### Engine and model parity on CUDA
 
-Use the section 3 preflight first. Stop if unavailable. Include the project's compatible torchvision for ResNet. Use this precise list. The legacy engine cache probe still has its own retirement step.
+Use the section 3 preflight first. Stop if unavailable. Include the project's compatible torchvision for ResNet. Use this precise list. Select these model files explicitly to isolate parity from the independent cache controls.
 
 ```sh
 python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py tests/engine/test_engine_reducer_integration.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/engine/test_tile_geometry.py tests/equivalence/test_architecture_parity.py tests/models/test_tile_geometry.py

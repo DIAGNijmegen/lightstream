@@ -85,16 +85,8 @@ A layer can provide any subset. Avoid defining placeholders for scopes it ignore
 
 ## Built-in layers
 
-`StatisticsProbe` is a compatibility identity for the measured route. The following names come from `lightstream.core.layers`. Keep your native module until preparation chooses a replacement. `ChannelLayerNorm` reduces channels per position. [LayerScale](../modules/scnn.md#layerscale-for-discoverable-learned-scaling) broadcasts a learned multiplier. `StreamingMerge` supports the modes `add` and `multiply`. Neighborhood attention accepts NCHW features and wraps a backend with NHWC inputs. Its compatibility names `NCHWNeighborhoodAttention2D` and `StreamingNeighborhoodAttention` refer to `NeighborhoodAttention2D` and `StreamingNeighborhoodAttention2D`, respectively.
+The following names come from `lightstream.core.layers`. Keep your native module until preparation chooses a replacement. `ChannelLayerNorm` reduces channels per position. [LayerScale](../modules/scnn.md#layerscale-for-discoverable-learned-scaling) broadcasts a learned multiplier. `StreamingMerge` supports the modes `add` and `multiply`. Neighborhood attention accepts NCHW features and wraps a backend with NHWC inputs. Its compatibility names `NCHWNeighborhoodAttention2D` and `StreamingNeighborhoodAttention` refer to `NeighborhoodAttention2D` and `StreamingNeighborhoodAttention2D`, respectively.
 
-::: lightstream.core.layers.statisticsprobe.StatisticsProbe
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
 
 ::: lightstream.core.layers.conv.StreamingConv2d
     options:

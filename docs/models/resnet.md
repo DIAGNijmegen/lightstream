@@ -36,7 +36,7 @@ For one dense decoder or several pooled scores, see [segmentation models](../tut
 
 ## Factory reference
 
-Use the explicit evaluation-mode example for current analytical preparation. The compatibility constructors below still expose their historical keep lists. Those settings originated in the measured route and do not change normalization validation.
+Put the reference network in evaluation mode before preparing it. The compatibility factory can still request leaves that have analytical rules. A keep list cannot authorize training-mode batch statistics or establish geometry for an unknown layer.
 
 ::: lightstream.models.resnet.factories.split_resnet
 
