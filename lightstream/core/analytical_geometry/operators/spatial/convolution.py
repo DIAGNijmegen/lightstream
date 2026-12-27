@@ -4,6 +4,7 @@ from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
@@ -22,12 +23,8 @@ class ConvolutionGeometry(GeometryOperator):
 
     version = 1
 
-    def forward(self, context):
-        """Calculate the output grid and serializable window parameters."""
-        source = self._source(context)
+    def _parameters(self, context):
         config = context.configuration
-        if source.grid.layout != "NCHW":
-            self._error(context, "convolution requires NCHW layout")
         if isinstance(config.padding, str) or config.padding_mode != "zeros":
             self._error(context, "only explicit integer padding with zero padding mode is supported")
         kernel, stride, padding, dilation = map(
@@ -37,8 +34,20 @@ class ConvolutionGeometry(GeometryOperator):
                                      ("padding", padding, 0), ("dilation", dilation, 1)):
             if len(value) != 2 or any(type(item) is not int or item < minimum for item in value):
                 self._error(context, f"{name} must be a valid integer height-width pair")
+        return tuple(kernel), tuple(stride), tuple(padding), tuple(dilation)
+
+    def tile_rule(self, call):
+        """Declare the convolution stride in positions on its immediate input."""
+        return TileRule.window(*self._parameters(call))
+
+    def forward(self, context):
+        """Calculate the output grid and serializable window parameters."""
+        source = self._source(context)
+        if source.grid.layout != "NCHW":
+            self._error(context, "convolution requires NCHW layout")
+        kernel, stride, padding, dilation = self._parameters(context)
         output = window_geometry(source.grid, kernel, stride, padding, dilation,
-                                 config.out_channels)
+                                 context.configuration.out_channels)
         lost = output.lost
         if (output.height <= lost.top + lost.bottom or
                 output.width <= lost.left + lost.right):

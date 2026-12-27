@@ -12,6 +12,7 @@ from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.rules import (
     bilinear_dependency_loss, bilinear_geometry,
 )
@@ -28,8 +29,7 @@ class InterpolationGeometry(GeometryOperator):
 
     version = 1
 
-    def forward(self, context):
-        source = self._source(context)
+    def _parameters(self, context):
         try:
             mode, factor, corners = context.configuration
         except (TypeError, ValueError):
@@ -41,7 +41,16 @@ class InterpolationGeometry(GeometryOperator):
         factors = factor if isinstance(factor, tuple) else (factor, factor)
         if len(factors) != 2 or any(type(value) not in (int, float) or not isfinite(value) or value < 1 or value != int(value) for value in factors):
             self._error(context, "scale must be a positive integer or height-width pair")
-        scale = tuple(int(value) for value in factors)
+        return mode, tuple(int(value) for value in factors)
+
+    def tile_rule(self, call):
+        """Declare the integer scale and half-pixel support before stride binding."""
+        mode, scale = self._parameters(call)
+        return TileRule.upsample(scale, bilinear=mode == "bilinear")
+
+    def forward(self, context):
+        source = self._source(context)
+        mode, scale = self._parameters(context)
         if any(stride % value for stride, value in zip(source.grid.stride, scale)):
             self._error(context, "scale must divide each input grid stride")
         grid = source.grid
