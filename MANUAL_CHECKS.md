@@ -388,7 +388,7 @@ Expect four passes and ten CUDA cases deselected. The engine-first and legacy-fi
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 77 passes with 86 CUDA cases deselected by source count. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect 77 passes and 87 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
@@ -412,13 +412,19 @@ Expect 17 passes. These cases use synthetic data and image coordinates. The diag
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py tests/engine/test_engine_config_cache.py tests/modules/test_tile_cache_store.py tests/preparation/test_analytical_setup.py
 ```
 
-Expect 62 passes with no skips. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
+Expect 62 passes and 13 deselections. Stephan reported 60 passes and two failures at T47 before the fixture corrections. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.py
 ```
 
 Expect two passes without the optional attention backend. The two constructor cases inspect shapes on the meta device and reject any neural call. An eager dependency import is a regression. See [analytical preparation on CUDA](#analytical-only-preparation-on-cuda) for the model checks.
+
+For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_config_cache.py::test_install_and_restore_every_supported_layer_type tests/engine/test_engine_config_cache.py::test_backward_plan_uses_dilated_effective_kernel_for_overlap tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop
+```
 
 ### T03 device selection
 
