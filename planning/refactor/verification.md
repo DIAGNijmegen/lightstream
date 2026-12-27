@@ -1,0 +1,210 @@
+# Integrated refactor evidence
+
+**Source reviewed** [T46 at `feff804874`](https://github.com/DIAGNijmegen/lightstream/tree/feff804874edc0e8646ac4ed066d2e2e05de4ba6) on `refactor`. This report covers the source through [#482](https://github.com/DIAGNijmegen/lightstream/pull/482). Sol will record the integrated evidence revision in [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) after independent review and approval. Stephan alone decides [T49](issues/T49.md).
+
+**Publication on hold.** The T46 strict build failed during API discovery. Stephan also reported a dependency conflict in the shared environment. The three historical T47 failures passed on focused reruns. The integrated CPU-safe suite, corrected site and three data examples still need results. CUDA receipts cover only the historical cases listed below.
+
+## Evidence by environment
+
+A receipt applies to its linked revision and selection. A deselected case never ran. A skipped case provides no result for its device. Counts in the second column are passes unless the entry explicitly says otherwise. Each row links to the original public report.
+
+| Revision and check | Result | Environment and operator |
+| --- | --- | --- |
+| [T09 · 0eb46458f0](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8102921681) | 6 passed | Laptop data checks by Stephan |
+| [T19 · 03457953ad](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8103608116) | 21 passed | Laptop data checks by Stephan |
+| [T22 · c750fece53](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8104155769) | 22 passed, 4 CUDA skipped | Laptop data checks by Stephan |
+| [T23 · eca7395b19](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8105234662) | 62 passed, 23 deselected | Laptop data checks by Stephan |
+| [T33 · f4794b3be2](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8106667410) | 7 passed, 14 deselected | Laptop data checks by Stephan |
+| [T35 · 2b9fb6ae77](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8117630613) | 4 passed, 4 deselected | Laptop data checks by Stephan |
+| [T40 · ef0d522f13](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8119174906) | 66 passed, 97 deselected | Laptop data checks by Stephan |
+| [T47 · 20ed84df75](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120322618) | Engine and preparation 60 passed, 2 failed, 13 deselected. Constructors 2 passed. Layers 76 passed, 1 failed, 87 deselected. | Laptop data checks by Stephan |
+| [T47R · 76826eef87](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120667730) | 2 passed, 1 failed in the focused rerun | Laptop data checks by Stephan |
+| [T35R · d25752f1af](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761) | 3 passed in 0.19 s on the same selection | Laptop data checks by Stephan |
+| [T30–31 · 506b46cf3e](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8100706682) | 2 passed, 0 skipped | CUDA FP64 smoke by Stephan |
+| [cd7ec90040](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8101141471) | 2 passed, 0 skipped | Historical CUDA FP64 smoke by Sol |
+| [T22 · c750fece53](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8105275537) | 4 passed, 0 skipped | CUDA FP64 preparation by Sol |
+
+The smoke pair checks shifted residual parity and root convolution gradients. Sol's historical dispatches used the authorization in effect at the time. The [v2 listener policy](interactive-gpu.md) requires fresh authorization for Sol alone. This report has no v2 result for T46 or T48. Optional attention and the owner commands below stay with Stephan.
+
+### Regression follow-up
+
+| Reported failure | Responsible change and focused evidence | Expected behavior |
+| --- | --- | --- |
+| Cache installation and dilated backward overlap | [T47R #479](https://github.com/DIAGNijmegen/lightstream/pull/479) fixed both fixtures. [Two passed](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120667730) on the first rerun. | A stride-two convolution supplies the grid for twofold interpolation. The backward border and safe step use the effective dilated kernel. |
+| Shifted final crop in the dilated attention fixture | The corrected T47R guard exposed a T35 call-site error. [T35R #481](https://github.com/DIAGNijmegen/lightstream/pull/481) passed the shared three-node selection. | `bind_image` calls `tile_grid` with `step_height` and `step_width` and preserves the plan's `valid_input_height` and `valid_input_width`. A 9 × 11 tile on 18 × 21 has step (5, 7) and ends at (9, 10). |
+
+For a recurrence use [the three original selectors](../../MANUAL_CHECKS.md#analytical-setup-after-probe-retirement) and record the first failing node and traceback. The additional [live planning control](../../tests/engine/test_live_planning_data.py) checks 12 ordered starts on a 21 × 41 image, independent step axes, the snapped origin (10, 28), repeated traversal, head order and a smaller single-tile image. The three historical passes leave that new control open.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_config_cache.py::test_install_and_restore_every_supported_layer_type tests/engine/test_engine_config_cache.py::test_backward_plan_uses_dilated_effective_kernel_for_overlap tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop
+```
+
+### Inventory and pending checks
+
+The [historical inventory](test-inventory.md) contains 267 definitions from 37 files. The [coverage map](../../tests/coverage-map.md) records 241 retained, 21 replaced, one combined rollback definition and four retirements specific to the removed measurement code. The 263 live rows select 262 distinct definitions before parametrization. The [T41 inventory receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121093621) at `8a854155` records static reconciliation.
+
+The [T46 review](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121361529) at `feff8048` counted 28 pages, 206 local references and 87 distinct API directives by static inspection.
+
+From the repository root in the prepared environment, confirm the SHA against the [integration checkpoint](../../MANUAL_CHECKS.md#integration-checkpoint). The focused selection expects five passes and four CUDA deselections. It covers both image-binding paths, the shifted crop and two fixed-data example diagnostics.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
+```
+
+The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, giving a projected 493 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
+
+```sh
+python -m pytest -ra -m cpu_safe tests
+python -m mkdocs build --strict --site-dir ../lightstream-check-site
+```
+
+Stephan's [T46 strict build receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121620498) records **failure** at `feff8048` with Python 3.11.9, mkdocstrings 0.24.0, Python handler 1.7.4 and Griffe 0.38.0. The handler failed to collect `lightstream.core.analytical_geometry.operators.base.Operand`. The corrective revision is tracked in [#430](https://github.com/DIAGNijmegen/lightstream/issues/430). The missing package markers affect discovery. Count the new `__init__.py` markers separately from the 21 geometry implementations below. The operator signatures stay the same. A strict rebuild on that revision is pending.
+
+The separate `pip check` failure concerns Poetry 1.5.1 requiring `build<0.11` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior remain unverified.
+
+For the [strict site and three data examples](../../MANUAL_CHECKS.md#strict-site-and-data-examples), follow section 5 for dependencies and copy the single block from each page into the specified sibling file. Check a fresh site index and a clean build exit. All three scripts are pending. These are the only CPU examples in this report.
+
+| Source | Owner command from the root | Expected result |
+| --- | --- | --- |
+| [Geometry](../../docs/api/geometry.md) | `python ../check_geometry.py` | Private sine registration resolves and fresh defaults stay isolated. |
+| [Layer API](../../docs/api/layers.md) | `python ../check_layers.py` | The last tile begins at (48, 48) and its snapshot survives mutation of the original box. |
+| [Data loading](../../docs/tutorials/dataloading.md) | `python ../check_loader.py` | Finite normalized data and byte counts `16683 66732`. |
+
+## What landed
+
+The [design tree](plan.md) describes responsibilities. The links below follow the installed source at the reviewed revision. The public route resolves the graph symbolically, validates a reusable plan and installs specialized layers. Runtime image dimensions bind later. The same plan can serve different image sizes within its contract.
+
+### Geometry and preparation
+
+[Analytical geometry](../../lightstream/core/analytical_geometry/) contains 24 Python files recursively, including three package initializers and 21 implementation files. The engine consumes the bound plan. Operator formulas have no engine dependency.
+
+| Responsibility | Integrated files and reason for the split |
+| --- | --- |
+| Resolve operator calls | [registry.py](../../lightstream/core/registry.py) stores registrations. [defaults.py](../../lightstream/core/defaults.py) assembles independent defaults and production layer associations. `tracer.py` resolves FX calls and leaf decisions. `binding.py` translates metadata-only arguments to call records. `graph.py` keeps the older experimental graph API. |
+| Evaluate domains | `forward.py` propagates call grids. `backward.py` maps dependencies and retains square-size helpers. `alignment.py` reconciles all payload periods. `model_geometry.py` snapshots static data. Providers resolve live sizes from bound metadata. `errors.py` supplies failure diagnostics. |
+| Reuse geometry | `cache.py` encodes and validates the analytical record. `cache_fingerprint.py` identifies configuration and providers independently of the schema. `spatial.py` re-exports `Spatial` from `rules.py`, which retains grid arithmetic shared with older analytical callers. |
+| Local operators | `operators/base.py` defines the contracts. `operators/pointwise/{common,normalization}.py` cover pointwise rules. `operators/spatial/{window,convolution,pooling,interpolation,attention}.py` separate common support mathematics from operator assumptions. `operators/structural/geometry.py` combines merge and layout rules in one file. |
+| Public installation | [streaming.py](../../lightstream/streaming.py) accepts a factory or model. [_streaming_setup.py](../../lightstream/_streaming_setup.py) coordinates preparation across ranks. [_tile_cache_store.py](../../lightstream/_tile_cache_store.py) handles persistence. Analytical grid data travels separately from live module references. |
+
+The old measurement route, statistics probe, measurement hooks, engine tile-cache implementation, conversion dispatch table and engine mixins have been removed. Shared boxes, border widths and tile counts live in [core geometry](../../lightstream/core/geometry.py). [Output helpers](../../lightstream/core/outputs.py) own public flattening, paths and reconstruction. A graph with unsupported dependencies fails at its call site. A supported external target can supply a private rule.
+
+### Engine and replay
+
+[The engine package](../../lightstream/core/engine/) has **nine implementation modules plus `__init__.py`**, ten Python files in all. The initializer resolves the public class lazily.
+
+| Implementation | Responsibility |
+| --- | --- |
+| [assembly.py](../../lightstream/core/engine/assembly.py) | Place dense outputs, align masks and claim each owned position once. |
+| [lifecycle.py](../../lightstream/core/engine/lifecycle.py) | Bind callbacks once and snapshot immutable tile coordinates. |
+| [planning.py](../../lightstream/core/engine/planning.py) | Bind full-image head sizes, origin alignment and safe input steps. |
+| [preparation.py](../../lightstream/core/engine/preparation.py) | Install specialized layers, unwind partial changes and restore model identity. |
+| [saliency.py](../../lightstream/core/engine/saliency.py) | Accumulate overlapping input gradients and optional assembly diagnostics. |
+| [state.py](../../lightstream/core/engine/state.py) | Retain one image's traversal, replay references and cleanup state. |
+| [streaming_engine.py](../../lightstream/core/engine/streaming_engine.py) | Orchestrate the public module, preparation, cache access and both passes. |
+| [tiled_backward.py](../../lightstream/core/engine/tiled_backward.py) | Replay recorded origins, route head gradients and accumulate shared contributions. |
+| [tiled_forward.py](../../lightstream/core/engine/tiled_forward.py) | Run ordered tiles, assemble spatial results and finalize terminal reductions. |
+
+The [reducer adapter](../../lightstream/core/reducers/adapter.py) keeps additive statistics and replay state separate from [reducer formulas](../../lightstream/core/reducers/). A terminal reducer can consume several internal payloads in positional order and expose one public tensor. Assembly applies spatial ownership and the user mask. Replay still adds all valid contributions through shared features and input halos. The [lifecycle diagram](../../docs/architecture/index.md) follows delayed backward and cleanup.
+
+## Callable contracts and migration
+
+The [public preparation route](../../docs/modules/preparation.md) takes a module or zero-argument factory. The arguments after the first are keyword-only. The prepared object implements the following calls. The first boolean after `image` controls output placement.
+
+```python
+prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
+    tile_size: int, tile_cache_path: str | Path | None = None,
+    tile_cache: dict | None = None, registry=None, **constructor_options) -> StreamingEngine
+
+get_tile_cache()
+load_tile_cache(state)
+release_slide_state()
+forward(image, result_on_cpu=False, mask=None, validate_input_alignment=False)
+backward(image, grad, mask=None)
+```
+
+[Constructor options](../../docs/modules/constructor.md) reach `StreamingConstructor(model, tile_size, …, *, registry=None)` through the public helper. The constructor retains `prepare_streaming_model()`, `create_streaming_model()` and `save_parameters()`. The [engine](../../docs/modules/scnn.md) also supports direct construction with `StreamingEngine(stream_module, tile_shape, …, *, registry=None)`. The direct shape is a positive NCHW tuple and may be rectangular. The public helper takes one square tile width in pixels. See [constructor.py](../../lightstream/core/constructor.py) and [streaming_engine.py](../../lightstream/core/engine/streaming_engine.py) for all defaults, including their different transfer and normalization defaults.
+
+- Pass one cache source, either `tile_cache_path` or `tile_cache`. On an ordinary miss or incompatible entry, regenerate analytically. With `cache_only=True`, invalid or absent geometry must fail. A compatible hit skips the initialization callback pair. Cold setup runs the before callbacks, restores preparation-entry model state and runs the after callbacks before final installation. An opaque leaf still needs a provider. `add_keep_modules` only controls tracing.
+- Use `get_tile_cache()` for analytical data. Engine reload requires the installed plan to match. Keep model parameters in model checkpoints. Migrate measured artifacts by preparing once in ordinary mode and exporting the new cache. Remove the old measurement tolerance `eps`, the probe import and legacy comparison flags. The comparison CLI accepts `analytical-vs-untiled`. Historical measured comparisons belong on the historical revision.
+- Preserve the image, mask and output structure for replay. A successful delayed backward consumes its forward state. Use `release_slide_state()` to discard pending work. Finish or release the slide before `disable()` restores the reference modules. `enable()` installs the prepared bindings again. Keep one outstanding replay per engine.
+- The [public import table](../../docs/api/index.md#import-compatibility) preserves lazy `prepare_streaming`, `LightningStreamingModule` and `StreamingClassifier`. `lightstream.core.engine.StreamingEngine` is the same class as the historical `lightstream.core.scnn.StreamingEngine` and `lightstream.core.scnn.scnn.StreamingCNN`. The latter module also exports `StreamingEngine`. The `core/scnn/utils.py` facade forwards geometry, and the six historical `layers/streaming*.py` modules forward to their current implementations. Keep the [reducer migration rules](../../docs/modules/reducers.md#migration-and-checkpoints) with old checkpoint conversions.
+- `LightningStreamingModule(*, engine_factory)` builds the engine during setup. Use `forward(x, mask=None)` and `backward_streaming(image, grad, mask=None)` on the adapter. The [model API](../../docs/api/models.md) describes family factories. Models with stochastic training, spatially global operations, data-dependent control flow or unregistered leaves require an explicit design decision before tiling.
+
+[Migration examples](../../docs/modules/constructor.md#migrating-old-setup-calls) also cover the former identity conversion helpers, keep-list behavior and storage API. The public route now uses FX preparation. Legacy inspection helpers in [the geometry API](../../docs/api/geometry.md) work with an experimental trace format and cannot supply an installable cache.
+
+### Private registration and geometry
+
+Use a fresh `production_registry()` when preparing specialized layers. `default_registry()` supplies the underlying operator rules. `copy()` separates the mappings and shares provider objects, so providers must keep analysis state local to each invocation. The [registration surface](../../lightstream/core/registry.py) accepts these calls.
+
+```python
+register_module(target, geometry=None, *, leaf=False, include_subclasses=False, replace=False)
+register_modules(*targets, geometry, leaf=False, include_subclasses=False, replace=False)
+register_function(target, geometry=None, *, replace=False)
+register_functions(*targets, geometry, replace=False)
+register_method(target, geometry=None, *, replace=False)
+register_methods(*targets, geometry, replace=False)
+register_streaming_layer(layer=None, geometry=None, *, leaf=False,
+    include_subclasses=False, replace=False)
+```
+
+Exact targets take precedence. Function objects and method names occupy separate tables. Opt in to subclass resolution for a module and replace an existing target explicitly. A singular operator decorator constructs a zero-argument provider. An opaque leaf requires a complete local rule. Unregistered composites can expand into supported calls. The tracer resolves each invocation separately, including repeated uses of one module.
+
+The [operator contract](../../lightstream/core/analytical_geometry/operators/base.py) uses these methods on a `GeometryOperator`.
+
+```python
+forward(context: OperatorContext) -> ForwardGeometry
+backward(context: OperatorContext, forward: ForwardGeometry, output_lost: Lost) -> BackwardGeometry
+output_size(input_sizes: tuple[tuple[int, int], ...], metadata: Any) -> tuple[int, int]
+```
+
+The context identifies the invocation, constants and spatial operands. `ForwardGeometry` carries a grid, size metadata and input alignment. Borders count cells on the corresponding grid. Reverse propagation returns an `OperandDependency` for each spatial binding. The default unary size rule preserves height and width. A size-changing provider supplies its own formula for arbitrary valid image sizes. Give external providers a version and stable `cache_fingerprint()` data. External model leaves also need data-only fingerprints of geometry-affecting configuration.
+
+[Specialized layers](../../lightstream/core/layers/base.py) declare `reference_type`, `from_reference(module, geometry)` and `to_reference()`. Preserve parameter identity, buffers, aliases, device, dtype and optimizer state. Optional callback pairs are `begin_image(plan)` and `end_image(plan)`, `begin_pass(plan, phase)` and `end_pass(plan, phase)`, and `begin_tile(context)` and `end_tile(context)`. The tile context snapshots input coordinates for delayed replay. An [additive reducer](../../lightstream/core/reducers/base.py) implements `compute_tile_statistics(*inputs, valid_mask=None)` and `compute_image_result(*statistics)` and exposes `forward(*inputs, mask=None)`.
+
+### External example without package edits
+
+The [complete private extension](../../docs/developer_guide/extensions.md) defines a sine call, a channel rule, an even-position sampler, a tile-aware replacement and a masked mean square outside Lightstream. Its first registration is sufficient to support a graph that applies sine at each location. This excerpt shows the isolation check within that recipe.
+
+```python
+import torch
+from lightstream.core.defaults import production_registry
+from lightstream.core.analytical_geometry.operators.pointwise.common import PointwiseGeometry
+
+registry = production_registry()
+registry.register_function(torch.sin, geometry=PointwiseGeometry())
+assert registry.resolve_function(torch.sin).geometry is not None
+assert production_registry().resolve_function(torch.sin) is None
+```
+
+Pass that same registry to `prepare_streaming`. The guide's full CUDA example evaluates a 38 × 46 input with 16-pixel tiles. The sampled grid is 19 × 23. Removing one row leaves 414 positions. Test the public (1, 3, 1, 1) result, input gradient and every named parameter gradient against a separate native copy. Strict warm preparation must reuse the matching plan and reject the revised provider. Disabling restores the original layer. [Private extension tests](../../tests/integration/test_private_extensions.py) add distinct image sizes and rollback controls. These expectations come from source and await CUDA verification.
+
+## CUDA owner selections and limitations
+
+All results in this section are pending on the integrated revision. Stephan first follows [CUDA preflight](../../MANUAL_CHECKS.md#3-cuda-engine-check) in the installed environment from the repository root. Stop on a missing device, missing backend, unsupported graph or allocation error. Record deselections and skips separately. The shared [gradient parser](../../examples/gradient_comparison.py) defaults to `auto`, which can select CPU. Use the explicit device in every comparison.
+
+```sh
+python -c "import torch, sys; print(torch.__version__, torch.version.cuda); sys.exit('STOP: CUDA unavailable') if not torch.cuda.is_available() else print(torch.cuda.get_device_name(0))"
+python -m pytest -ra -v -m cuda tests/integration/test_private_extensions.py
+python -m pytest -ra -m cuda --maxfail=3 tests/equivalence/test_tile_matrix.py
+```
+
+The first pytest command targets three external-graph replay cases and two installation rollback cases. The [FP64 matrix](../../tests/equivalence/test_tile_matrix.py) has 24 items and 30 tile comparisons across root convolution, residual and masked mean fixtures. The [comparison helper](../../tests/helpers/equivalence.py) holds weights, image, mask and output gradients fixed. It checks structure, dtype, finite values, input gradients and named parameter gradients at `atol=1e-11`, `rtol=1e-9`. Check the first excessive error against its local allowance. A seam shift, missing gradient or displaced contribution requires investigation even if a global sum agrees. Follow [bounded diagnosis](../../tests/README.md#fp64-verification) with the original seed and precision.
+
+### Gradient, timing and memory examples
+
+Stephan can run these examples individually after preflight on an appropriately sized CUDA host. Record the SHA, software, device, model mode, seed, image dimensions, tile width and cache mode for each result.
+
+```sh
+python -m examples.tiling.compare_analytical_cnn --device cuda --tile-size 128 --image-height 368 --image-width 368 --strict
+python -m examples.tiling.compare_analytical_resnet --arch 18 --device cuda --strict
+python examples/compare_grad_gem.py --device cuda --dtype float64 --tile-size 32 --input-size 320
+```
+
+- The [tiling commands](../../examples/tiling/README.md) compare independent untiled and tiled FP64 runs. Check grid dimensions, minimum tile, alignment, actual starts, shifted seams and replay count. On the CNN, expect the single convolution and the small network to report agreement. The CLI uses `atol=1e-11` and `rtol=1e-10`. Keep the script's own thresholds. On ResNet inspect layer4 with frozen batch normalization. Use `--trace-weight auto` on a separate diagnostic run if that convolution is implicated.
+- The [masked attention GeM comparison](../../examples/compare_grad_gem.py) prints tiled and independent outputs, loss diagnostics, named gradients and input saliency. Inspect missing gradients and the full numerical report even on a zero exit status. Forward and replay timers cover individual stages. CUDA peak allocated memory includes live tensors at the start of each interval. The [shared timing code](../../examples/gradient_comparison.py) synchronizes and resets the peak counter. Measure setup separately with a fresh cache and again with compatible geometry. Record wall time to a ready engine, tile counts and origins, forward and replay times, peak allocated MiB and processed image pixels per second. Repeat under the same seed, input, dtype, device and backend on a compatible earlier checkout. No speed or memory claim follows from the historical smoke tests.
+- [TestNet](../../lightstream/models/testnet/factories.py) classification uses an `nn.Tanh` gate outside the default registrations. The stock `examples/compare_grad_testnet.py` path needs a private leaf rule plus a stable fingerprint. The [saliency fixture](../../tests/models/test_saliency.py) scopes that change to its diagnostic model. Its raw gradient check and two later-stage discrepancy controls require a separate high-memory CUDA run. The cropped and ownership diagnostics remain open for investigation.
+- Neighborhood attention requires compatible backend geometry, dtype and memory. Keep the existing FP32 NATTEN discrepancy deferred. The optional [real-backend checks](../../MANUAL_CHECKS.md#4-real-natten-on-cuda), BF16, compiled execution, full-family model runs, delayed multi-image scenarios, Lightning prediction and distributed device checks each require their own owner evidence. No optional backend was exercised for this report.
+
+## Handoff
+
+For each pending check, attach the exact command, SHA, environment, counts, skip reasons and first relevant failure to the [tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). Route a registration or formula error to geometry, a stale warm hit to preparation, a misplaced seam or replay gradient to the engine, and an unresolved site target to documentation. Rerun the same narrow selection after correction and retain the original result. Sol records independent review, disposition and integration SHA in [#431](https://github.com/DIAGNijmegen/lightstream/issues/431). The [T49 decision](issues/T49.md) remains open for Stephan. Outstanding owner measurements can follow integration.
