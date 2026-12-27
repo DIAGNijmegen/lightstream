@@ -73,31 +73,11 @@ it with `channels`, `num_heads`, and the usual NAT kernel, dilation, QKV, scale,
 and dropout options, or pass an existing NATTEN attention module through the
 `attention` argument when converting an existing model.
 
-`NCHWNATBlock` composes these layers into a complete stage, with per-layer
-dilations and an optional NCHW downsampler. Its `blocks` and `downsample`
-module names mirror the reference NHWC `NATBlock`. Use
-`copy_nhwc_nat_block_to_nchw` to copy layer normalization, attention (including
-relative-position bias), MLP, and optional downsampling parameters in one call.
-
-Original NAT checkpoints retain their existing key names. `PointwiseConvMlp`
-accepts the original two-dimensional `mlp.fc1.weight` and `mlp.fc2.weight`
-tensors while loading and reshapes them automatically. For conversion outside
-a model load, use `convert_nhwc_nat_state_dict`; use
-`convert_nchw_nat_state_dict` for the inverse operation when an NHWC NAT model
-is the destination. The lower-level `linear_to_pointwise_conv` and
-`pointwise_conv_to_linear` helpers convert modules while preserving parameter
-values, bias presence, dtype, device, training mode, and `requires_grad` flags.
-
+`NCHWNATBlock` groups successive layers into a stage. Its `blocks` and `downsample` names match the corresponding NHWC model. When loading an original checkpoint, keep the keys and pass the weight dictionary to the model's `load_state_dict`. The pointwise MLP reshapes a two-dimensional `mlp.fc1.weight` or `mlp.fc2.weight` from `(out, in)` to `(out, in, 1, 1)`. Check the reported keys and shapes before using a checkpoint from a different variant.
 
 ## Validation
 
-For a separate owner-run gradient comparison, start in the repository root on a compatible CUDA host. Check the requested device before running the script. Its image width must exceed the tile width. The multi-tile example requires significantly more memory than the initial single-tile inference.
-
-```sh
-python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 'CUDA required')" && python examples/compare_grad_natformer.py --device cuda --variant nat_pico --weights random --dtype float64 --attention-backend flex --attention-compile eager --tile-size 2560 --input-size 3072
-```
-
-Pico and nano have no pretrained checkpoints. Mini, tiny, small and base can request hosted weights. Check the input gradient and every named parameter gradient as well as the features. Eager FP64 attention can materialize dense scores and exhaust memory. Check the model's minimum tile and the backend's dtype restrictions before changing sizes. A successful construction leaves multi-tile numerical equivalence open until the comparison runs.
+Pico and nano have no pretrained checkpoints. Mini, tiny, small and base can request hosted weights. For optional model parity, use the owner guide in the repository root (`MANUAL_CHECKS.md`, section 4). Start with the one guarded smoke case and compare image gradients, named parameter gradients and optimizer updates. Reserve real attention for compatible CUDA allocations.
 
 See [tile geometry](../tiling_systems.md) for boundary assumptions and [classifier heads](../tutorials/interfaces.md) for pooling a final feature map.
 
