@@ -141,7 +141,7 @@ Expect 3 passes and no skips. The wrapper should round-trip with the same parame
 python -m pytest -ra -v -m cpu_safe tests/engine/test_output_assembly_data.py tests/reducers/test_reducer_spatial_memory.py::test_prepared_masks_are_shared_by_equivalent_heads
 ```
 
-Expect nine passes. Eight cases use tensors and stand-ins. One case checks mask identity without calling a network. An odd 9 × 13 image should assign each of the 24 replay entries once. The last 2 × 3 head starts at (2, 3). A missing or repeated 23 points to the shifted edge. Equivalent grids should share one prepared mask. Different grids need separate masks. See [backward replay on CUDA](#backward-replay-on-cuda) for mean gradients. T39 covers the wider reducer matrix.
+Expect nine passes. Eight cases use tensors and stand-ins. One case checks mask identity without calling a network. An odd 9 × 13 image should assign each of the 24 replay entries once. The last 2 × 3 head starts at (2, 3). A missing or repeated 23 points to the shifted edge. Equivalent grids should share one prepared mask. Different grids need separate masks. See [backward replay on CUDA](#backward-replay-on-cuda) for mean gradients. The [reducer matrix](#reducer-parity-on-cuda) covers additional pooling and mask domains.
 
 ### Callback order and cleanup
 
@@ -366,6 +366,14 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency_lifecycle.py
 
 Expect five passes and fifteen CUDA cases deselected. Check the four crop bounds and the repeated registration cycle. Removing the saliency observer should preserve unrelated hooks. See [input gradient capture on CUDA](#input-gradient-capture-on-cuda) for gradient comparisons.
 
+### Reducer masks and shared gradients
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/reducers
+```
+
+Expect three passes with 187 GPU cases deselected. One checks mask reuse. Two use synthetic tensors to distinguish a disjoint crop from a misplaced input slot. See [reducer parity on CUDA](#reducer-parity-on-cuda) for independent gradient comparisons.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -375,7 +383,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 396 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 398 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -454,6 +462,16 @@ LIGHTSTREAM_RUN_GLOO=1 python -m pytest -ra -v -m cuda tests/modules/test_stream
 ```
 
 Expect a single pass. Both workers should report output shape (1, 2, 16, 16) and rank zero should publish once. Keep this selector outside the laptop checks.
+
+### Reducer parity on CUDA
+
+Run the section 3 preflight in the same CUDA allocation. Stop if preflight fails. The suite uses a local attention stand-in and needs no optional attention package.
+
+```sh
+python -m pytest -ra -v -m cuda tests/reducers
+```
+
+By static count expect 187 selected and three deselected. Two BF16 cases can skip on unsupported hardware. Report the skip reasons. To isolate masked replay, append `/test_masked_replay.py` to the directory in this command (43 cases). Compare all public heads, the input gradient and every named parameter gradient. Watch for NaNs on an empty mask, a reordered six-input payload feeding one prediction or a branch losing its share of a shared weight gradient on shifted edges.
 
 ### Input gradient capture on CUDA
 

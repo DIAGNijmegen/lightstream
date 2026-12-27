@@ -9,7 +9,10 @@ import torch.nn as nn
 
 from lightstream.core.reducers import MSEReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN
+from tests.reducers._streaming import stream_head
+
+
+pytestmark = pytest.mark.cuda
 
 
 def _reference(x, mask, use_softmax):
@@ -173,11 +176,7 @@ def test_scnn_shifted_tiles_forward_and_backward(use_softmax):
     streamed_model = copy.deepcopy(reference)
     ref_x = x.clone().requires_grad_()
     torch.autograd.backward(reference(ref_x), upstream)
-    streamed = StreamingCNN(
-        streamed_model, tile_shape=(1, 3, 4, 4), deterministic=True,
-        saliency=False, copy_to_gpu=False, statistics_on_cpu=False,
-        normalize_on_gpu=False,
-    )
+    streamed = stream_head(streamed_model, batch=1)
     stream_x = x.clone().requires_grad_()
     torch.testing.assert_close(streamed(stream_x), reference(x), rtol=1e-10, atol=1e-12)
     streamed.backward(stream_x, upstream)

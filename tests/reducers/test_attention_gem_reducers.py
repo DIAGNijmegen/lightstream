@@ -10,7 +10,10 @@ import torch.nn as nn
 
 
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN
+from tests.reducers._streaming import stream_head
+
+
+pytestmark = pytest.mark.cuda
 
 
 class _IndependentAttentionGeMHead(nn.Module):
@@ -60,11 +63,7 @@ def test_attention_gem_streamed_stopgrad_matches_full_model(stopgrad):
     full_features = features.clone().requires_grad_()
     torch.autograd.backward(reference(full_features), upstream)
 
-    streamed = StreamingCNN(
-        streamed_model, tile_shape=(1, 3, 4, 4), deterministic=True,
-        saliency=False, copy_to_gpu=False, statistics_on_cpu=False,
-        normalize_on_gpu=False,
-    )
+    streamed = stream_head(streamed_model, batch=1)
     streamed_features = features.clone().requires_grad_()
     torch.testing.assert_close(streamed(streamed_features), reference(features))
     streamed.backward(streamed_features, upstream)
@@ -216,8 +215,9 @@ def _stream_fused(reducer, inputs, mask):
     return streaming.finish_stream()
 
 
-@pytest.mark.parametrize("mask", [None, torch.tensor([[True, False, True, True], [True, True, False, True], [False, True, True, True]])])
+@pytest.mark.parametrize("mask", [None, [[True, False, True, True], [True, True, False, True], [False, True, True, True]]])
 def test_attention_gem_uniform_mix_matches_direct_formula_masked_and_unmasked(mask):
+    mask = None if mask is None else torch.tensor(mask)
     torch.manual_seed(201)
     x = torch.rand(2, 3, 3, 4, dtype=torch.float64) + 0.1
     logits = torch.randn(2, 1, 3, 4, dtype=torch.float64)
@@ -229,8 +229,9 @@ def test_attention_gem_uniform_mix_matches_direct_formula_masked_and_unmasked(ma
     assert torch.allclose(_stream_attention(reducer, x, logits, mask), expected, atol=1e-8, rtol=1e-8)
 
 
-@pytest.mark.parametrize("mask", [None, torch.tensor([[True, False, True, True], [True, True, False, True], [False, True, True, True]])])
+@pytest.mark.parametrize("mask", [None, [[True, False, True, True], [True, True, False, True], [False, True, True, True]]])
 def test_fused_attention_gem_uniform_mix_matches_direct_formula_after_branch_fusion_masked_and_unmasked(mask):
+    mask = None if mask is None else torch.tensor(mask)
     torch.manual_seed(203)
     y1 = torch.rand(2, 3, 3, 4, dtype=torch.float64) + 0.1
     y2 = torch.rand(2, 3, 3, 4, dtype=torch.float64) + 0.1
@@ -263,9 +264,10 @@ def test_fused_attention_gem_uniform_mix_matches_direct_formula_after_branch_fus
     assert torch.allclose(_stream_fused(reducer, (y1, y2, y3, *logits), mask), expected, atol=1e-8, rtol=1e-8)
 
 
-@pytest.mark.parametrize("mask", [None, torch.tensor([[True, True, False, True], [False, True, True, True], [True, False, True, True]])])
+@pytest.mark.parametrize("mask", [None, [[True, True, False, True], [False, True, True, True], [True, False, True, True]]])
 @pytest.mark.parametrize("stopgrad", [False, True])
 def test_attention_gem_streaming_backward_replay_matches_nonstreaming_value_and_logits(mask, stopgrad):
+    mask = None if mask is None else torch.tensor(mask)
     torch.manual_seed(205)
     x = (torch.rand(2, 3, 3, 4, dtype=torch.float64) + 0.1).requires_grad_(True)
     logits = torch.randn(2, 1, 3, 4, dtype=torch.float64, requires_grad=True)
@@ -296,8 +298,9 @@ def test_attention_gem_streaming_backward_replay_matches_nonstreaming_value_and_
         assert torch.allclose(replay_logits.grad, expected_logits_grad, atol=1e-9, rtol=1e-8)
 
 
-@pytest.mark.parametrize("mask", [None, torch.tensor([[True, True, False, True], [False, True, True, True], [True, False, True, True]])])
+@pytest.mark.parametrize("mask", [None, [[True, True, False, True], [False, True, True, True], [True, False, True, True]]])
 def test_fused_attention_gem_streaming_backward_replay_matches_nonstreaming_values_and_logits(mask):
+    mask = None if mask is None else torch.tensor(mask)
     torch.manual_seed(207)
     value_weights = (0.2, 0.5, 0.3)
     attention_weights = (0.25, 0.35, 0.4)

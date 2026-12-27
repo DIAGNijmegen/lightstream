@@ -78,10 +78,12 @@ T33 adds `tests/engine/test_replay_lifecycle.py` for gradient structure, replay 
 
 T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile boundaries and cleanup after interruption. Existing assertions remain in place.
 
+T39 adds `tests/reducers` for fully masked payloads and reducer gradient accumulation across domains. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
-- Four `ValueLogitsHeadNet` cases in `tests/engine/test_engine_reducer_integration.py` refer to undefined `ValueLogitsReducer`: masked odd-border forward, positional-input backward, shape mismatch, and input-order mismatch. T39 owns restoring these multi-input guarantees.
+- Four `ValueLogitsHeadNet` cases in `tests/engine/test_engine_reducer_integration.py` refer to undefined `ValueLogitsReducer`: masked odd-border forward, positional-input backward, shape mismatch, and input-order mismatch. #419 replaces the first two guarantees in `tests/reducers/test_masked_replay.py::test_positional_attention_replay` using an independent masked softmax formula and both producer gradients. The two rejection paths now have distinct cases in `tests/reducers/test_reducer_assembly.py::test_invalid_positional_payloads`. T38 retains the adjacent engine integration scope and T41 reconciles the historical entries.
 - `test_backward_streaming_module_predicate_includes_existing_and_layer_norm_types` imports absent `_is_backward_streaming_module`. T40 owns replacing this private predicate check with observable lifecycle and layer behavior.
 - `test_nat_mapping_strict_gradients_and_optimizer_deltas` imports absent `_parameter_comparison`. T41 owns restoring example diagnostic and optimizer-delta coverage.
 

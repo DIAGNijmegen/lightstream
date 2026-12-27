@@ -8,6 +8,9 @@ from lightstream.core.reducers import (
 from lightstream.core.reducers.adapter import ReducerAdapter
 
 
+pytestmark = pytest.mark.cuda
+
+
 def _shifted_softmax_reference(x, tau, mask=None):
     q = torch.sigmoid(x) / tau
     valid = None if mask is None else mask.to(device=x.device, dtype=torch.bool)
@@ -529,7 +532,7 @@ def test_temperature_conversion_preserves_exact_raw_and_effective_values(
     dtype, learnable
 ):
     """Reproduce conversion followed by the final model dtype/device move."""
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda")
     offline = SigmoidAttentionPoolingReducer(
         tau_init=0.37,
         learnable_temperature=learnable,

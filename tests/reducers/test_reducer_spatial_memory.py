@@ -1,21 +1,23 @@
 """Regression checks for tile ownership without full-slide coverage storage."""
 
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from types import SimpleNamespace
 
 import torch
 import pytest
 from torch import nn
 
+from lightstream.core.engine.assembly import ModelOutputsMixin
+from lightstream.core.engine.tiled_forward_state import TiledForwardState
 from lightstream.core.reducers import MeanReducer, SumReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.scnn.utils import Box
 from lightstream.core.layers.streamingneighborhoodattention import StreamingNeighborhoodAttention2D
 
 
+@pytest.mark.cuda
 def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
     reducer = ReducerAdapter(MeanReducer())
-    reducer.start_stream(7, 9, 1, 1, torch.device("cpu"), torch.float64)
+    reducer.start_stream(7, 9, 1, 1, torch.device("cuda"), torch.float64)
     boxes = [(0, 4, 0, 5), (0, 4, 3, 9), (2, 7, 0, 5), (2, 7, 3, 9)]
     tissue = torch.arange(63).reshape(7, 9) % 4 != 0
     dense_seen = torch.zeros((7, 9), dtype=torch.bool)
@@ -24,7 +26,7 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
         expected = ~dense_seen[y0:y1, x0:x1] & tissue[y0:y1, x0:x1]
         actual = reducer._claim_region(
             (y0, y1, x0, x1), tissue[y0:y1, x0:x1],
-            reducer.state.forward_claimed_boxes, torch.device("cpu"),
+            reducer.state.forward_claimed_boxes, tissue.device,
         )
         assert torch.equal(actual, expected)
         dense_seen[y0:y1, x0:x1] = True
@@ -42,10 +44,9 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
 
 @pytest.mark.cpu_safe
 def test_prepared_masks_are_shared_by_equivalent_heads():
-    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn = ModelOutputsMixin()
     scnn._forward_state = TiledForwardState()
-    torch.nn.Module.__init__(scnn)
-    first, second = ReducerAdapter(MeanReducer(mask_resize=True)), ReducerAdapter(MeanReducer(mask_resize=True))
+    first, second = (SimpleNamespace(mask_resize=True, mask_resize_mode="nearest") for _ in range(2))
     scnn._forward_state.reducer_head_map = {0: first, 1: second}
     scnn._forward_state.output_heights = [5, 5]
     scnn._forward_state.output_widths = [7, 7]
@@ -59,6 +60,7 @@ def test_prepared_masks_are_shared_by_equivalent_heads():
     assert len(scnn._forward_state.prepared_reducer_domain_masks) == 1
 
 
+@pytest.mark.cuda
 def test_tile_reduction_saves_boolean_mask_for_float64_backward():
     value = torch.arange(12, dtype=torch.float64).reshape(1, 1, 3, 4).requires_grad_()
     valid = torch.tensor([[True, False, True, True], [False, True, True, False], [True, True, False, True]])
@@ -76,6 +78,7 @@ def test_tile_reduction_saves_boolean_mask_for_float64_backward():
     torch.testing.assert_close(value.grad, valid[None, None].to(torch.float64))
 
 
+@pytest.mark.cuda
 def test_attention_replay_combines_input_and_parameter_gradients():
     class PointwiseAttention(nn.Module):
         def __init__(self):
