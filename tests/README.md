@@ -150,6 +150,8 @@ The second command needs room for a 3520 × 3520 FP64 TestNet image with 960-pix
 
 For the ordinary layer selection expect 64 CUDA cases by source count. The [shifted residual comparison](layers/test_streamingmerge.py) keeps the native FP32 gradient check and a separate FP64 reference. Both need CUDA. See the [owner guide](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for the focused command and what to record. The pointwise guard uses metadata alone.
 
+The [three CUDA gradient cases](../MANUAL_CHECKS.md#specialized-layers-on-cuda) separate output ownership from local differentiation. The 1 × 1 projection has a direct matrix transpose control. The mean-pooling control uses the same fixed divisor in two storage layouts. A passing forward comparison alone leaves the gradient contract open.
+
 Use the [specialized layer selections](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for BF16, compiled execution and attention. Keep precision and compilation results separate. The [engine guide](../MANUAL_CHECKS.md#3-cuda-engine-check) lists shifted tiles, architecture parity, reducers, replay and shared gradients.
 
 ### Optional CUDA attention

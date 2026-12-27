@@ -1,8 +1,8 @@
 # Integrated refactor evidence
 
-**Revision history.** [The T46C handoff](https://github.com/DIAGNijmegen/lightstream/tree/806f7fd4f5b677d9523ae9677568acd62c9bbc8d) preceded the owner’s CUDA layer report. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) records the current integrated revision after review. [T49](issues/T49.md) belongs to Stephan.
+**Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
 
-**Layer verification reopened.** Stephan reported 16 CUDA failures after the first handoff. The focused planner checks passed on their own historical revisions. See [the layer follow-up](#owner-cuda-layer-report-after-t46c) for the device issues and the unresolved residual. Historical CUDA smoke checks cover only their listed cases and revisions.
+**Three CUDA checks remain open.** Stephan’s rerun cleared 14 of the 15 layer controls. One normalization parameter gradient and both residual input comparisons still fail. The [follow-up](#shifted-gradient-follow-up-after-t40r) separates those observations from proposed checks. The focused planner passes and earlier CUDA smoke findings stay pinned to their historical selections.
 
 ## Evidence by environment
 
@@ -51,7 +51,22 @@ On [the T46C checkout](https://github.com/DIAGNijmegen/lightstream/tree/806f7fd4
 | One nearest resize failure | Supply a stride-two projection before doubling. Keep rejecting a fractional grid. |
 | One attention residual mismatch | Input gradient disagreed at 288 of 912 positions, maximum absolute difference 0.3397355 at (0, 2, 11, 12). Scale parity was never reached. Keep the FP32 tolerances intact. Compare the independent FP64 padded windows before attributing any difference to rounding. |
 
-See the [owner layer rerun](../../MANUAL_CHECKS.md#specialized-layers-on-cuda). Forward, input and scale comparisons on both tile shapes need owner results on the corrected source. [Stephan’s browser receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8123293094) confirms both operand definitions rendered on the earlier revision. It leaves the separate strict build exit status open.
+### Shifted gradient follow-up after T40R
+
+Stephan’s [Slurm rerun](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8125533653) targeted [#486 at `be691f12d8`](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03). The console and saved logs show the new cases. They omit the Git SHA and hardware version lines. Treat the revision as the target until a matching checkout receipt arrives. Linux, Python 3.12.3, pytest 9.1.1.
+
+| Selection | Owner result | Interpretation |
+| --- | --- | --- |
+| T40R layer controls | 14 passed, 1 failed, 1 deselected in 5.31 s | The four branches, three shared convolution controls, two ordinary normalization cases, all three layer-scale checks, attention cache replay and nearest doubling passed. The one failure is the scale parameter in the shifted channel normalization case. |
+| FP32 residual and FP64 reference | 2 failed, 7 deselected in 1.61 s | FP32 input parity still failed at 288 of 912 positions. The FP64 output passed for 11 × 13. Its input derivative failed at 912 of 912 positions with peak absolute error 0.50283 at (0, 2, 2, 7). The assertion prevented the scale and second-grid comparisons. |
+
+The normalization replay preserved zero gradients outside tile ownership. Its hand sums matched the replayed scale and bias before the full-image scale comparison failed. Those sums reuse the replay upstream and normalization formula. To separate projection from normalization, contract the 1 × 1 weight with the original output gradient in FP64, then differentiate the native normalization for each upstream. The previous failure message omitted its numerical size.
+
+At (0, 2, 11, 12), the owner measured input gradients of 0.775941 tiled and 1.115677 native with identity contribution 0.729280. The independent fixed-divisor calculation gave 0.502654. Even the native baseline differs from the computed value. The next control differentiates the average pool outside the engine with two storage layouts. A discrepancy there isolates an untiled pooling issue. Agreement directs investigation to the full residual and tile replay. The maximum absolute error is far above the original limits.
+
+Keep input, parameter, scale and border checks open until the [focused CUDA comparisons](../../MANUAL_CHECKS.md#specialized-layers-on-cuda) establish parity. The cache warnings concern pytest's result directory. Save the two log files and the first numerical discrepancy separately.
+
+[Stephan’s browser receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8123293094) confirms both operand definitions rendered on the earlier revision. It leaves the separate strict build exit status open.
 
 ### Inventory and pending checks
 

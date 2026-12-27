@@ -497,13 +497,20 @@ python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/
 
 By static inspection expect 64 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
 
-On CUDA, isolate the two attention residual checks when investigating a shifted crop. The average-pooling stand-in has a fixed divisor of 49 and needs no optional backend.
+On an allocated CUDA device after section 3 preflight, run the three remaining gradient cases together. The attention fixture uses an ordinary fixed 7 × 7 average and no optional backend. This invocation disables pytest's local result cache for read-only checkouts.
 
-```sh
-python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streamingmerge.py -k attention_residual
+```bash
+git rev-parse HEAD
+python -c "import sys, torch; sys.exit('STOP: CUDA unavailable') if not torch.cuda.is_available() else print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))" || exit 1
+python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streaminglayernorm.py::test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients tests/layers/test_streamingmerge.py -k 'attention_residual or scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients' --tb=long -p no:cacheprovider
 ```
 
-Expect two passes. The original FP32 input and scale comparisons keep their thresholds. The separate FP64 window calculation checks both replay shapes. A missing halo contribution can change the input gradient even when the stitched image matches. Report the first failing assertion, tile shape and maximum-error index. If the run stops at input parity, scale parity is still unverified. For replay controls, check that cache installation is refused between forward and backward. Nearest doubling needs a stride divisible by two on both axes.
+Expect three passes on a working stack. Keep the full failure text if any comparison fails. The FP32 checks retain the original limits. The independent FP64 calculation visits both shifted tile shapes before reporting numerical differences.
+
+- For attention, compare the direct pool gradient in channels-last storage and contiguous NCHW storage with the window sum. If both agree, isolate ownership and replay. If either fails outside the engine, keep the full-image gradient as disputed evidence and record the precise torch and CUDA versions.
+- For normalization, compare the gradient entering normalization from the full and replayed pointwise projections with the direct FP64 contraction. A difference before scale reduction is an upstream problem. A discrepancy with the same upstream calls for inspecting the saved inputs, the normalization derivative and the order of addition.
+
+Cache installation must fail when an image is pending. Nearest doubling needs an input stride divisible by two on both axes.
 
 ```sh
 python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/layers
