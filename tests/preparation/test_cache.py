@@ -83,8 +83,45 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity():
         decode_analytical_cache(cache, changed, bind_calls(changed), (8, 10), 3)
 
 
+def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
+    """Inspect an indexed fusion weight before copying the oracle and live model."""
+    from copy import deepcopy
+
+    from lightstream.core.analytical_geometry import trace_geometry
+    from lightstream.core.analytical_geometry.binding import bind_calls
+    from lightstream.core.analytical_geometry.forward import plan_resolved_trace
+    from lightstream.core.analytical_geometry.tracer import trace_calls
+    from lightstream.core.defaults import default_registry
+
+    model = _BufferedScale()
+    sentinel = model._tensor_constant0
+    weights = model.fusion_weights
+    original_names = set(vars(model))
+    inspection = trace_geometry(model)
+    (target,) = (node.target for node in inspection.graph.graph.nodes if node.op == "get_attr")
+    assert getattr(inspection.graph, target).shape == ()
+    assert not hasattr(model, target)
+    assert set(vars(model)) == original_names
+    assert model._tensor_constant0 is sentinel and model.fusion_weights is weights
+    assert inspection.graph.get_submodule("identity") is model.identity
+
+    # Match the CUDA gate oracle: the live copy exists before the cache is
+    # encoded from a separate copy of the same inspected model.
+    original = deepcopy(model)
+    live = deepcopy(original)
+    cold = trace_calls(deepcopy(original), default_registry())
+    _, calls = plan_resolved_trace(cold, (8, 10), 3)
+    cache = encode_analytical_cache(cold, calls, (8, 10), 3)
+    fresh = trace_calls(live, default_registry())
+    bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
+    assert bound.output_sizes((11, 13)) == ((11, 13),)
+    assert fresh.graph.get_submodule("identity") is live.identity
+    assert all(not hasattr(candidate, target) for candidate in (model, original, live))
+
+
 def test_failed_symbolic_trace_releases_only_fx_constants():
     """Release lifted tensors even when forward aborts before graph construction."""
+    from lightstream.core.analytical_geometry import trace_geometry
     from lightstream.core.analytical_geometry.tracer import trace_calls
     from lightstream.core.defaults import default_registry
 
@@ -93,6 +130,11 @@ def test_failed_symbolic_trace_releases_only_fx_constants():
     sentinel = model._tensor_constant0
     original_names = set(vars(model))
     model.fail = True
+    with pytest.raises(RuntimeError, match="failure after lifting a constant"):
+        trace_geometry(model)
+    assert set(vars(model)) == original_names
+    assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
+
     with pytest.raises(RuntimeError, match="failure after lifting a constant"):
         trace_calls(model, default_registry())
     assert set(vars(model)) == original_names

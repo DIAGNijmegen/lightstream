@@ -50,13 +50,11 @@ class ResolvedTrace:
     head_groups: tuple
 
 
-class _RegistryTracer(Tracer):
-    """Honor registered leaf rules while expanding registered composites."""
+class _ConstantCleanupTracer(Tracer):
+    """Give each capture its own FX constant names without copying live layers."""
 
-    def __init__(self, registry):
+    def __init__(self):
         super().__init__()
-        self.registry = registry
-        self.leaf_rules = defaultdict(deque)
         self._fresh_attributes = []
 
     def get_fresh_qualname(self, prefix):
@@ -75,6 +73,15 @@ class _RegistryTracer(Tracer):
             for name in self._fresh_attributes:
                 if hasattr(model, name):
                     delattr(model, name)
+
+
+class _RegistryTracer(_ConstantCleanupTracer):
+    """Honor registered leaf rules while expanding registered composites."""
+
+    def __init__(self, registry):
+        super().__init__()
+        self.registry = registry
+        self.leaf_rules = defaultdict(deque)
 
     def is_leaf_module(self, module, module_qualified_name):
         rule = self.registry.resolve_module(module)
