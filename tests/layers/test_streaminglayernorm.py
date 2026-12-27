@@ -544,6 +544,43 @@ def test_scnn_channel_layer_norm_elementwise_affine_false_forward_backward_parit
     _assert_channel_norm_scnn_parity(elementwise_affine=False)
 
 
+@pytest.fixture
+def _shifted_norm_ieee_fp32(monkeypatch):
+    """Use IEEE FP32 for the full and tiled 1x1 gradient paths in this case."""
+    # cuDNN can choose different input-gradient kernels for a full image and
+    # a shifted tile. Control both backends without altering the test's dtype.
+    convolution = getattr(torch.backends.cudnn, "conv", None)
+    with monkeypatch.context() as policy:
+        if hasattr(convolution, "fp32_precision"):
+            policy.setattr(convolution, "fp32_precision", "ieee")
+            policy.setattr(torch.backends.cuda.matmul, "fp32_precision", "ieee")
+            yield
+        else:
+            # torch 2.0+ also distinguishes high from medium. Saving only the
+            # old matmul TF32 boolean would lose that distinction on restore.
+            precision = torch.get_float32_matmul_precision()
+            policy.setattr(torch.backends.cudnn, "allow_tf32", False)
+            try:
+                torch.set_float32_matmul_precision("highest")
+                yield
+            finally:
+                torch.set_float32_matmul_precision(precision)
+
+
+def _shifted_norm_precision():
+    """Report the active controls using the API family selected by the fixture."""
+    convolution = getattr(torch.backends.cudnn, "conv", None)
+    if hasattr(convolution, "fp32_precision"):
+        return (
+            f"cuDNN conv FP32={convolution.fp32_precision}, "
+            f"matmul FP32={torch.backends.cuda.matmul.fp32_precision}"
+        )
+    return (
+        f"cuDNN TF32 allowed={torch.backends.cudnn.allow_tf32}, "
+        f"matmul TF32 allowed={torch.backends.cuda.matmul.allow_tf32}"
+    )
+
+
 def _shifted_norm_diagnostics(reference, image, upstream, native_grad, replay_grad, actual):
     """Separate pointwise transport, normalization and summation on the failing fixture."""
     # The Jacobian of the following 1x1 convolution is W at every pixel.
@@ -568,8 +605,7 @@ def _shifted_norm_diagnostics(reference, image, upstream, native_grad, replay_gr
     allowance = 1e-5 + 1e-4 * norm.weight.grad.abs()
     channel = int((discrepancy / allowance).argmax())
     lines = [
-        f"cuDNN TF32 allowed={torch.backends.cudnn.allow_tf32}, "
-        f"matmul TF32 allowed={torch.backends.cuda.matmul.allow_tf32}",
+        _shifted_norm_precision(),
         f"worst normalized scale error on channel {channel}: "
         f"abs={discrepancy[channel].item():.9g}, allowed={allowance[channel].item():.9g}",
         f"scale gradients by channel: native={norm.weight.grad.tolist()}, "
@@ -589,6 +625,7 @@ def _shifted_norm_diagnostics(reference, image, upstream, native_grad, replay_gr
 
 
 @pytest.mark.cuda
+@pytest.mark.usefixtures("_shifted_norm_ieee_fp32")
 def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     """Pointwise replay gives non-owned overlap positions zero upstream gradient."""
     torch.manual_seed(303)

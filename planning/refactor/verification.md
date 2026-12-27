@@ -2,7 +2,7 @@
 
 **Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
 
-**Three CUDA checks remain open.** Stephan’s rerun cleared 14 of the 15 layer controls. One normalization parameter gradient and both residual input comparisons still fail. The [follow-up](#shifted-gradient-follow-up-after-t40r) separates those observations from proposed checks. The focused planner passes and earlier CUDA smoke findings stay pinned to their historical selections.
+**Three CUDA checks remain open.** The owner’s [T40S results](#cuda-gradient-controls-at-t40s) locate a storage-dependent pool derivative and an upstream projection discrepancy. The revised fixtures await an owner run. Earlier selections remain pinned below.
 
 ## Evidence by environment
 
@@ -64,7 +64,16 @@ The normalization replay preserved zero gradients outside tile ownership. Its ha
 
 At (0, 2, 11, 12), the owner measured input gradients of 0.775941 tiled and 1.115677 native with identity contribution 0.729280. The independent fixed-divisor calculation gave 0.502654. Even the native baseline differs from the computed value. The next control differentiates the average pool outside the engine with two storage layouts. A discrepancy there isolates an untiled pooling issue. Agreement directs investigation to the full residual and tile replay. The maximum absolute error is far above the original limits.
 
-Keep input, parameter, scale and border checks open until the [focused CUDA comparisons](../../MANUAL_CHECKS.md#specialized-layers-on-cuda) establish parity. The cache warnings concern pytest's result directory. Save the two log files and the first numerical discrepancy separately.
+The [focused CUDA comparisons](../../MANUAL_CHECKS.md#specialized-layers-on-cuda) cover the outstanding gradients. Pytest cache warnings concern the result directory.
+
+### CUDA gradient controls at T40S
+
+Stephan confirmed [68b139d](https://github.com/DIAGNijmegen/lightstream/tree/68b139d384ee6d2a75cc4f9d4c63945ee68c6c8d) on Slurm with PyTorch `2.13.0a0+9186a08b2c.nv26.07` and CUDA 13.3. All three cases failed.
+
+- Pooling backward outside the engine disagreed with the padded-window sum for every channels-last input element in FP32 and FP64. Contiguous NCHW matched in both precisions. Both FP64 grids passed output and scale comparisons and failed 912 of 912 input entries with the same maximum absolute error of 0.50283 as the isolated channels-last control. T40T uses contiguous storage only inside the stand-in pool. The original FP32 parity check now also requires each input gradient to match the explicit derivative.
+- The full pointwise upstream differed from the direct FP64 product by at most 8.18e-8. Replay differed by 5.84e-4. Native normalization with replay upstream reproduced the streamed scale gradient. Scale, bias and input failed against the full image. Both TF32 flags were enabled. The flags permit reduced precision and do not identify the selected kernel. T40T requests IEEE FP32 on both paths to test this explanation.
+
+The original tolerances apply. The corrected fixtures, wider layer selection and optional backends remain owner-run and unverified.
 
 [Stephan’s browser receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8123293094) confirms both operand definitions rendered on the earlier revision. It leaves the separate strict build exit status open.
 
