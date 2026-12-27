@@ -629,7 +629,7 @@ def _parity_registry():
 @pytest.mark.cpu_safe
 def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
     """Hand-check a shifted crop and both residue grids using metadata alone."""
-    def forbidden(*args, **kwargs):
+    def forbidden(self, input):
         pytest.fail("symbolic geometry must never execute attention")
 
     monkeypatch.setattr(NeighborhoodAttention2D, "forward", forbidden)
