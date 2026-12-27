@@ -1,5 +1,61 @@
 # StreamingConstructor
 
+Use `lightstream.core.constructor.StreamingConstructor` when an existing application already supplies a model, initialization callbacks and a dictionary of tile data. The [preparation factory](preparation.md) also accepts a zero-argument model factory and a managed disk path. Both public paths use the same analytical setup.
+
+## Reuse a plan with another model
+
+The first preparation generates a dictionary. The constructor below validates that dictionary against a separate native copy. Both graphs receive RGB values already expressed in model units. CUDA is required before either module is created.
+
+```python
+import copy
+
+import torch
+from torch import nn
+
+from lightstream import prepare_streaming
+from lightstream.core.constructor import StreamingConstructor
+
+
+if not torch.cuda.is_available():
+    raise SystemExit("CUDA is required")
+
+with torch.device("cuda"):
+    native = nn.Sequential(nn.Conv2d(3, 5, 1), nn.ReLU()).double().eval()
+
+options = dict(
+    tile_size=16, verbose=False, statistics_on_cpu=False,
+    normalize_on_gpu=False, copy_to_gpu=False,
+)
+first = prepare_streaming(copy.deepcopy(native), **options)
+cache = first.get_tile_cache()
+first.disable()
+
+constructor = StreamingConstructor(
+    copy.deepcopy(native), tile_cache=cache, cache_only=True, **options
+)
+engine = constructor.prepare_streaming_model()
+image = torch.randn(1, 3, 35, 41, device="cuda", dtype=torch.float64)
+with torch.inference_mode():
+    torch.testing.assert_close(engine(image), native(image), rtol=1e-9, atol=1e-11)
+```
+
+A one-pixel kernel preserves the complete 35 × 41 grid. The two paths apply the same weights. The first object contributes only the validated plan. A strict cache error points to a changed graph, registry entry, mode or tile configuration. To regenerate, prepare a native model in ordinary mode and take a new copy with `get_tile_cache()`.
+
+## Choose input units and placement
+
+- The default normalization expects RGB in the range 0–255. It divides by 255, subtracts each channel's mean and divides by its standard deviation. Set `normalize_on_gpu=False` for preprocessed floating-point inputs on the model's scale.
+- Set `copy_to_gpu=True` to move the whole image to the model device before slicing. False moves one tile at a time. Both paths use the model's device for execution. The caller chooses placement before setup.
+- A cold plan runs `before_streaming_init_callbacks` on the native module. Preparation restores the entry state, revalidates the graph, runs `after_streaming_init_callbacks`, then validates it again. A compatible hit skips both callback lists. Follow the [cache rules](preparation.md#constructor-settings-and-callbacks) for custom leaves and permanent changes.
+
+Keep initialization callbacks separate from [per-tile callbacks](../architecture/index.md#callback-order-and-cleanup). If installation specializes an opaque root, the streamable root can differ from the input object. Use the returned [engine](scnn.md) to switch bindings between images.
+
+## Constructor reference
+
 ::: lightstream.core.constructor.StreamingConstructor
     options:
-      docstring_section_style: table
+        heading_level: 3
+        show_root_heading: true
+        show_root_full_path: false
+        show_source: false
+        show_signature_annotations: true
+        members: ["__init__","prepare_streaming_model"]

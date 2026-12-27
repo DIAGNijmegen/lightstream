@@ -1,0 +1,34 @@
+# API reference
+
+Choose the public entry point by what you have. If you're new to the package, follow [one image from native features to gradients](../architecture/index.md#trace-one-image) before selecting constructor options.
+
+| Task | Import from | Reference |
+| --- | --- | --- |
+| Prepare a model or a zero-argument factory | `lightstream` | [prepare_streaming](../modules/preparation.md#public-api) |
+| Supply existing constructor settings | `lightstream.core.constructor` | [StreamingConstructor](../modules/constructor.md) |
+| Choose a supported backbone or segmentation recipe | `lightstream.models` | [Model factories](models.md) |
+| Stream an image, replay gradients, inspect geometry or release a pending traversal | `lightstream.core.engine` | [StreamingEngine](../modules/scnn.md#engine-methods) |
+| Reuse the same spatial weighting in PyTorch and tiled inference | `lightstream.core.reducers` | [Global reducers](../modules/reducers.md) |
+| Bind a private activation, geometry provider or size formula | `lightstream.core.defaults` and `lightstream.core.registry` | [Operator contracts](geometry.md) |
+| Specialize a layer or observe a tile | `lightstream.core.layers` and `lightstream.core.engine.lifecycle` | [Layer and callback contracts](layers.md) |
+| Defer setup to Lightning or train a classification head | `lightstream.pl` | [Adapter](../modules/preparation.md#lightning-adapter) and [classifier](../modules/classification.md) |
+
+## Import compatibility
+
+The examples use the public packages. Generated entries use each symbol's definition module, which also gives an importable path for static reference tools.
+
+| Symbol | Equivalent imports |
+| --- | --- |
+| `prepare_streaming` | `lightstream` and `lightstream.streaming` |
+| `StreamingEngine` | `lightstream.core.engine`, `lightstream.core.engine.streaming_engine`, `lightstream.core.scnn` and `lightstream.core.scnn.scnn` |
+| `StreamingCNN` | Historical name in `lightstream.core.scnn.scnn` for `StreamingEngine` |
+| `LightningStreamingModule` | `lightstream`, `lightstream.pl` and `lightstream.pl.module` |
+| `StreamingClassifier` | `lightstream`, `lightstream.pl` and `lightstream.pl.classification` |
+
+The package resolves these names lazily. Requesting the PyTorch factory alone does not require the Lightning adapter. Named model factories resolve through the matching family package. The [checkpoint migration notes](../modules/reducers.md#migration-and-checkpoints) cover older reducer names and state.
+
+## Where to go next
+
+- For a model that fails FX tracing, identify the call target in the [preparation diagnostics](../modules/preparation.md#diagnose-a-preparation-error), then follow the [private registry recipe](../developer_guide/extensions.md).
+- For a shape mismatch at a seam, start with the [input alignment and output stride](../modules/scnn.md#input-alignment-is-not-output-stride) and the [tile walkthrough](../concepts/cnn_walkthrough.md).
+- For a delayed backward or an error in a tile callback, follow the [cleanup order](../architecture/index.md#callback-order-and-cleanup).
