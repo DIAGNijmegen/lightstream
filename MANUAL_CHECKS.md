@@ -123,7 +123,15 @@ From the same checkout, check the last row and column of a shifted grid and the 
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
 ```
 
-Expect 11 passes across the two files. Four cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+Expect 12 passes across the two files. Five cover planning. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients.
+
+For the T35 image-binding regression first run the focused selection below. It uses shape metadata and rejects any attention execution.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop
+```
+
+Expect six passes. A rejected step keyword blocks image traversal before the first tile. Verify that row and column steps stay distinct and the shifted attention crop reaches (9, 10).
 
 Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
 
@@ -435,7 +443,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 489 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes one optional model variants file with eager NATTEN imports. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 490 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes one optional model variants file with eager NATTEN imports. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
