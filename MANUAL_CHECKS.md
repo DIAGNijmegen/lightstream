@@ -677,6 +677,10 @@ python signal_example.py
 
 Expect strict cache reuse and a (1, 4, 67, 83) output, a completed optimizer step and FP64 parity on the masked custom head. Watch for a changed parameter name, lost gradient or a cache hit with the wrong provider.
 
+### Follow the engine lifecycle
+
+After the strict site build in section 5, use the [execution diagram](docs/architecture/index.md) to find preparation, the delayed backward pass and reducer release. Follow the [API index](docs/api/index.md) to the supported names, including the legacy engine alias. Look for an empty page, a stale cache argument, an incorrect unit or an unresolved cross-reference. The [import controls](#engine-composition-and-public-aliases) exercise lazy resolution and alias identity.
+
 ## 6. Send results to Sol
 
 Use `-ra` for skip and failure reasons. Add `--junitxml=../lightstream-results.xml` to an individual pytest invocation to save a report. Use a distinct filename per run. A zero exit code can include skips. Zero tests collected is not a pass.
