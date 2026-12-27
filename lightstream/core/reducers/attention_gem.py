@@ -7,6 +7,30 @@ from .base import AdditiveReducer, spatial_sum, normalize_attention_logits, soft
 from .attention import SoftmaxAttentionReducer
 
 class AttentionGeMReducer(SoftmaxAttentionReducer):
+    """Pool positive features with a mixture of attention and uniform weights.
+
+    Parameters
+    ----------
+    r_init : float, optional
+        Fixed power of the generalized mean.
+    eps : float, optional
+        Lower bound on the inputs and on the pooled moment before the root.
+    accumulator_dtype : torch.dtype, optional
+        Precision for image statistics, either float32 or float64.
+    uniform_attention_eps : float, optional
+        Fraction in [0, 1] given to the uniform mean over valid positions.
+    mask_resize : bool, optional
+        Permit resizing of the optional selection mask.
+    mask_resize_mode : str, optional
+        Only nearest-neighbor resizing is supported.
+    stopgrad_attention : bool, optional
+        Detach attention logits while preserving the gradient through values.
+
+    Notes
+    -----
+    Pass the NCHW values first and the spatial attention logits second.
+    The exponent is a fixed buffer."""
+
     def __init__(self, r_init=4.0, eps=1e-6, accumulator_dtype=None, uniform_attention_eps=0.0,
                  mask_resize=False, mask_resize_mode="nearest", stopgrad_attention=False):
         super().__init__(accumulator_dtype, mask_resize, mask_resize_mode, stopgrad_attention)
@@ -43,6 +67,32 @@ class AttentionGeMReducer(SoftmaxAttentionReducer):
 
 
 class FusedAttentionGeMReducer(AttentionGeMReducer):
+    """Fuse three aligned value maps and three independently normalized attentions.
+
+    Parameters
+    ----------
+    r_init : float, optional
+        Fixed power of the generalized mean.
+    eps : float, optional
+        Floor on the mixed values and the pooled moment.
+    value_weights : sequence of float, optional
+        Three finite coefficients for the value maps, applied before powering.
+    attention_weights : sequence of float, optional
+        Three finite coefficients applied after the separate spatial softmaxes.
+    accumulator_dtype : torch.dtype, optional
+        Precision for image statistics, either float32 or float64.
+    uniform_attention_eps : float, optional
+        Fraction in [0, 1] given to the uniform mean over valid positions.
+    mask_resize : bool, optional
+        Permit resizing of the optional selection mask.
+    mask_resize_mode : str, optional
+        Only nearest-neighbor resizing is supported.
+
+    Notes
+    -----
+    Supply the three value maps in branch order, then all three logit maps
+    in the same order. Replay consumes all six inputs for one public result."""
+
     def __init__(self, r_init=4.0, eps=1e-6, value_weights=(0.3, 0.4, 0.3),
                  attention_weights=(0.3, 0.4, 0.3), accumulator_dtype=None,
                  uniform_attention_eps=0.0, mask_resize=False, mask_resize_mode="nearest"):

@@ -74,7 +74,7 @@ class StreamingClassifier(LightningStreamingModule):
         out = self.forward_head(fmap)
         return out
 
-    def training_step(self, batch: Any, batch_idx: int, *args: Any, **kwargs: Any) -> tuple[Any, Any, Any]:
+    def training_step(self, batch: Any, batch_idx: int, *args: Any, **kwargs: Any) -> Tensor:
         """Accumulate and synchronize gradients for one image/target batch.
 
         Parameters
