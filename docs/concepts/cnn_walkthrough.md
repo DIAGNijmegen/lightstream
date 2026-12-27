@@ -12,7 +12,7 @@ import copy
 import torch
 from torch import nn
 
-from lightstream import prepare_streaming
+from lightstream import analyze_geometry, prepare_streaming
 
 
 class Network(nn.Module):
@@ -39,8 +39,15 @@ with torch.no_grad():
         for channel in range(3):
             layer.weight[channel, channel, 1, :] = 1
 
+model = copy.deepcopy(reference)
+analysis = analyze_geometry(model)
+assert analysis.minimum_tile_size == (7, 7)
+print(analysis.explain())
+
+tile = (32, 32)
+plan = analysis.for_tile(tile, report=print)
 engine = prepare_streaming(
-    copy.deepcopy(reference), tile_size=32, copy_to_gpu=False,
+    model, tile_size=tile, tile_cache=plan, cache_only=True, copy_to_gpu=False,
     normalize_on_gpu=False, verbose=False,
 )
 image = torch.ones((1, 3, 80, 80), device="cuda", dtype=torch.float64,
@@ -75,7 +82,7 @@ The independent model sees the complete image. The prepared copy receives the sa
 
 ## Follow the FX calls
 
-For a single rank and a cold cache, [`prepare_streaming`](../modules/preparation.md) delegates to `_prepare_analytical` in `lightstream/_streaming_setup.py`. Under `lightstream/core/analytical_geometry/`, `tracer.trace_calls` follows the Python wiring with a symbolic image. The registry treats each `nn.Conv2d` as a leaf. Here is the FX call sequence with the placeholder and return included.
+On one rank, [`prepare_streaming`](../modules/preparation.md) delegates to `_prepare_analytical` in `lightstream/_streaming_setup.py`. The example supplies the plan for the selected rectangle. Strict reuse checks the graph and tile before installing layers. Under `lightstream/core/analytical_geometry/`, `tracer.trace_calls` follows the Python wiring with a symbolic image. The registry treats each `nn.Conv2d` as a leaf. Here is the FX call sequence with the placeholder and return included.
 
 ```text
 placeholder  image
@@ -112,6 +119,8 @@ third         ...oooooooooooooooooooooooooo...
 ```
 
 All four grids have stride (1, 1) and doubled origin (0, 0). The horizontal and vertical calculations agree, so the valid step is 26 in each direction. With three lost positions on both sides, a tile needs at least seven input pixels per axis to leave one reliable position.
+
+Read the two reports from the example side by side. [`analysis.explain()`](../modules/preparation.md#read-the-tile-report) gives the bound before you choose a tile. At six pixels the two three-pixel borders meet. Seven leaves one usable position. The report from `for_tile` gives the step for the selected 32 pixels, which leaves 26 usable positions. You can compare another size on the same analysis before preparing the engine.
 
 ## Read the cache and installation
 

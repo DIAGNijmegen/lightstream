@@ -4,6 +4,7 @@ Choose the public entry point by what you have. If you're new to the package, fo
 
 | Task | Import from | Reference |
 | --- | --- | --- |
+| Find the minimum tile and explain the limiting outputs | `lightstream` | [analyze_geometry](../modules/preparation.md#find-a-tile-before-preparing-the-engine) |
 | Prepare a model or a zero-argument factory | `lightstream` | [prepare_streaming](../modules/preparation.md#public-api) |
 | Supply existing constructor settings | `lightstream.core.constructor` | [StreamingConstructor](../modules/constructor.md) |
 | Choose a supported backbone or segmentation recipe | `lightstream.models` | [Model factories](models.md) |
@@ -19,6 +20,7 @@ The examples use the public packages. Generated entries use each symbol's defini
 
 | Symbol | Equivalent imports |
 | --- | --- |
+| `analyze_geometry` | `lightstream` and `lightstream.streaming` |
 | `prepare_streaming` | `lightstream` and `lightstream.streaming` |
 | `StreamingEngine` | `lightstream.core.engine`, `lightstream.core.engine.streaming_engine`, `lightstream.core.scnn` and `lightstream.core.scnn.scnn` |
 | `StreamingCNN` | Historical name in `lightstream.core.scnn.scnn` for `StreamingEngine` |
