@@ -10,7 +10,7 @@ From the repository root, follow [installation](getting_started/installation.md)
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/engine/test_static_model_geometry.py
 ```
 
-Expect 11 passes. Four planning cases include a 25 × 31 image with nine tile origins. The last origin is (14, 18). The common step across heads is (12, 12). Seven geometry cases cover identity, cache compatibility, imports and snapshots. Changing a source border from 1 to 7 must leave the saved value at 1. Trace an unexpected origin back to the [shared step and final shift](tiling_systems.md).
+Expect 12 passes. Five planning cases include a 25 × 31 image with nine tile origins. The last origin is (14, 18). For a 21 × 41 image, a step of (6, 12) gives a 3 × 4 grid whose final origin snaps to (10, 28). A separate multi-head case has a common step of (12, 12). Seven geometry cases cover identity, cache compatibility, imports and snapshots. Changing a source border from 1 to 7 must leave the saved value at 1. Trace an unexpected origin back to the [shared step and final shift](tiling_systems.md).
 
 Pytest applies `-m cpu_safe` by default. Changing the marker can change which optional modules are imported during collection. Use the exact paths listed for each hardware check. Cases tagged `legacy` still need a device audit. The [device selection guide](https://github.com/DIAGNijmegen/lightstream/blob/refactor/tests/README.md#device-selection-t03) describes the default exclusions and the opt-in distributed cases. Leave `LIGHTSTREAM_RUN_GLOO` unset for ordinary checks.
 
