@@ -398,6 +398,14 @@ python -m pytest -ra -v -m cpu_safe tests/modules/test_prepare_streaming.py test
 
 Expect 13 passes and 15 CUDA cases deselected. A rejected cache or provider must leave the original registrations intact for a corrected retry. For the wider [preparation selection](#public-preparation-and-cache-reuse), include the constructor and extension controls. Distributed cases keep their own opt-in. Use the existing test environment with Lightning, timm, torchvision and Matplotlib (Agg).
 
+### Whole image parity
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/equivalence/test_diagnostics.py
+```
+
+Expect 17 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -407,7 +415,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 445 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 457 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -541,6 +549,16 @@ python -m pytest -ra -v -m cuda tests/engine/test_replay_lifecycle.py
 ```
 
 Expect four composition passes and fourteen replay passes with no skips. Compare FP64 outputs, input and named parameter gradients across shifted edges on the constructor and analytical paths. After disable and cache reload the weights should still receive gradients. A stale hook can double a contribution. A mismatched output tree or a missing gradient needs investigation before interpreting tolerances. Repeat [the reference gradient selection](#reference-gradients-on-cuda) for the residual and root convolution controls.
+
+### Engine and model parity on CUDA
+
+Use the section 3 preflight first. Stop if unavailable. Include the project's compatible torchvision for ResNet. Use this precise list. The legacy engine cache probe still has its own retirement step.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py tests/engine/test_engine_reducer_integration.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/engine/test_tile_geometry.py tests/equivalence/test_architecture_parity.py tests/models/test_tile_geometry.py
+```
+
+By static count expect 74 selected and zero skipped on a fully configured device. Check the CNN, residual, ConvNeXt, segmentation and pooled heads against native PyTorch. Expect all FP64 updates and input and parameter gradients to agree at their recorded tolerances. Watch for a shifted last tile, a missing masked branch gradient or a parameter that no longer receives the optimizer update after preparation. In the fused case six internal payloads must produce a single public prediction. [Reference gradients](#reference-gradients-on-cuda) remain a separate check.
 
 ### Backward replay on CUDA
 
