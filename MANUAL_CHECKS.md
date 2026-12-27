@@ -710,10 +710,10 @@ Run the section 3 preflight first. Expect four passes for the comparison runner,
 python -m pytest -ra -v -m "cuda and not cuda_integration and not natten" tests/test_gradient_comparison_examples.py
 ```
 
-Use a separate high-memory CUDA allocation for the 3520 × 3520 FP64 diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. The raw saliency must match the independent gradient. The current analytical crop must preserve the raw values and support exactly. The historical control leaves columns 930 through 953 uncovered. The ownership diagnostic must still expose lost contributions. A memory error leaves this diagnostic open.
+After section 3 preflight use a high-memory CUDA allocation for the 3520 × 3520 FP64 TestNet diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. Check raw support and gradients first. Each 960 × 960 tile reports four unused positions at bottom and right, with zero at top and left. The diagnostic applies the crop only away from true image edges. Cropping must preserve every nonzero contribution and equal the raw map. The historical control must expose the gap in columns 930 through 953 and the ownership control must show missing support. If a crop fails, send the first tile origin, sides and actual border. A memory error leaves this check open.
 
 ```sh
-python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py
+python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py -p no:cacheprovider --tb=short
 ```
 
 ### Reference gradients on CUDA
