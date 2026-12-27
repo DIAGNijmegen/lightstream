@@ -1,5 +1,9 @@
 # Operator registry and geometry
 
+## Choose the input extent
+
+Start with [`lightstream.analyze_geometry`](../modules/preparation.md#find-a-tile-before-preparing-the-engine) for minimum height, width and alignment. The [CNN walkthrough](../concepts/cnn_walkthrough.md#trim-the-interior) works out the borders by hand. Use [`tile_rule`](../developer_guide/extensions.md) to describe an extension's spatial requirements.
+
 ## Experimental inspection helpers
 
 These historical analytical entry points use a different trace representation. Use the public [preparation factory](../modules/preparation.md) for a live engine. Keep a legacy inspection result separate from an installable analytical plan.

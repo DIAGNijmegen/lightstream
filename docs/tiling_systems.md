@@ -72,7 +72,9 @@ $$
 
 For example, return the walkthrough's dense result and a separate `nn.MaxPool2d(4, stride=4)` applied directly to the image. On 32 pixels the dense head allows 26 input pixels. The pooling head has eight complete windows, so it allows \(8\times4=32\) input pixels. The smaller limit is 26. The period is four, so both heads advance by **24 input pixels**. That is 24 dense positions and six pooled positions. A step of 26 would move the pooling lattice by half a window.
 
-The **minimum tile size** is the smallest valid height and width in input pixels that allow the graph to produce a positive aligned step. Preparation checks candidate sizes up to the configured bound. A nonempty array alone can still have an empty reliable interior. A larger tile can also violate a resampling period or a branch compatibility requirement.
+The **minimum tile size** is the smallest input height and width that leave enough reliable output for one aligned step. In the example above the pooling head requires a step of four. The dense head loses six positions, so it needs at least \(6+4=10\) input pixels per axis. At nine pixels only three dense positions survive. Rounding down to the shared period gives a step of zero. At ten pixels both heads can advance by four.
+
+Calling [`analysis = analyze_geometry(model)`](modules/preparation.md#find-a-tile-before-preparing-the-engine) propagates the registered sampling rules through the graph and works backward from the positions each head needs. You get both bounds before you choose a tile. Check `tile_multiple` for restrictions on the physical dimensions and `required_input_alignment` for the spacing of origins. Then `analysis.for_tile((height, width))` computes the grids, crops and safe step for that rectangle.
 
 ## Place a shifted edge
 
