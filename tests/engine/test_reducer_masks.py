@@ -26,6 +26,7 @@ class MultiResolutionReducerNet(nn.Module):
     def forward(self, x):
         return self.half_reducer(self.half_conv(x)), self.quarter_reducer(self.quarter(x))
 
+@pytest.mark.cpu_safe
 @pytest.mark.parametrize(
     ("source_shape", "target_shape"),
     [
@@ -50,6 +51,7 @@ def test_resize_nearest_bool_mask_matches_interpolate_for_all_chunk_sizes(source
     assert all(torch.equal(result, expected) for result in results)
     assert all(torch.equal(result, results[0]) for result in results[1:])
 
+@pytest.mark.cpu_safe
 def test_resize_nearest_bool_mask_chunked_path_never_uses_float_interpolation(monkeypatch):
     source = torch.rand(17, 19) > 0.5
 
@@ -62,12 +64,19 @@ def test_resize_nearest_bool_mask_chunked_path_never_uses_float_interpolation(mo
     assert resized.dtype == torch.bool
 
 
+@pytest.fixture
+def gpu():
+    """Require CUDA before building the native feature maps."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for reducer mask integration")
 
-def test_scnn_input_resolution_mask_for_input_resolution_reducer():
+
+@pytest.mark.cuda
+def test_scnn_input_resolution_mask_for_input_resolution_reducer(gpu):
     torch.manual_seed(115)
-    model = AllReducerHeadsNet().eval()
-    image = torch.randn(1, 3, 8, 10)
-    mask = ((torch.arange(8)[:, None] + 2 * torch.arange(10)[None, :]) % 4 != 0).to(torch.float32)
+    model = AllReducerHeadsNet().double().cuda().eval()
+    image = torch.randn(1, 3, 8, 10, device="cuda", dtype=torch.float64)
+    mask = ((torch.arange(8, device="cuda")[:, None] + 2 * torch.arange(10, device="cuda")[None, :]) % 4 != 0).to(torch.float32)
 
     with torch.no_grad():
         feat = model.backbone(image)
@@ -78,14 +87,15 @@ def test_scnn_input_resolution_mask_for_input_resolution_reducer():
     with torch.no_grad():
         streamed_sum, streamed_mean = scnn.forward(image, mask=mask)
 
-    assert torch.allclose(streamed_sum, expected_sum, atol=1e-5, rtol=1e-4)
-    assert torch.allclose(streamed_mean, expected_mean, atol=1e-5, rtol=1e-4)
+    assert torch.allclose(streamed_sum, expected_sum, atol=1e-11, rtol=1e-9)
+    assert torch.allclose(streamed_mean, expected_mean, atol=1e-11, rtol=1e-9)
 
-def test_scnn_downsampled_reducer_mask_matches_reduced_feature_map():
+@pytest.mark.cuda
+def test_scnn_downsampled_reducer_mask_matches_reduced_feature_map(gpu):
     torch.manual_seed(117)
-    model = DownsampledReducerNet().eval()
-    image = torch.randn(1, 3, 9, 11)
-    mask = (torch.arange(5)[:, None] + torch.arange(6)[None, :]) % 2 == 0
+    model = DownsampledReducerNet().double().cuda().eval()
+    image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
+    mask = (torch.arange(5, device="cuda")[:, None] + torch.arange(6, device="cuda")[None, :]) % 2 == 0
 
     with torch.no_grad():
         expected = model(image, mask=mask)
@@ -94,13 +104,14 @@ def test_scnn_downsampled_reducer_mask_matches_reduced_feature_map():
     with torch.no_grad():
         streamed = scnn.forward(image, mask=mask)
 
-    assert torch.allclose(streamed, expected, atol=1e-5, rtol=1e-4)
+    assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
 
-def test_scnn_downsampled_reducer_resizes_input_domain_mask():
+@pytest.mark.cuda
+def test_scnn_downsampled_reducer_resizes_input_domain_mask(gpu):
     torch.manual_seed(118)
-    model = DownsampledReducerNet(mask_resize=True).eval()
-    image = torch.randn(1, 3, 9, 11)
-    mask = (torch.arange(9)[:, None] + torch.arange(11)[None, :]) % 3 != 0
+    model = DownsampledReducerNet(mask_resize=True).double().cuda().eval()
+    image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
+    mask = (torch.arange(9, device="cuda")[:, None] + torch.arange(11, device="cuda")[None, :]) % 3 != 0
 
     with torch.no_grad():
         features = model.down(image)
@@ -115,13 +126,14 @@ def test_scnn_downsampled_reducer_resizes_input_domain_mask():
     with torch.no_grad():
         streamed = scnn.forward(image, mask=mask)
 
-    assert torch.allclose(streamed, expected, atol=1e-5, rtol=1e-4)
+    assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
 
-def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain():
+@pytest.mark.cuda
+def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain(gpu):
     torch.manual_seed(120)
-    model = MultiResolutionReducerNet().eval()
-    image = torch.randn(1, 3, 17, 19)
-    mask = (torch.arange(17)[:, None] + 2 * torch.arange(19)[None, :]) % 5 != 0
+    model = MultiResolutionReducerNet().double().cuda().eval()
+    image = torch.randn(1, 3, 17, 19, device="cuda", dtype=torch.float64)
+    mask = (torch.arange(17, device="cuda")[:, None] + 2 * torch.arange(19, device="cuda")[None, :]) % 5 != 0
     scnn = _make_streaming(model, tile_size=9)
 
     with torch.no_grad():
@@ -138,13 +150,14 @@ def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain():
             mask[None, None].float(), size=target_shape, mode="nearest"
         )[0, 0].bool()
         assert prepared.shape == target_shape
-        assert torch.equal(prepared.cpu(), expected)
+        assert torch.equal(prepared, expected)
 
-def test_scnn_too_small_reducer_mask_fails_at_reducer_slice_site():
+@pytest.mark.cuda
+def test_scnn_too_small_reducer_mask_fails_at_reducer_slice_site(gpu):
     torch.manual_seed(119)
-    model = DownsampledReducerNet().eval()
-    image = torch.randn(1, 3, 9, 11)
-    mask = torch.ones((4, 6), dtype=torch.bool)
+    model = DownsampledReducerNet().double().cuda().eval()
+    image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
+    mask = torch.ones((4, 6), dtype=torch.bool, device="cuda")
 
     scnn = _make_streaming(model, tile_size=5)
     with pytest.raises(ValueError, match="mask.*spatial"):

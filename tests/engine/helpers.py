@@ -1,9 +1,16 @@
+"""Importable fixture builders shared by legacy data and CUDA checks."""
+
+from copy import deepcopy
+
+import torch
+from torch import nn
+
+from lightstream import prepare_streaming
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
-from lightstream.core.constructor import StreamingConstructor
-import torch.nn as nn
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.reducers import SumReducer, MeanReducer
+
 
 def _metadata_only_scnn(module):
     scnn = StreamingCNN.__new__(StreamingCNN)
@@ -29,15 +36,15 @@ class AllReducerHeadsNet(nn.Module):
         feat = self.backbone(x)
         return self.sum_head(feat), self.mean_head(feat)
 
-def _make_streaming(model: nn.Module, tile_size: int = 4):
-    constructor = StreamingConstructor(
-        model,
-        tile_size=tile_size,
-        verbose=False,
-        deterministic=True,
-        copy_to_gpu=False,
-        statistics_on_cpu=True,
-        normalize_on_gpu=False,
-    )
-    return constructor.prepare_streaming_model()
 
+def _make_streaming(model: nn.Module, tile_size: int = 4, *, registry=None):
+    """Prepare a separate CUDA copy so subsequent native calls remain untiled."""
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is required for reducer integration")
+    if any(not tensor.is_cuda for tensor in (*model.parameters(), *model.buffers())):
+        raise ValueError("Move the model and all buffers to CUDA before preparation")
+    return prepare_streaming(
+        deepcopy(model), tile_size=tile_size, registry=registry, saliency=True,
+        verbose=False, deterministic=True, copy_to_gpu=False,
+        statistics_on_cpu=False, normalize_on_gpu=False,
+    )
