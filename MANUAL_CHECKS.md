@@ -578,6 +578,18 @@ Look for a new wheel and source archive in `../lightstream-check-artifacts` and 
 
 Open the tiling guide and follow the CNN walkthrough link. Expect a clean build and readable diagrams. Check the successive widths 30, 28 and 26, the shifted final crop and the sum of input contributions across a seam. On a CUDA allocation only, after the section 3 preflight, run the first Python block in `docs/concepts/cnn_walkthrough.md` followed by the cache block in the same interpreter. Expect FP64 parity on the full image and both gradient paths. A missing CUDA device leaves this comparison open.
 
+### Private registry and warm preparation
+
+In the installed development environment run the strict build from section 5. On CUDA only, pass the section 3 preflight first. Save the Python block from `docs/modules/preparation.md` as `cache_example.py` and the training block from `docs/tutorials/custom_models.md` as `block_example.py`. Combine the Python blocks from `docs/developer_guide/extensions.md` in order into `signal_example.py`. Put these files together outside the repository. From that directory run:
+
+```sh
+python cache_example.py
+python block_example.py
+python signal_example.py
+```
+
+Expect strict cache reuse and a (1, 4, 67, 83) output, a completed optimizer step and FP64 parity on the masked custom head. Watch for a changed parameter name, lost gradient or a cache hit with the wrong provider.
+
 ## 6. Send results to Sol
 
 Use `-ra` for skip and failure reasons. Add `--junitxml=../lightstream-results.xml` to an individual pytest invocation to save a report. Use a distinct filename per run. A zero exit code can include skips. Zero tests collected is not a pass.
