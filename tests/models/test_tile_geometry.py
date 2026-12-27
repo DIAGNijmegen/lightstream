@@ -1,9 +1,20 @@
-import torch.nn as nn
-
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.models.testnet.segment import testnet_segment as build_testnet_segment
 import pytest
 import torch
+import torch.nn as nn
+
+from lightstream import prepare_streaming
+from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.models.testnet.segment import testnet_segment as build_testnet_segment
+
+
+pytestmark = pytest.mark.cuda
+
+
+@pytest.fixture(autouse=True)
+def require_cuda():
+    """Require CUDA before building the segmentation models."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for tile alignment")
 
 
 def _assert_non_edge_starts_match_alignment(scnn: StreamingCNN) -> None:
@@ -15,6 +26,8 @@ def _assert_non_edge_starts_match_alignment(scnn: StreamingCNN) -> None:
             assert input_y % align_h == 0
         if not sides.right:
             assert input_x % align_w == 0
+
+
 class ResNetUpsamplingDecoder(nn.Module):
     def __init__(self):
         super().__init__()
@@ -39,15 +52,16 @@ class ResNetUpsamplingDecoder(nn.Module):
     def forward(self, x):
         return self.decoder(self.encoder(x))
 
+
 def test_internal_alignment_includes_pools_and_streaming_convs_for_testnet_segment_model():
     torch.manual_seed(123)
-    model = build_testnet_segment().eval()
-    scnn = StreamingCNN(
+    model = build_testnet_segment().double().cuda().eval()
+    scnn = prepare_streaming(
         model,
-        tile_shape=(1, 3, 128, 128),
+        tile_size=128, verbose=False,
         deterministic=True,
         copy_to_gpu=False,
-        statistics_on_cpu=True,
+        statistics_on_cpu=False,
         normalize_on_gpu=False,
         mean=[0, 0, 0],
         std=[1, 1, 1],
@@ -64,20 +78,21 @@ def test_internal_alignment_includes_pools_and_streaming_convs_for_testnet_segme
     assert valid_input_height % alignment[0] == 0
     assert valid_input_width % alignment[1] == 0
 
-    image = torch.rand(1, 3, 224, 224)
+    image = torch.rand(1, 3, 224, 224, device="cuda", dtype=torch.float64)
     scnn.forward(image)
     _assert_non_edge_starts_match_alignment(scnn)
+
 
 def test_internal_alignment_keeps_resnet_encoder_upsampling_decoder_tile_phase():
     torch.manual_seed(456)
     pytest.importorskip("torchvision")
-    model = ResNetUpsamplingDecoder().eval()
-    scnn = StreamingCNN(
+    model = ResNetUpsamplingDecoder().double().cuda().eval()
+    scnn = prepare_streaming(
         model,
-        tile_shape=(1, 3, 128, 128),
+        tile_size=128, verbose=False,
         deterministic=True,
         copy_to_gpu=False,
-        statistics_on_cpu=True,
+        statistics_on_cpu=False,
         normalize_on_gpu=False,
         mean=[0, 0, 0],
         std=[1, 1, 1],
@@ -95,7 +110,6 @@ def test_internal_alignment_keeps_resnet_encoder_upsampling_decoder_tile_phase()
     assert valid_input_height % alignment[0] == 0
     assert valid_input_width % alignment[1] == 0
 
-    image = torch.rand(1, 3, 224, 224)
+    image = torch.rand(1, 3, 224, 224, device="cuda", dtype=torch.float64)
     scnn.forward(image)
     _assert_non_edge_starts_match_alignment(scnn)
-

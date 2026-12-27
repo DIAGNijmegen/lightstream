@@ -12,7 +12,7 @@ T23 replaces three measured cache assertions with cold generation, warm current-
 
 The NATTEN fixture checks CUDA availability only when `LIGHTSTREAM_REQUIRE_NATTEN=1`; it does not move tensors to CUDA. In particular, `test_real_natten_nhwc_matches_untiled_nchw_wrapper` creates CPU tensors. The optional module-level imports and fixture do not make that file a safe GPU-only selection. T03 and T40 must establish safe device selection; see #387.
 
-The fused attention GeM test name says two payloads, but its source asserts six tile output shapes. `FusedAttentionGeMReducer.compute_tile_statistics` requires three value and three logit operands; retain six-operand ordering and parity. T39 tracks the misleading name in #419.
+The fused attention GeM test name says two payloads, but its source asserts six tile output shapes. `FusedAttentionGeMReducer.compute_tile_statistics` requires three value and three logit operands; retain six-operand ordering and parity. T38 preserves six internal outputs in `tests/engine/test_engine_reducer_integration.py::test_scnn_fused_attention_gem_six_payloads_produce_one_public_head`. The fused adapter now also has a native parity control from T39. T41 owns the original node history.
 
 ## Concurrent additions
 
@@ -84,10 +84,14 @@ T35 adds `tests/engine/test_engine_composition.py` for lazy imports in both orde
 
 T40 retains specialized-layer assertions in `tests/layers/`. Default controls cover geometry, masks, parameter metadata and layer aliases. Real forwards and gradients require CUDA. BF16, Inductor and pinned attention parity have separate selectors. The strict backend smoke keeps its historical node ID. The measured-observer stand-ins stay mapped until T47.
 
+T37 adds `tests/modules/test_prepare_streaming.py` and `tests/modules/test_streaming_public_api.py` and `tests/integration/test_private_extensions.py` for transactional public preparation, callbacks and distributed failure handling. Existing assertions remain in place.
+
+T38 adds `tests/equivalence/test_architecture_parity.py` with parity controls in `tests/engine` and `tests/models` for ownership, optimizer movement and full input gradients at shifted edges. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
-- Four `ValueLogitsHeadNet` cases in `tests/engine/test_engine_reducer_integration.py` refer to undefined `ValueLogitsReducer`: masked odd-border forward, positional-input backward, shape mismatch, and input-order mismatch. #419 replaces the first two guarantees in `tests/reducers/test_masked_replay.py::test_positional_attention_replay` using an independent masked softmax formula and both producer gradients. The two rejection paths now have distinct cases in `tests/reducers/test_reducer_assembly.py::test_invalid_positional_payloads`. T38 retains the adjacent engine integration scope and T41 reconciles the historical entries.
+- Four `ValueLogitsHeadNet` cases in `tests/engine/test_engine_reducer_integration.py` refer to undefined `ValueLogitsReducer`: masked odd-border forward, positional-input backward, shape mismatch, and input-order mismatch. #419 replaces the first two guarantees in `tests/reducers/test_masked_replay.py::test_positional_attention_replay` using an independent masked softmax formula and both producer gradients. The two rejection paths now have distinct cases in `tests/reducers/test_reducer_assembly.py::test_invalid_positional_payloads`. T38 retains the original four engine selectors with the existing positional softmax reducer and a native check on both producing branches. T41 owns the historical cross-reference.
 - `test_backward_streaming_module_predicate_includes_existing_and_layer_norm_types` imports absent `_is_backward_streaming_module`. T40 owns replacing this private predicate check with observable lifecycle and layer behavior.
 - `test_nat_mapping_strict_gradients_and_optimizer_deltas` imports absent `_parameter_comparison`. T41 owns restoring example diagnostic and optimizer-delta coverage.
 
