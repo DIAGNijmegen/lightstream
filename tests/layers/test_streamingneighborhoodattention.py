@@ -1,11 +1,19 @@
 import copy
 import os
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 import torch
 from torch import nn
 
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
+from lightstream.core.analytical_geometry.operators.base import (
+    BackwardGeometry, ForwardGeometry, Operand, OperandDependency, OperatorContext, SpatialOperand,
+)
+from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
+from lightstream.core.analytical_geometry.rules import Spatial, pair
+from lightstream.core.defaults import production_registry
 from lightstream.core.layers import (
     ChannelLayerNorm,
 )
@@ -551,6 +559,111 @@ class _NHWCNATLayer(nn.Module):
         return x + mlp
 
 
+def _dilated_dependency(length, kernel, before, after):
+    """Bound all retained queries on their two interleaved residue grids."""
+    if before < 0 or after < 0 or before + after >= length or length < 2 * kernel:
+        raise ValueError("the fixture needs a full window and at least one query")
+    first_key, last_key = length, -1
+    # A translated tile relabels residues. Successive local queries may wrap
+    # back to an earlier first key, so just considering the endpoints fails.
+    for query in range(before, length - after):
+        residue = query % 2
+        count = 1 + (length - 1 - residue) // 2
+        start = min(max(query // 2 - kernel // 2, 0), count - kernel)
+        first = residue + 2 * start
+        first_key = min(first_key, first)
+        last_key = max(last_key, first + 2 * (kernel - 1))
+    return first_key, length - 1 - last_key
+
+
+class _ParityAttentionGeometry(NeighborhoodAttentionGeometry):
+    """Test-only extension for the existing dilation-two backend controls."""
+
+    version = 1
+
+    def cache_fingerprint(self):
+        return ("test-dilated-windows", self.version, 2, (3, 5, 7))
+
+    def forward(self, context):
+        config = context.configuration
+        if pair(config.dilation) == (1, 1):
+            return super().forward(context)
+        kernel = pair(config.kernel_size)
+        if (pair(config.dilation) != (2, 2) or kernel not in ((3, 3), (5, 5), (7, 7))
+                or pair(config.stride) != (1, 1) or len(context.operands) != 1):
+            raise UnsupportedGeometryError(context.target, context.call_id,
+                                           "unsupported parity fixture", "use a covered square window")
+        grid = context.operands[0].grid
+        if grid.layout != "NCHW" or grid.stride != (1, 1):
+            raise UnsupportedGeometryError(context.target, context.call_id,
+                                           "unsupported parity grid", "use unit-stride NCHW")
+        if min(grid.height, grid.width) < 2 * kernel[0]:
+            raise UnsupportedTileError(context.target, context.call_id,
+                                       "incomplete residue window", "increase both tile axes")
+        radius = kernel[0] - 1
+        lost = grid.lost
+        borders = Lost(lost.top + radius, lost.left + radius,
+                       lost.bottom + radius, lost.right + radius)
+        return ForwardGeometry(replace(grid, lost=borders), size_metadata=kernel)
+
+    def backward(self, context, forward, output_lost):
+        if pair(context.configuration.dilation) == (1, 1):
+            return super().backward(context, forward, output_lost)
+        binding, = context.operands
+        grid = binding.grid
+        kernel = forward.size_metadata[0]
+        top, bottom = _dilated_dependency(grid.height, kernel, output_lost.top, output_lost.bottom)
+        left, right = _dilated_dependency(grid.width, kernel, output_lost.left, output_lost.right)
+        lost = Lost(top, left, bottom, right)
+        return BackwardGeometry((OperandDependency(binding.binding_id, lost),))
+
+
+def _parity_registry():
+    registry = production_registry()
+    registry.register_streaming_layer(
+        StreamingNeighborhoodAttention2D, geometry=_ParityAttentionGeometry(), leaf=True, replace=True,
+    )
+    return registry
+
+
+@pytest.mark.cpu_safe
+def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
+    """Hand-check a shifted crop and both residue grids using metadata alone."""
+    def forbidden(*args, **kwargs):
+        pytest.fail("symbolic geometry must never execute attention")
+
+    monkeypatch.setattr(NeighborhoodAttention2D, "forward", forbidden)
+    monkeypatch.setattr(_LocalNHWCBackend, "forward", forbidden)
+    config = SimpleNamespace(kernel_size=3, dilation=2, stride=(1, 1))
+    grid = Spatial(9, 11, 4, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    call = OperatorContext("attention", "attention_1", (Operand("x"),), (),
+                           (SpatialOperand("x", grid),), config)
+    with pytest.raises(UnsupportedGeometryError, match="dilation 1"):
+        NeighborhoodAttentionGeometry().forward(call)
+    provider = _ParityAttentionGeometry()
+    result = provider.forward(call)
+    assert result.output.lost == Lost(2, 2, 2, 2)
+    assert provider.output_size(((18, 21),), result.size_metadata) == (18, 21)
+    # First two queries touch {0, 2, 4} and {1, 3, 5}. With only one query
+    # removed at each edge, both endpoints still contribute via interior queries.
+    for queries, expected in (
+        (Lost(0, 0, 7, 9), Lost(0, 0, 3, 5)),
+        (Lost(7, 9, 0, 0), Lost(3, 5, 0, 0)),
+        (Lost(1, 1, 1, 1), Lost(0, 0, 0, 0)),
+    ):
+        assert provider.backward(call, result, queries).dependencies[0].lost == expected
+
+    layer = NeighborhoodAttention2D(attention=_LocalNHWCBackend(kernel_size=3, dilation=2))
+    engine = StreamingCNN(layer, tile_shape=(1, 4, 9, 11), copy_to_gpu=False, registry=_parity_registry())
+    assert isinstance(engine.stream_module, StreamingNeighborhoodAttention2D)
+    plan, heights, widths = engine._plan_image(SimpleNamespace(shape=(1, 4, 18, 21)))
+    assert (heights, widths) == ([18], [21])
+    assert (plan.valid_input_height, plan.valid_input_width) == (5, 7)
+    y, x, sides = list(plan)[-1]
+    assert (y, x) == (9, 10)
+    assert sides.bottom and sides.right
+
+
 @pytest.mark.cuda
 def test_nchw_wrapper_and_manual_halo_oracle_match_values_gradients_and_step():
     torch.manual_seed(5)
@@ -698,6 +811,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
     streaming = StreamingCNN(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
+        registry=_parity_registry() if dilation == 2 else None,
         copy_to_gpu=True, statistics_on_cpu=False,
     )
 
@@ -809,6 +923,7 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
     streaming = StreamingCNN(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
+        registry=_parity_registry() if second[1] == 2 else None,
         copy_to_gpu=True, statistics_on_cpu=False,
     )
     streamed_layers = list(streaming.stream_module)
