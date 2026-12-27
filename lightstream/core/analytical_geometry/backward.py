@@ -106,8 +106,8 @@ def graph_cache(trace, height, width, channels=3, *, report=print):
         For square tiles, receive each line of the minimum-size diagnostic.
         Defaults to `print`. The report includes the forward bound at the
         minimum and the reason the next smaller aligned size fails, if
-        there is one. Pass None to skip the search. Rectangular tiles skip
-        the search and report.
+        there is one. Pass None to skip the minimum calculation and report.
+        Rectangular tiles also skip both.
 
     Returns
     -------
@@ -245,7 +245,8 @@ def minimum_square_tile(trace, initial_size, channels=3):
     trace : GeometryTrace
         FX trace with spatial outputs or terminal additive reducers.
     initial_size : int
-        Positive square tile size used to start the search for a valid bound.
+        Positive caller-supplied size retained for compatibility. The minimum
+        is independent of this value.
     channels : int, optional
         Input channel count.
 
@@ -257,35 +258,33 @@ def minimum_square_tile(trace, initial_size, channels=3):
 
     Notes
     -----
-    Only integer geometry is evaluated. An exhaustive scan of aligned
-    candidates below a known valid size avoids assuming validity is monotonic.
-    Unsupported graph operations propagate their original errors.
+    The common square side must satisfy the replay periods and tile
+    multiples of both axes. Only the resulting minimum needs a legacy cache.
     """
     if initial_size < 1:
         raise ValueError("initial tile size must be positive")
-    upper = initial_size
-    while True:
-        try:
-            upper_cache = graph_cache(trace, upper, upper, channels, report=None)
-        except UnalignedUpsampleTile as exc:
-            multiple = math.lcm(*exc.alignment)
-            upper = ((upper + multiple - 1) // multiple) * multiple
-            continue
-        except InvalidTileError:
-            upper *= 2
-            continue
-        alignment = math.lcm(*upper_cache["required_input_alignment"])
-        if upper % alignment == 0:
-            break
-        upper = ((upper + alignment - 1) // alignment) * alignment
+    from lightstream.core.defaults import production_registry
+    from .binding import bind_calls
+    from .requirements import derive_requirements
+    from .tracer import trace_calls
 
-    blocked = None
-    for size in range(alignment, upper, alignment):
+    resolved = trace_calls(trace.graph, production_registry())
+    requirements = derive_requirements(
+        bind_calls(resolved), resolved.image, resolved.heads, resolved.paths, resolved.head_groups,
+    )
+    period = math.lcm(*requirements.required_input_alignment, *requirements.tile_multiple)
+    lower = max(requirements.minimum_tile_size)
+    minimum = ((lower + period - 1) // period) * period
+    previous = minimum - period
+    blocker = None
+    if previous > 0:
+        # Use the limiting call's symbolic bound without materializing another cache.
         try:
-            return size, graph_cache(trace, size, size, channels, report=None), blocked
+            requirements.check((previous, previous))
         except InvalidTileError as exc:
-            blocked = str(exc)
-    return upper, upper_cache, blocked
+            blocker = str(exc)
+    cache = graph_cache(trace, minimum, minimum, channels, report=None)
+    return minimum, cache, blocker
 
 
 def _reported_square_cache(trace, size, channels, report):
