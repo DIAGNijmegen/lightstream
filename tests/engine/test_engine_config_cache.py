@@ -119,7 +119,7 @@ def test_install_and_restore_every_supported_layer_type():
             return self[5](value, value)
 
     model = Network(
-        nn.Conv2d(3, 3, 1), ChannelLayerNorm(3), LayerScale((1, 3, 1, 1)),
+        nn.Conv2d(3, 3, 1, stride=2), ChannelLayerNorm(3), LayerScale((1, 3, 1, 1)),
         nn.Upsample(scale_factor=2, mode="nearest"), nn.Identity(), StreamingMerge("add"),
     )
     original = tuple(model)
@@ -166,13 +166,17 @@ def test_backward_plan_uses_dilated_effective_kernel_for_overlap():
         plan = StreamingCNN(nn.Sequential(module), (1, 1, 8, 8)).analytical_plan
         return Lost(*plan.geometry.input_dependency[1]), plan.geometry.safe_step
 
-    original, regular_step = input_loss(1)
-    dilated, dilated_step = input_loss(2)
-    assert original == Lost(0, 0, 0, 0)
-    assert regular_step == (8, 8)
-    assert dilated.top > original.top and dilated.left > original.left
-    assert dilated.bottom > original.bottom and dilated.right > original.right
-    assert all(value < 8 for value in dilated_step)
+    def oracle(dilation):
+        # Enumerate complete two-tap windows independently on one eight-pixel
+        # axis. Each owned output advances the input by two pixels.
+        windows = [(start, start + dilation) for start in range(0, 8, 2) if start + dilation < 8]
+        first, last = windows[0][0], windows[-1][1]
+        step = 2 * len(windows)
+        return Lost(first, first, 7 - last, 7 - last), (step, step)
+
+    # Dilated windows (0, 2), (2, 4), (4, 6) leave only the trailing edge unused.
+    assert input_loss(1) == oracle(1) == (Lost(0, 0, 0, 0), (8, 8))
+    assert input_loss(2) == oracle(2) == (Lost(0, 0, 1, 1), (6, 6))
 
 
 @pytest.mark.cpu_safe
