@@ -102,9 +102,11 @@ See [reducer masks and shared gradients](../MANUAL_CHECKS.md#reducer-masks-and-s
 
 See [engine composition and public aliases](../MANUAL_CHECKS.md#engine-composition-and-public-aliases) for public compatibility paths, plan installation and restoration.
 
+See [specialized layers](../MANUAL_CHECKS.md#specialized-layers) for operator geometry and explicit device selection for layer controls.
+
 ## Device selection (T03)
 
-The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes three files that import optional NATTEN at module scope. These exclusions are outside the skip and deselection totals.
+The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes two model files that import NATTEN at module scope. The layer checks load the optional backend only after GPU checks. These exclusions are outside the skip and deselection totals.
 
 Use the [owner guide](../MANUAL_CHECKS.md#2-quick-non-model-checks) for setup, collection and expected outcomes. This focused selection covers the registry, diagnostics, exports, shared output structure, synthetic marker behavior and the equivalence helper's data-only controls.
 
@@ -114,6 +116,6 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 
 Expect 32 passes. The two data-only planning and geometry files in the guide add 11 default cases. A negative-control failure such as `model must not run` indicates that a guard allowed execution to start. Record the SHA and test ID.
 
-The focused `cuda` marker covers four equivalence checks, two replay precisions, four CUDA preparation controls, two cache prediction shapes, one two-device Gloo prediction and one strict NATTEN smoke. See the [preparation against direct cuda outputs](../MANUAL_CHECKS.md#preparation-against-direct-cuda-outputs) for the exact selection. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The `natten` marker selects that smoke alone. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. Wider legacy model and attention cases still require a device audit before use. Record the SHA, failures, skips and device with each owner result.
+The focused `cuda` marker covers four equivalence checks, two replay precisions, four CUDA preparation controls, two cache prediction shapes, one two-device Gloo prediction and one strict NATTEN smoke. See the [preparation against direct cuda outputs](../MANUAL_CHECKS.md#preparation-against-direct-cuda-outputs) for the exact selection. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The layer matrix selects 73 ordinary CUDA cases plus separate BF16 and compilation checks. The `natten` marker selects one smoke and 21 additional hardware cases across two files. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. See [specialized layer selectors](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for the audited suites. Record the SHA, failures, skips and device with each owner result.
 
 **Runtime unverified — owner-run.**

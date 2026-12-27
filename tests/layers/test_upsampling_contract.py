@@ -77,7 +77,6 @@ def test_mismatched_scale_fails_before_installation():
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("width,tile", [(9, 6), (17, 8), (21, 10)])
 def test_cuda_fp64_shifted_bilinear_shared_input_gradients(width, tile):
     """Disjoint output ownership must sum overlapping low-resolution gradients."""
@@ -121,7 +120,6 @@ def test_missing_reverse_geometry_and_preserved_module_state():
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_nearest_shifted_tile_masks_interior_not_true_edge():
     source = torch.ones(1, 1, 3, 4, device="cuda", dtype=torch.float64, requires_grad=True)
     layer = StreamingUpsample2d.from_reference(nn.Upsample(scale_factor=2, mode="nearest"), geometry("nearest"))
@@ -133,7 +131,6 @@ def test_nearest_shifted_tile_masks_interior_not_true_edge():
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_missing_tile_context_has_actionable_error():
     layer = StreamingUpsample2d.from_reference(nn.Upsample(scale_factor=2, mode="nearest"), geometry("nearest"))
     with pytest.raises(RuntimeError, match="begin_tile.*boundary sides"):
@@ -154,7 +151,6 @@ def test_full_backward_hook_registered_after_installation_survives_restoration()
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_standalone_nearest_forward_without_tile_context():
     source = torch.ones(1, 1, 3, 4, device="cuda", dtype=torch.float64)
     for layer in (StreamingUpsample2d(scale_factor=2, mode="nearest"),
@@ -163,7 +159,6 @@ def test_standalone_nearest_forward_without_tile_context():
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_standalone_nearest_backward_requires_boundary_sides():
     source = torch.ones(1, 1, 3, 4, device="cuda", requires_grad=True)
     layer = StreamingUpsample2d(scale_factor=2, mode="nearest")

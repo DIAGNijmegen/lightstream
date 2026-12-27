@@ -1,16 +1,10 @@
 import copy
 import os
+from types import SimpleNamespace
 
 import pytest
 import torch
 from torch import nn
-
-if os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1":
-    import timm  # noqa: F401
-    import natten  # noqa: F401
-else:
-    pytest.importorskip("timm")
-    pytest.importorskip("natten")
 
 from lightstream.core.layers import (
     ChannelLayerNorm,
@@ -35,14 +29,30 @@ _SAME_LAYOUT_RTOL = 2e-4
 _SAME_LAYOUT_ATOL = 2e-5
 
 
-def test_named_nat_factory_rejects_nonzero_stochastic_rates(monkeypatch):
+@pytest.fixture
+def architecture_only(monkeypatch):
+    """Use shape-only parameters and reject both model calls and backend creation."""
+    from lightstream.models.nat import nchw
+
+    def unexpected_execution(*args, **kwargs):
+        pytest.fail("Architecture checks must never run a module or resolve attention")
+
+    monkeypatch.setattr(nn.Module, "_call_impl", unexpected_execution)
+    monkeypatch.setattr(nchw, "NCHWNATLayer", unexpected_execution)
+    with torch.device("meta"):
+        yield
+
+
+@pytest.mark.cpu_safe
+def test_named_nat_factory_rejects_nonzero_stochastic_rates(monkeypatch, architecture_only):
     from lightstream.models.nat import factories
     monkeypatch.setattr(factories, "prepare_streaming", lambda build, **kwargs: build())
     with pytest.raises(ValueError, match="stochastic"):
         factories.streaming_nat_tiny(tile_size=32, model_kwargs={"drop_rate": 0.1})
 
 
-def test_nchw_nat_constructor_defaults_stochastic_rates_to_zero():
+@pytest.mark.cpu_safe
+def test_nchw_nat_constructor_defaults_stochastic_rates_to_zero(architecture_only):
     model = NCHWNAT(
         embed_dim=8,
         mlp_ratio=2,
@@ -51,10 +61,13 @@ def test_nchw_nat_constructor_defaults_stochastic_rates_to_zero():
     )
 
     assert len(model.levels) == 4
+    assert all(not level.blocks for level in model.levels)
+    assert all(weight.is_meta for weight in model.parameters())
 
 
+@pytest.mark.cpu_safe
 @pytest.mark.parametrize("setting", ["drop_rate", "attn_drop_rate", "drop_path_rate"])
-def test_nchw_nat_rejects_nonzero_stochastic_rates(setting):
+def test_nchw_nat_rejects_nonzero_stochastic_rates(setting, architecture_only):
     with pytest.raises(ValueError, match=setting):
         NCHWNAT(
             embed_dim=8,
@@ -178,6 +191,7 @@ def _assert_close_with_diagnostics(
     torch.testing.assert_close(actual, expected, rtol=rtol, atol=atol, msg=message)
 
 
+@pytest.mark.cpu_safe
 def test_close_diagnostics_identify_parameter_cycle_and_error_scales():
     with pytest.raises(AssertionError) as error:
         _assert_close_with_diagnostics(
@@ -198,11 +212,14 @@ def test_close_diagnostics_identify_parameter_cycle_and_error_scales():
     assert "max_tensor_magnitude=2" in message
 
 
+@pytest.mark.cpu_safe
 def test_close_diagnostics_keep_image_gradients_in_input_coordinates():
     class FakeStreaming:
         tile_shape = (1, 3, 10, 10)
-        _output_stride_per_output = [torch.tensor([1, 4, 4])]
-        _last_forward_tiles = [(y, x, None) for y in (0, 6, 8) for x in (0, 6, 8)]
+        geometry = SimpleNamespace(output_stride_per_output=[torch.tensor([1, 4, 4])])
+        _forward_state = SimpleNamespace(
+            tiles=[(y, x, None) for y in (0, 6, 8) for x in (0, 6, 8)]
+        )
 
         @staticmethod
         def _compute_valid_output_sizes():
@@ -233,7 +250,8 @@ def test_close_diagnostics_keep_image_gradients_in_input_coordinates():
     assert "tile_boundary=(y=shifted, x=shifted)" in message
 
 
-def test_nchw_conv_downsampler_architecture():
+@pytest.mark.cpu_safe
+def test_nchw_conv_downsampler_architecture(architecture_only):
     downsampler = ConvDownsampler(dim=5)
 
     assert downsampler.reduction.in_channels == 5
@@ -249,21 +267,19 @@ def test_nchw_conv_downsampler_architecture():
 @pytest.fixture(scope="session")
 def natten_backend():
     """Load only the production NATTEN API for real-backend parity tests."""
+    if not torch.cuda.is_available():
+        pytest.fail("Real attention requires CUDA before backend import")
     try:
         import natten as backend
+        import timm  # noqa: F401
     except ImportError:
         if os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1":
             pytest.fail(
                 "the production NAT job requires the real NATTEN backend; "
                 "install the pinned 'nat' optional dependency"
             )
-        pytest.skip("optional NATTEN backend is not installed")
+        pytest.skip("optional NATTEN and timm installation required")
 
-    if os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1":
-        assert torch.cuda.is_available(), (
-            "the production NAT job requires a CUDA-capable runner; "
-            "torch.cuda.is_available() is false"
-        )
     assert backend.__version__ == SUPPORTED_NATTEN_VERSION, (
         "real-NATTEN parity tests require the v0.17.5-blackwell build; "
         f"found NATTEN {backend.__version__!r}"
@@ -319,8 +335,10 @@ class _LinearNHWCBackend(nn.Module):
 
 
 @pytest.mark.cuda_integration
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
+@pytest.mark.cuda
 def test_streaming_attention_supports_explicit_cuda_bfloat16_autocast():
+    if not torch.cuda.is_bf16_supported():
+        pytest.fail("The attention autocast check requires CUDA BF16 support")
     backend = _LinearNHWCBackend().cuda()
     reference = copy.deepcopy(backend)
     attention = StreamingNeighborhoodAttention2D(attention=backend)
@@ -533,6 +551,7 @@ class _NHWCNATLayer(nn.Module):
         return x + mlp
 
 
+@pytest.mark.cuda
 def test_nchw_wrapper_and_manual_halo_oracle_match_values_gradients_and_step():
     torch.manual_seed(5)
     reference = NeighborhoodAttention2D(
@@ -564,13 +583,14 @@ def test_nchw_wrapper_and_manual_halo_oracle_match_values_gradients_and_step():
         torch.testing.assert_close(dict(tiled.named_parameters())[name], parameter)
 
 
+@pytest.mark.cuda
 def test_streaming_metadata_conversion_cache_and_restoration():
     module = NeighborhoodAttention2D(attention=_LocalNHWCBackend(kernel_size=3))
     reference_module = copy.deepcopy(module)
     image = torch.randn(2, 4, 11, 13, requires_grad=True)
     streaming_image = image.detach().clone().requires_grad_(True)
     reference = reference_module(image)
-    streaming = StreamingCNN(module, tile_shape=(2, 4, 7, 8), copy_to_gpu=True)
+    streaming = StreamingCNN(module, tile_shape=(2, 4, 7, 8), copy_to_gpu=True, statistics_on_cpu=False)
 
     assert isinstance(streaming.stream_module, StreamingNeighborhoodAttention2D)
     assert streaming.stream_module.stride == (1, 1)
@@ -593,8 +613,10 @@ def test_streaming_metadata_conversion_cache_and_restoration():
     assert type(streaming.stream_module) is NeighborhoodAttention2D
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 def test_real_natten_nhwc_matches_untiled_nchw_wrapper(natten_backend):
-    """The adapter must be only a layout conversion around NATTEN 0.21.7."""
+    """The adapter must be only a layout conversion around NATTEN 0.17.5."""
     torch.manual_seed(101)
     direct = _make_natten(
         natten_backend, channels=8, heads=2, kernel_size=3, dilation=1
@@ -631,6 +653,8 @@ def test_real_natten_nhwc_matches_untiled_nchw_wrapper(natten_backend):
     _assert_named_parameter_state_matches(wrapped.attention, direct)
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 @pytest.mark.parametrize(
     ("kernel_size", "dilation", "heads", "batch", "image_shape", "query_shape"),
     [
@@ -671,7 +695,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
     streaming = StreamingCNN(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
-        copy_to_gpu=True,
+        copy_to_gpu=True, statistics_on_cpu=False,
     )
 
     full_output = full_module(full_input)
@@ -718,6 +742,8 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
     _assert_named_parameter_state_matches(streaming.stream_module, full_module)
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 @pytest.mark.parametrize(
     ("first", "second"),
     [
@@ -780,7 +806,7 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
     streaming = StreamingCNN(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
-        copy_to_gpu=True,
+        copy_to_gpu=True, statistics_on_cpu=False,
     )
     streamed_layers = list(streaming.stream_module)
     assert all(
@@ -845,6 +871,8 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
     run_cycle(1)
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 @pytest.mark.parametrize(
     ("active_queries", "region"),
     [
@@ -902,7 +930,7 @@ def test_shifted_final_tiles_sparse_query_gradients_match_full_frame(
     streaming = StreamingCNN(
         copy.deepcopy(base),
         tile_shape=(batch, channels, *tile_shape),
-        copy_to_gpu=True,
+        copy_to_gpu=True, statistics_on_cpu=False,
     )
     full_input = torch.randn(
         batch, channels, *image_shape, dtype=torch.float32, requires_grad=True
@@ -948,6 +976,7 @@ def test_shifted_final_tiles_sparse_query_gradients_match_full_frame(
         )
 
 
+@pytest.mark.cuda
 def test_channel_layer_norm_affine_gradients_keep_attention_halo_contributions():
     """LayerNorm affine gradients include halo dependencies of owned queries."""
     torch.manual_seed(8642)
@@ -974,7 +1003,7 @@ def test_channel_layer_norm_affine_gradients_keep_attention_halo_contributions()
     streaming = StreamingCNN(
         copy.deepcopy(base),
         tile_shape=(batch, channels, *tile_shape),
-        copy_to_gpu=False,
+        copy_to_gpu=False, statistics_on_cpu=False,
     )
     full_input = torch.randn(batch, channels, *image_shape, requires_grad=True)
     streaming_input = full_input.detach().clone().requires_grad_(True)
@@ -995,6 +1024,8 @@ def test_channel_layer_norm_affine_gradients_keep_attention_halo_contributions()
         )
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 def test_nat_small_default_rates_have_no_drop_path(natten_backend):
     """The upstream NAT architecture defaults to deterministic stochastic rates."""
     from lightstream.models.nat.nat import NAT
@@ -1005,6 +1036,8 @@ def test_nat_small_default_rates_have_no_drop_path(natten_backend):
     assert all(module.p == 0 for module in model.modules() if isinstance(module, nn.Dropout))
 
 
+@pytest.mark.cuda
+@pytest.mark.natten
 def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend):
     """The first complete stage stays exact at the shifted stride-2 boundary.
 
@@ -1020,6 +1053,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
         mlp_ratio=2,
         depths=[1, 1, 1, 1],
         num_heads=[1, 2, 4, 8],
+        attention_backend="natten",
         drop_path_rate=0.0,
         kernel_size=3,
         drop_rate=0.0,
@@ -1032,7 +1066,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     full_prefix = copy.deepcopy(prefix)
     tile_shape = (1, 3, 257, 261)
     image_shape = (339, 351)
-    streaming = StreamingCNN(prefix, tile_shape=tile_shape, copy_to_gpu=True)
+    streaming = StreamingCNN(prefix, tile_shape=tile_shape, copy_to_gpu=True, statistics_on_cpu=False)
 
     value = torch.randn(1, 3, *image_shape)
     expected = full_prefix(value)

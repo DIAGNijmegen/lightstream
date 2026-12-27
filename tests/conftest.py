@@ -25,7 +25,6 @@ def pytest_ignore_collect(collection_path, config):
     strict real-backend smoke imports its helpers only after CUDA checks.
     """
     optional_modules = {
-        "tests/layers/test_streamingneighborhoodattention.py",
         "tests/models/test_streaming_nat_constructor.py",
         "tests/models/test_streaming_nat_variants.py",
     }

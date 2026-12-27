@@ -1,8 +1,6 @@
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 from lightstream.core.engine.layer_conversion import convert_modules_for_streaming, reset_converted_modules
 from lightstream.core.engine.state import ForwardState
-import sys
-import types
 
 import pytest
 import torch
@@ -27,6 +25,7 @@ def _assert_no_channel_layer_norm_affine_keys(module: torch.nn.Module) -> None:
     assert _channel_layer_norm_affine_keys(module) == set()
 
 
+@pytest.mark.cuda
 def test_channel_layer_norm_matches_nhwc_layer_norm():
     torch.manual_seed(7)
     module = ChannelLayerNorm(3, eps=1e-6, elementwise_affine=True)
@@ -39,6 +38,7 @@ def test_channel_layer_norm_matches_nhwc_layer_norm():
     torch.testing.assert_close(module(x), expected)
 
 
+@pytest.mark.cuda
 def test_channel_layer_norm_statistics_passthrough_returns_input_identity():
     torch.manual_seed(8)
     module = ChannelLayerNorm(3, eps=1e-6, elementwise_affine=True)
@@ -55,8 +55,8 @@ def test_channel_layer_norm_statistics_passthrough_returns_input_identity():
     torch.testing.assert_close(module(x), normal_output)
 
 
-def test_scnn_toggles_channel_layer_norm_statistics_passthrough(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_scnn_toggles_channel_layer_norm_statistics_passthrough():
 
     from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -75,6 +75,7 @@ def test_scnn_toggles_channel_layer_norm_statistics_passthrough(monkeypatch):
     assert norm._streaming_statistics_passthrough is False
 
 
+@pytest.mark.cuda
 def test_channel_layer_norm_rejects_non_4d_input():
     module = ChannelLayerNorm(3)
 
@@ -82,6 +83,7 @@ def test_channel_layer_norm_rejects_non_4d_input():
         module(torch.randn(2, 3, 5))
 
 
+@pytest.mark.cuda
 def test_channel_layer_norm_rejects_channel_mismatch():
     module = ChannelLayerNorm(3)
 
@@ -89,17 +91,14 @@ def test_channel_layer_norm_rejects_channel_mismatch():
         module(torch.randn(2, 4, 5, 7))
 
 
+@pytest.mark.cpu_safe
 def test_channel_layer_norm_is_public_from_layers_package():
     assert ImportedChannelLayerNorm is ChannelLayerNorm
     assert StreamingChannelLayerNorm.__name__ == "StreamingChannelLayerNorm"
 
 
-def test_constructor_considers_only_channel_layer_norm_streamable(monkeypatch):
-    # The constructor imports StreamingCNN, whose module imports numpy for full
-    # streaming execution. This test only needs the constructor keep-list, so a
-    # minimal import-time stub keeps the unit test focused when numpy is not
-    # installed in the local environment.
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_constructor_considers_only_channel_layer_norm_streamable():
     from lightstream.core.constructor import StreamingConstructor
 
     model = torch.nn.Sequential(
@@ -107,14 +106,14 @@ def test_constructor_considers_only_channel_layer_norm_streamable(monkeypatch):
         ChannelLayerNorm(3),
         torch.nn.LayerNorm(3),
     )
-    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=True)
+    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=False)
 
     assert ChannelLayerNorm in constructor.keep_modules
     assert torch.nn.LayerNorm not in constructor.keep_modules
 
 
-def test_convert_to_identity_skips_children_of_kept_channel_layer_norm(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_convert_to_identity_skips_children_of_kept_channel_layer_norm():
     from lightstream.core.constructor import StreamingConstructor
 
     model = torch.nn.Sequential(
@@ -123,7 +122,7 @@ def test_convert_to_identity_skips_children_of_kept_channel_layer_norm(monkeypat
             torch.nn.ReLU(),
         ),
     )
-    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=True)
+    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=False)
 
     constructor.convert_to_identity(model)
 
@@ -133,8 +132,8 @@ def test_convert_to_identity_skips_children_of_kept_channel_layer_norm(monkeypat
     assert isinstance(model[0][1], torch.nn.Identity)
 
 
-def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm():
 
     from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -166,8 +165,8 @@ def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm(monk
     torch.testing.assert_close(model[2].norm.bias, torch.tensor([-1.0, 0.0, 1.0]))
 
 
-def test_streaming_statistics_hooks_include_channel_layer_norm(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cuda
+def test_streaming_statistics_hooks_include_channel_layer_norm():
 
     from lightstream.core.scnn.scnn import StreamingCNN
     from lightstream.core.scnn.utils import Lost
@@ -197,6 +196,7 @@ def test_streaming_statistics_hooks_include_channel_layer_norm(monkeypatch):
     assert stats["output_stride"].tolist() == [1, 1, 1]
 
 
+@pytest.mark.cpu_safe
 def test_streaming_channel_layer_norm_conversion_preserves_parameters_and_metadata():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
@@ -236,6 +236,7 @@ def test_streaming_channel_layer_norm_conversion_preserves_parameters_and_metada
     torch.testing.assert_close(restored.norm.bias, module.norm.bias)
 
 
+@pytest.mark.cpu_safe
 def test_streaming_channel_layer_norm_state_dict_matches_channel_layer_norm_keys():
     module = ChannelLayerNorm(3, eps=1e-4, elementwise_affine=True)
     streaming = StreamingChannelLayerNorm.from_channel_layer_norm(module)
@@ -248,6 +249,7 @@ def test_streaming_channel_layer_norm_state_dict_matches_channel_layer_norm_keys
     torch.testing.assert_close(streaming.norm.bias, module.norm.bias)
 
 
+@pytest.mark.cpu_safe
 def test_streaming_channel_layer_norm_state_dict_without_affine_matches_channel_layer_norm_keys():
     module = ChannelLayerNorm(3, eps=1e-4, elementwise_affine=False)
     streaming = StreamingChannelLayerNorm.from_channel_layer_norm(module)
@@ -257,6 +259,7 @@ def test_streaming_channel_layer_norm_state_dict_without_affine_matches_channel_
     streaming.load_state_dict(module.state_dict())
 
 
+@pytest.mark.cpu_safe
 def test_channel_layer_norm_stores_constructor_metadata():
     module = ChannelLayerNorm(5, eps=1e-3, elementwise_affine=False)
 
@@ -265,6 +268,7 @@ def test_channel_layer_norm_stores_constructor_metadata():
     assert module.elementwise_affine is False
 
 
+@pytest.mark.cpu_safe
 def test_streaming_channel_layer_norm_conversion_uses_channel_layer_norm_metadata():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
@@ -282,6 +286,7 @@ def test_streaming_channel_layer_norm_conversion_uses_channel_layer_norm_metadat
     assert streaming.elementwise_affine == module.elementwise_affine
 
 
+@pytest.mark.cpu_safe
 def test_streaming_channel_layer_norm_conversion_rejects_replaced_norm():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
@@ -291,6 +296,7 @@ def test_streaming_channel_layer_norm_conversion_rejects_replaced_norm():
     with pytest.raises(TypeError, match="module.norm to be nn.LayerNorm"):
         StreamingChannelLayerNorm.from_channel_layer_norm(module)
 
+@pytest.mark.cpu_safe
 def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
     from lightstream.core.scnn.scnn import StreamingCNN
     from lightstream.core.layers import StreamingChannelLayerNorm
@@ -317,6 +323,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
     assert scnn.geometry.module_stats == {streaming_norm: stats}
 
 
+@pytest.mark.cpu_safe
 def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
     from lightstream.core.scnn.scnn import StreamingCNN
     from lightstream.core.layers import StreamingChannelLayerNorm
@@ -340,6 +347,7 @@ def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
     assert scnn.geometry.module_stats == {norm: stats}
 
 
+@pytest.mark.cuda
 def test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_backward():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
@@ -377,6 +385,7 @@ def test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_bac
     )
 
 
+@pytest.mark.cuda
 def test_streaming_channel_layer_norm_affine_grads_include_all_upstream_contributions():
     from lightstream.core.layers import StreamingChannelLayerNorm
     from lightstream.core.scnn.utils import Box, Lost, Sides
@@ -402,6 +411,7 @@ def test_streaming_channel_layer_norm_affine_grads_include_all_upstream_contribu
     torch.testing.assert_close(streaming.norm.bias.grad, expected_grad_bias)
 
 
+@pytest.mark.cuda
 def test_streaming_channel_layer_norm_without_affine_backpropagates_input():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
@@ -427,16 +437,33 @@ def test_streaming_channel_layer_norm_without_affine_backpropagates_input():
     torch.testing.assert_close(x_streaming.grad, x.grad)
 
 
-def test_backward_streaming_module_predicate_includes_existing_and_layer_norm_types(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+@pytest.mark.cpu_safe
+def test_backward_streaming_module_predicate_includes_existing_and_layer_norm_types():
+    """Check observable pass and tile state for both callback protocols."""
+    from types import SimpleNamespace
 
-    from lightstream.core.engine.lifecycle import _is_backward_streaming_module
-    from lightstream.core.layers import StreamingChannelLayerNorm, StreamingConv2d, StreamingUpsample2d
+    from lightstream.core.engine.lifecycle import bind_lifecycle
+    from lightstream.core.engine.tiled_backward import reset_replay_layer
+    from lightstream.core.geometry import Box, Sides
+    from lightstream.core.layers import StreamingConv2d, StreamingUpsample2d
 
-    assert _is_backward_streaming_module(StreamingConv2d(3, 3, kernel_size=1))
-    assert _is_backward_streaming_module(StreamingUpsample2d(scale_factor=2.0, mode="bilinear"))
-    assert _is_backward_streaming_module(StreamingChannelLayerNorm(3))
-    assert not _is_backward_streaming_module(torch.nn.ReLU())
+    convolution = StreamingConv2d(3, 3, kernel_size=1)
+    resize = StreamingUpsample2d(scale_factor=2.0, mode="bilinear")
+    norm = StreamingChannelLayerNorm(3)
+    relu = torch.nn.ReLU()
+    model = torch.nn.Sequential(convolution, norm, relu, resize)
+    callbacks, locations = bind_lifecycle(model)
+    assert locations == (norm,)
+    box = Box(5, 7, 3, 8, Sides(False, False, True, True))
+    context = SimpleNamespace(input_box=box)
+    with callbacks.pass_(None, "backward"), callbacks.tile(context):
+        for layer in locations:
+            layer.input_loc = box
+        assert convolution.input_loc == resize.input_loc == norm.input_loc == box
+        assert not hasattr(relu, "input_loc")
+    for layer in (convolution, norm, resize):
+        reset_replay_layer(layer)
+        assert layer.input_loc == Box(0, 0, 0, 0, None)
 
 
 class SmallChannelLayerNormNet(torch.nn.Module):
@@ -455,10 +482,6 @@ class SmallChannelLayerNormNet(torch.nn.Module):
 
 
 def _make_channel_norm_scnn(model: torch.nn.Module, *, tile_size: int, saliency: bool = False):
-    try:
-        import numpy  # noqa: F401
-    except ModuleNotFoundError:
-        sys.modules["numpy"] = types.ModuleType("numpy")
     from lightstream.core.scnn.scnn import StreamingCNN
 
     return StreamingCNN(
@@ -542,14 +565,17 @@ def _assert_channel_norm_scnn_parity(elementwise_affine: bool):
         _assert_no_channel_layer_norm_affine_keys(stream_module)
 
 
+@pytest.mark.cuda
 def test_scnn_channel_layer_norm_forward_backward_parity():
     _assert_channel_norm_scnn_parity(elementwise_affine=True)
 
 
+@pytest.mark.cuda
 def test_scnn_channel_layer_norm_elementwise_affine_false_forward_backward_parity():
     _assert_channel_norm_scnn_parity(elementwise_affine=False)
 
 
+@pytest.mark.cuda
 def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     """Pointwise replay gives non-owned overlap positions zero upstream gradient."""
     torch.manual_seed(303)
@@ -573,10 +599,6 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     reference_output = reference(reference_image)
     reference_output.backward(upstream)
 
-    try:
-        import numpy  # noqa: F401
-    except ModuleNotFoundError:
-        sys.modules["numpy"] = types.ModuleType("numpy")
     from lightstream.core.scnn.scnn import StreamingCNN
 
     scnn = StreamingCNN(
@@ -672,6 +694,7 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     )
 
 
+@pytest.mark.cuda
 def test_streaming_channel_layer_norm_rejects_non_4d_input():
     module = StreamingChannelLayerNorm(3)
 
@@ -679,6 +702,7 @@ def test_streaming_channel_layer_norm_rejects_non_4d_input():
         module(torch.randn(2, 3, 5))
 
 
+@pytest.mark.cuda
 def test_streaming_channel_layer_norm_rejects_channel_mismatch():
     module = StreamingChannelLayerNorm(3)
 

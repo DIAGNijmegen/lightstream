@@ -13,10 +13,6 @@ from torch import nn
 @pytest.mark.cuda_integration
 def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
     required = os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1"
-    if not torch.cuda.is_available():
-        if required:
-            pytest.fail("NATTEN GPU smoke test requires a visible CUDA device")
-        pytest.skip("optional NATTEN GPU smoke test requires CUDA")
     if required:
         import natten
     else:
