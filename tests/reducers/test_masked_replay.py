@@ -156,16 +156,22 @@ def _check_heads(family, engine, actual):
 
 
 def _check_grid(state, shape, size):
-    """Prove each intended ownership regime using the recorded input origins."""
-    starts = {(y, x) for y, x, _ in state.tiles}
-    if shape == (size, size):
-        assert starts == {(0, 0)}
-    elif shape == (2 * size, 2 * size):
-        assert starts == {(0, 0), (0, size), (size, 0), (size, size)}
-    else:
-        # The last window shifts onto an earlier one on the coarse grid.
-        columns = sorted({x for _, x in starts})
-        assert 0 < columns[-1] - columns[-2] < size
+    """Compare every input origin with the hand-planned stride-two grid."""
+    # A complete 2x2 window is needed for each sample. For a 9x11 image
+    # and size 4, the last nominal offsets (5, 7) align to (6, 8).
+    # The rows overlap, but the columns are disjoint even on the output grid.
+    grids = {
+        ((8, 8), 8): ((0,), (0,)),
+        ((9, 11), 4): ((0, 4, 6), (0, 4, 8)),
+        ((9, 11), 8): ((0, 2), (0, 4)),
+        ((16, 16), 8): ((0, 8), (0, 8)),
+        ((17, 19), 8): ((0, 8, 10), (0, 8, 12)),
+        ((17, 19), 12): ((0, 6), (0, 8)),
+        ((21, 27), 8): ((0, 8, 14), (0, 8, 16, 20)),
+        ((21, 27), 12): ((0, 10), (0, 12, 16)),
+    }
+    rows, columns = grids[tuple(shape), size]
+    assert [(y, x) for y, x, _ in state.tiles] == [(y, x) for y in rows for x in columns]
 
 
 def _compare(reference, family, image, domain, sizes):

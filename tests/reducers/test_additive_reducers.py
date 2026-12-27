@@ -91,6 +91,13 @@ class IntegerCountReducer(AdditiveReducer):
         super().__init__(accumulator_dtype=torch.float64)
         self.scale = torch.nn.Parameter(torch.tensor(1.7, dtype=torch.float64))
 
+    def cache_fingerprint(self):
+        """Version the weighted sum and integer count independently of learned scale."""
+        return (
+            "integer-count", 1, str(self.accumulator_dtype),
+            self.mask_resize, self.mask_resize_mode,
+        )
+
     def compute_tile_statistics(self, values, gates, *, valid_mask=None):
         weighted_values = torch.where(valid_mask, values * gates, 0)
         return weighted_values.sum((-2, -1), keepdim=True), valid_mask.sum((-2, -1), keepdim=True)
