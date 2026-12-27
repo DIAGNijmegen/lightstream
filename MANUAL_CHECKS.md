@@ -463,7 +463,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 492 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 493 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -735,7 +735,32 @@ Expect six passes across nano and pico. Compare the native and channel-first con
 
 ## 5. Packaging and docs
 
-Return to the general environment from section 1. Install the optional tools once.
+### Check API discovery on a laptop
+
+In the existing test environment run `python -m pytest -ra -m cpu_safe tests/test_documentation_references.py`. Expect one pass. A missing package marker or renamed source definition can prevent a generated section from loading.
+
+For the site alone, use a fresh sibling environment in PowerShell. These commands install the documentation tools listed under `docs` in `pyproject.toml`. They avoid changing Poetry's copy of `build`. Stop on an error and keep the first warning. The source reader searches the repository root with inspection disabled.
+
+```powershell
+$docsDir = Join-Path (Split-Path (Get-Location).Path) 'lightstream-site-venv'
+if (Test-Path -LiteralPath $docsDir) { throw 'Choose a new directory or use the existing docs interpreter' }
+python -m venv $docsDir
+if ($LASTEXITCODE -ne 0) { throw 'Environment creation failed' }
+$docsPython = Join-Path $docsDir 'Scripts\python.exe'
+& $docsPython -m pip install mkdocs "mkdocstrings[python]" mkdocs-material mkdocs-caption
+if ($LASTEXITCODE -ne 0) { throw 'Check the docs requirements' }
+& $docsPython -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Resolve the docs environment conflict' }
+& $docsPython -m mkdocs build --strict --site-dir ../lightstream-check-site
+if ($LASTEXITCODE -ne 0) { throw 'Read the first strict site failure' }
+& $docsPython -m mkdocs serve --dev-addr 127.0.0.1:8000
+```
+
+Open [the geometry reference](http://127.0.0.1:8000/api/geometry/). Under **Describe a call**, look for `Operand` and `SpatialOperand`. Expect the strict build to exit successfully without warnings and show both definitions. A name in source alone cannot prove the static reader can reach it. Use Ctrl+C to stop the preview.
+
+### Build the distributions and site together
+
+Return to the dedicated project environment in section 1 for the wheel, source archive and installed examples. Keep Poetry’s own tool environment separate.
 
 ```sh
 python -m pip install -e ".[docs]" build
