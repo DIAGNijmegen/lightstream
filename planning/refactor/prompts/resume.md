@@ -25,6 +25,9 @@ integration checks by inspecting diffs and Git history. Recompute readiness
 after each integration, dependency change or reopening. Continue eligible work without routine confirmation.
 Use planning/refactor/prompts/worker.md for Terra assignments. If Terra
 is unavailable, give me filled briefs and worktree paths for manual launch.
+After reconciliation, follow the Waiting for Terra section in the
+orchestration guide. Reuse the recorded assignment and wait for completion or a blocker
+when no independent task is ready. Avoid polling Git or GitHub.
 Verify GitHub updates and checkpoint #373 at milestones and before stopping.
 Reconcile MANUAL_CHECKS.md against changes since the last guide review
 in #373 and all active PRs. Continue the runbook's guide maintenance rule

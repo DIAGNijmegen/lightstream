@@ -48,7 +48,14 @@ For a reported failure, compare the affected diff against the last known good re
 
 - Stephan handles dependency installation, CUDA and NATTEN setup, compilation, distributed runs, profiling, benchmarks, package and docs builds, and all test and example execution. Agents handle implementation, static reasoning, test design, failure analysis, Git and GitHub administration.
 - Give each worker the relevant specification sections, skills and inventory entries. Expand context when an interface or risk crosses boundaries. Sol reviews routine changes. Use independent review for complex or high-risk work, including geometry, gradients, caches, lifecycle and distributed behavior. Apply the review policy above.
-- Prefer completion notifications. Check state at dispatch, after changes and on recovery. Avoid repeated polling, full log dumps and duplicate summaries. Ask first for the failing case, command, SHA and relevant traceback. Link existing evidence and keep checkpoints short.
+- Ask first for the failing case, command, SHA and relevant traceback. Link existing evidence and keep checkpoints short.
+
+### Waiting for Terra
+
+1. **At dispatch**, confirm the claim, base SHA, isolated worktree and owned paths once. Ask Terra to send the final commit SHA when finished and to report blockers or ownership conflicts immediately.
+2. **While Terra works**, continue independent work that is ready. If the next decision depends on Terra, use the agent wait facility until a completion message, blocker or owner message arrives. If a routine wait times out, resume waiting.
+3. **Check only when the answer could change a decision.** If Terra reports a blocker, misses an agreed checkpoint, stops unexpectedly or another change affects the assignment, inspect only the affected state. For a missed checkpoint, ask Terra for progress first. Reuse known source and instructions. Skip routine `git status`, `git log`, fetches, worktree listings, agent checks and GitHub refreshes while waiting.
+4. **At handoff**, review the combined diff at the reported SHA and arrange required independent review. Reuse that evidence through integration. Check the reviewed head, current base, protections and CI triggers before merging, then confirm the integrated SHA. Keep the required start, resume, recovery and tracker checkpoints.
 
 ## Reconcile on every start and resume
 

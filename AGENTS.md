@@ -30,7 +30,7 @@ Prefer FP64 CUDA equivalence for every supported network and module. Cover multi
 
 Sol owns [MANUAL_CHECKS.md](MANUAL_CHECKS.md). Workers report changes to owner checks. Follow the [guide maintenance rule](planning/refactor/orchestration.md#keeping-manual-checks-current) before integration.
 
-Follow the [owner checkpoint schedule](MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](planning/refactor/orchestration.md#owner-checkpoints-and-regression-handling). Keep assignments focused, prefer completion notifications and request only relevant log excerpts. Leave environment setup, dependency installation and all execution to Stephan.
+Follow the [owner checkpoint schedule](MANUAL_CHECKS.md#when-to-check-the-refactor) and [regression procedure](planning/refactor/orchestration.md#owner-checkpoints-and-regression-handling). Keep assignments focused and request only relevant log excerpts. After dispatch, [wait for Terra’s notification](planning/refactor/orchestration.md#waiting-for-terra) when no independent work is ready. Leave environment setup, dependency installation and all execution to Stephan.
 
 - Keep supported APIs, specialized autograd, optimizer bindings and examples working. Preserve analytical formulas. No silent measured fallback, benchmark infrastructure or interactive playground.
 - Use four spaces, descriptive names, explicit imports and NumPy-style docstrings. Explain units, ownership and non-obvious constraints.
