@@ -1,8 +1,8 @@
 # Integrated refactor evidence
 
-**Source reviewed** [T46 at `feff804874`](https://github.com/DIAGNijmegen/lightstream/tree/feff804874edc0e8646ac4ed066d2e2e05de4ba6) on `refactor`. This report covers the source through [#482](https://github.com/DIAGNijmegen/lightstream/pull/482). Sol will record the integrated evidence revision in [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) after independent review and approval. Stephan alone decides [T49](issues/T49.md).
+**Implementation reviewed through [T46R at `3c3686ddf5`](https://github.com/DIAGNijmegen/lightstream/tree/3c3686ddf5b4300b33b562ea1f643b91a475fac5).** [#483](https://github.com/DIAGNijmegen/lightstream/pull/483) integrated the API discovery fix on `refactor`. [The T48 integration record](https://github.com/DIAGNijmegen/lightstream/issues/431) pins the final handoff revision after review. [T49](issues/T49.md) belongs to Stephan.
 
-**Publication on hold.** The T46 strict build failed during API discovery. Stephan also reported a dependency conflict in the shared environment. The three historical T47 failures passed on focused reruns. The integrated CPU-safe suite, corrected site and three data examples still need results. CUDA receipts cover only the historical cases listed below.
+**The owner’s focused checks cleared the three T47 failures.** The site correction has passed static review. The strict rebuild, browser inspection, three laptop examples and full data selection remain pending. The CUDA receipts below apply only to the listed selections and revisions. Stephan can decide T49 with these gaps recorded.
 
 ## Evidence by environment
 
@@ -55,12 +55,13 @@ The T41 static default estimate was 492 including eight opt-in symbolic Gloo cas
 
 ```sh
 python -m pytest -ra -m cpu_safe tests
+python -m pytest -ra -m cpu_safe tests/test_documentation_references.py
 python -m mkdocs build --strict --site-dir ../lightstream-check-site
 ```
 
-Stephan's [T46 strict build receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121620498) records **failure** at `feff8048` with Python 3.11.9, mkdocstrings 0.24.0, Python handler 1.7.4 and Griffe 0.38.0. The handler failed to collect `lightstream.core.analytical_geometry.operators.base.Operand`. The corrective revision is tracked in [#430](https://github.com/DIAGNijmegen/lightstream/issues/430). The missing package markers affect discovery. Count the new `__init__.py` markers separately from the 21 geometry implementations below. The operator signatures stay the same. A strict rebuild on that revision is pending.
+Stephan's [T46 strict build receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121620498) records **failure** at `feff8048` with Python 3.11.9, mkdocstrings 0.24.0, Python handler 1.7.4 and Griffe 0.38.0. The handler failed to collect `lightstream.core.analytical_geometry.operators.base.Operand`. [T46R #483](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121755484) added explicit package markers for the operator parent and its spatial family. The reference source guard checks the identifiers and file layout. [The isolated environment instructions](../../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) require one data-only pass, a clean strict build and visible `Operand` and `SpatialOperand` entries. These results remain pending at 3c3686ddf5.
 
-The separate `pip check` failure concerns Poetry 1.5.1 requiring `build<0.11` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior remain unverified.
+The separate `pip check` failure concerns Poetry 1.5.1 requiring `build>=0.10.0,<0.11.0` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior remain unverified.
 
 For the [strict site and three data examples](../../MANUAL_CHECKS.md#strict-site-and-data-examples), follow section 5 for dependencies and copy the single block from each page into the specified sibling file. Check a fresh site index and a clean build exit. All three scripts are pending. These are the only CPU examples in this report.
 
@@ -76,7 +77,7 @@ The [design tree](plan.md) describes responsibilities. The links below follow th
 
 ### Geometry and preparation
 
-[Analytical geometry](../../lightstream/core/analytical_geometry/) contains 24 Python files recursively, including three package initializers and 21 implementation files. The engine consumes the bound plan. Operator formulas have no engine dependency.
+[Analytical geometry](../../lightstream/core/analytical_geometry/) contains 26 Python files recursively, including five package initializers and 21 implementation files. T46R adds two docstring-only package markers. The analytical formulas stay in the same 21 implementation files. The engine consumes the bound plan. Operator formulas have no engine dependency.
 
 | Responsibility | Integrated files and reason for the split |
 | --- | --- |
