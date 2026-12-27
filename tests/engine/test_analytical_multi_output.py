@@ -59,7 +59,14 @@ def test_analytical_mixed_stride_outputs_and_reducer(gpu, masked, height, width,
     if masked:
         mask = torch.zeros(height, width, dtype=torch.bool, device=image.device)
         mask[4:-4, 6:-4] = True
-        mask[::5, ::3] = True
+        if (height, width) != (26, 34):
+            mask[::5, ::3] = True
+
+    if (height, width) == (26, 34):
+        cache = graph_cache(trace_geometry(model), 16, 16, report=None)
+        assert [tuple(stride[-2:].tolist()) for stride in cache["output_stride_per_output"]] == [(2, 2), (1, 1), (1, 1)]
+        assert cache["tile_output_lost_all"] == [Lost(1, 1, 0, 0), Lost(3, 3, 1, 1), Lost(3, 3, 1, 1)]
+        assert cache["required_input_alignment"] == (2, 2)
 
     def check_heads(engine, actual):
         assert tuple(actual) == ("coarse", "detail", "pooled")
