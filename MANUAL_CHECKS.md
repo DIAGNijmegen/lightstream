@@ -313,7 +313,9 @@ Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py
 ```
 
-Expect 22 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
+Expect 24 passes and zero skips. Symbolic tracing uses metadata only. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
+
+The two indexed-buffer cases use metadata only. After a successful or failed trace, the original model must keep its own attributes and module identities. A matching fresh trace must accept the strict plan. A changed graph must still fail validation.
 
 ### Atomic cache storage
 
@@ -463,7 +465,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 495 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 497 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -651,6 +653,14 @@ python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py tes
 ```
 
 By static count expect 74 selected and zero skipped on a fully configured device. Check the CNN, residual, ConvNeXt, segmentation and pooled heads against native PyTorch. Expect all FP64 updates and input and parameter gradients to agree at their recorded tolerances. Watch for a shifted last tile, a missing masked branch gradient or a parameter that no longer receives the optimizer update after preparation. In the fused case six internal payloads must produce a single public prediction. [Reference gradients](#reference-gradients-on-cuda) remain a separate check.
+
+For a strict resampled-gate cache mismatch, use the same CUDA preflight and isolate the three-output case. Disable pytest's result cache if the checkout is read-only.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match -p no:cacheprovider --tb=short
+```
+
+Expect one pass. The geometry inspection precedes strict preparation on another copy. Check that the plan is reused and all three outputs, input and named gradients and the optimizer step match the untiled FP64 reference. A fingerprint rejection stops the check before numerical comparison.
 
 ### Backward replay on CUDA
 

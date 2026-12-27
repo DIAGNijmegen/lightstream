@@ -104,6 +104,8 @@ T19 adds `tests/geometry/test_backward_plan_contract.py` and `tests/geometry/tes
 
 T20 adds `tests/preparation/test_cache.py` and `tests/preparation/test_cache_fingerprint.py` for cache identity, rejection and rebinding without running a model. Existing assertions remain in place.
 
+T40W pairs repeated FX capture of an indexed buffer with `tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match`. Preserve the initial geometry inspection, strict binding to a separate live model, all three outputs and the input, parameter and SGD comparisons.
+
 T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolated file handling and recovery of stored data. Existing assertions remain in place.
 
 T36 adds `tests/geometry/test_local_controls.py` and `tests/extensions/test_custom_sizing.py` for independent geometry and user-defined image sizing across tile plans. Existing assertions remain in place.
