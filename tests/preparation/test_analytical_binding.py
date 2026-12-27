@@ -42,9 +42,9 @@ def test_parameterless_installation_uses_plan_without_probes(monkeypatch):
         raise AssertionError("analytical setup entered a probe or model forward")
 
     model = nn.Identity()
-    monkeypatch.setattr(StreamingEngine, "_configure", forbidden)
-    monkeypatch.setattr(StreamingEngine, "_measure_geometry", forbidden)
-    monkeypatch.setattr(StreamingEngine, "_capture_public_output_spec", forbidden)
+    assert not hasattr(StreamingEngine, "_configure")
+    assert not hasattr(StreamingEngine, "_measure_geometry")
+    assert not hasattr(StreamingEngine, "_capture_public_output_spec")
     monkeypatch.setattr(nn.Identity, "forward", lambda self, input: forbidden())
     engine = prepare(model)
     assert engine.stream_module is model
@@ -191,3 +191,104 @@ def test_failure_after_install_removes_engine_hooks_and_restores_aliases(monkeyp
     assert model.pool is reducer
     assert not original._backward_hooks
     assert original._is_full_backward_hook is None
+
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 16, 16), (2, 4, 7, 8), (1, 2, 8, 9)])
+def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
+    """Cover both channel count and rectangular placement without a real forward."""
+    from lightstream.core.analytical_geometry import cache as cache_api
+    from lightstream.core.scnn.scnn import StreamingCNN
+
+    def reject(*args, **kwargs):
+        pytest.fail("unexpected tensor forward or cold generation")
+
+    monkeypatch.setattr(nn.Identity, "forward", reject)
+    model = nn.Sequential(nn.Identity()).eval()
+    engine = StreamingCNN(model, tile_shape=shape, normalize_on_gpu=False)
+    assert engine._analytical_cache_generated and engine.tile_shape == shape
+    image_shape = (1, shape[1], 29, 35)
+    assert engine._compute_full_output_sizes(SimpleNamespace(shape=image_shape)) == ([29], [35])
+    plan = engine.get_tile_cache()
+    assert engine.restore_analytical() is model
+
+    monkeypatch.setattr(cache_api, "encode_analytical_cache", reject)
+    warm = StreamingEngine(model, tile_shape=shape, state_dict=plan, cache_only=True)
+    assert warm.tile_shape == shape and not warm._analytical_cache_generated
+    assert warm.get_tile_cache() == plan
+    assert warm.restore_analytical() is model
+    with pytest.raises(ValueError):
+        StreamingCNN(model, tile_shape=(*shape[:2], shape[2] + 1, shape[3]),
+                     state_dict=plan, cache_only=True)
+    with pytest.raises(ValueError):
+        StreamingCNN(model, tile_shape=(shape[0], shape[1] + 1, *shape[2:]),
+                     state_dict=plan, cache_only=True)
+
+
+def test_retired_options_and_caches_fail_before_mutation():
+    """Reject obsolete probe options and strict old data before installation."""
+    from lightstream import prepare_streaming
+
+    layer = nn.Conv2d(3, 2, 1)
+    model = nn.Sequential(layer).eval()
+    shape = (1, 3, 8, 8)
+    legacy = {"engine_cache_version": 2, "net_stats": {}}
+    with pytest.raises(ValueError, match="eps"):
+        StreamingEngine(model, shape, eps=1e-5)
+    with pytest.raises(ValueError, match="eps"):
+        prepare_streaming(model, tile_size=8, eps=1e-5)
+    with pytest.raises(ValueError, match="retired|Retired"):
+        StreamingEngine(model, shape, state_dict=legacy, cache_only=True)
+    assert model[0] is layer
+    engine = StreamingEngine(model, shape, state_dict=legacy)
+    assert engine._analytical_cache_generated
+    engine.disable()
+    with pytest.raises(ValueError, match="retired|Retired"):
+        engine.load_tile_cache(legacy)
+    assert engine._analytical_installation is None and model[0] is layer
+    assert legacy == {"engine_cache_version": 2, "net_stats": {}}
+
+
+@pytest.mark.parametrize("shape", [(0, 3, 8, 8), (1, 2, 0, 8), (1, True, 8, 8), (1, 8, 8)])
+def test_direct_incompatible_nchw_shape_is_rejected_before_registration(shape):
+    model = nn.Sequential(nn.Identity())
+    identity = model[0]
+    with pytest.raises(ValueError, match="NCHW"):
+        StreamingEngine(model, shape)
+    assert model[0] is identity
+
+
+@pytest.mark.parametrize("channels,mean,std,field", [
+    (1, None, None, "mean"),
+    (2, [0.2, 0.4], None, "std"),
+    (3, [0.25], [0.5] * 3, "mean"),
+    (3, [0.25] * 3, torch.ones(3, 2), "std"),
+])
+def test_preparation_rejects_mismatched_channel_constants_before_install(channels, mean, std, field):
+    model = nn.Sequential(nn.Conv2d(channels, 3, 1))
+    original = model[0]
+    with pytest.raises(ValueError, match=rf"{field}.*{channels} input channels"):
+        StreamingEngine(model, (1, channels, 12, 14), normalize_on_gpu=True, mean=mean, std=std)
+    assert model[0] is original
+    engine = StreamingEngine(model, (1, channels, 12, 14), normalize_on_gpu=False, mean=mean, std=std)
+    assert not engine.should_normalize
+    assert engine.restore_analytical() is model
+
+
+def test_preparation_owns_statistics_without_precision_loss_or_aliasing():
+    """Neither caller changes nor aliasing across options can mutate the bound constants."""
+    model = nn.Sequential(nn.Conv2d(2, 1, 1)).double()
+    values = torch.tensor([0.1234567890123, 0.56473829103], dtype=torch.float64, requires_grad=True)
+    snapshot = values.detach().clone()
+    engine = StreamingEngine(model, (1, 2, 8, 10), mean=values, std=values.view(2, 1, 1),
+                             normalize_on_gpu=True)
+    for constant in (engine.mean, engine.std):
+        assert constant.shape == (2, 1, 1)
+        assert not constant.requires_grad and constant.dtype == torch.float64
+        assert constant.data_ptr() != values.data_ptr()
+    assert engine.mean.data_ptr() != engine.std.data_ptr()
+    assert "mean" not in engine.state_dict() and "std" not in engine.state_dict()
+    with torch.no_grad():
+        values.fill_(1)
+    torch.testing.assert_close(engine.mean[:, 0, 0], snapshot, rtol=0, atol=0)
+    torch.testing.assert_close(engine.std[:, 0, 0], snapshot, rtol=0, atol=0)

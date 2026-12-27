@@ -50,14 +50,13 @@ def test_engine_identity_and_historical_exports():
     """Each supported entry point resolves to one directly composed class."""
     from lightstream.core import engine, scnn
     from lightstream.core.engine.assembly import _resize_nearest_bool_mask
-    from lightstream.core.engine.statistics_probe import StatisticsProbe
-    from lightstream.core.layers import StatisticsProbe as LayerProbe
     from lightstream.core.scnn.scnn import StreamingCNN, _resize_nearest_bool_mask as historical_resize
 
     assert StreamingEngine.__bases__ == (torch.nn.Module,)
     assert engine.StreamingEngine is scnn.StreamingEngine is StreamingCNN is StreamingEngine
     assert historical_resize is _resize_nearest_bool_mask
-    assert StatisticsProbe is LayerProbe
+    assert "StatisticsProbe" not in engine.__all__
+    assert not hasattr(engine, "StatisticsProbe")
     with pytest.raises(AttributeError):
         getattr(scnn, "MissingEngine")
 
@@ -118,7 +117,7 @@ def test_composed_cache_reload_and_delayed_gradients(route, tile, height, width)
     else:
         engine = StreamingEngine(model, tile_shape=shape, **flags)
     assert isinstance(engine, StreamingEngine)
-    assert (engine.analytical_plan is not None) == (route == "analytical")
+    assert engine.analytical_plan is not None
     cache = engine.get_tile_cache()
     engine.disable()
     assert engine._bindings is None
@@ -137,3 +136,56 @@ def test_composed_cache_reload_and_delayed_gradients(route, tile, height, width)
     assert actual.input_gradient is not None
     assert all(value is not None for value in actual.parameter_gradients.values())
     assert_equivalent(reference, actual, rtol=1e-9, atol=1e-11, tile_shape=shape)
+
+
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("channels", [3, 1, 4])
+@pytest.mark.parametrize("tile,height,width", [(8, 9, 13), (12, 25, 29)])
+def test_raw_pixels_use_cuda_fp64_channel_constants_outside_device_context(channels, tile, height, width):
+    """Match normalized native output and replay when CPU remains the allocation default."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for raw-pixel normalization and replay")
+    from copy import deepcopy
+    from lightstream import prepare_streaming
+
+    torch.manual_seed(47)
+    gpu = torch.device("cuda", torch.cuda.current_device())
+    with torch.device("cpu"):
+        reference = torch.nn.Sequential(
+            torch.nn.Conv2d(channels, 2, 3, padding=1, device=gpu, dtype=torch.float64),
+        ).eval()
+        installed = deepcopy(reference)
+        image = torch.randint(0, 256, (1, channels, height, width), device=gpu, dtype=torch.uint8)
+        before = image.clone()
+        if channels == 3:
+            mean = (0.485, 0.456, 0.406)
+            std = (0.229, 0.224, 0.225)
+            engine = prepare_streaming(installed, tile_size=tile, verbose=False)
+        else:
+            mean = tuple(0.137 * (i + 1) for i in range(channels))
+            std = tuple(0.257 + 0.059 * i for i in range(channels))
+            engine = StreamingEngine(
+                installed, (1, channels, tile, tile), normalize_on_gpu=True,
+                mean=torch.tensor(mean, dtype=torch.float64), std=std, copy_to_gpu=False,
+            )
+        assert engine.mean.device == engine.std.device == image.device
+        assert engine.mean.dtype == engine.std.dtype == torch.float64
+        assert engine.mean.shape == engine.std.shape == (channels, 1, 1)
+        center = torch.tensor(mean, device=gpu, dtype=torch.float64).view(1, channels, 1, 1)
+        spread = torch.tensor(std, device=gpu, dtype=torch.float64).view(1, channels, 1, 1)
+        expected = reference((image.double() / 255 - center) / spread)
+        upstream = torch.randn_like(expected)
+        expected.backward(upstream)
+        with torch.no_grad():
+            observed = engine(image)
+        engine.backward(image, upstream.clone())
+        torch.testing.assert_close(image, before, rtol=0, atol=0)
+        # Reordered FP64 reductions permit only ordinary accumulation drift.
+        torch.testing.assert_close(observed, expected, rtol=1e-10, atol=1e-11)
+        for name, parameter in reference.named_parameters():
+            actual = dict(installed.named_parameters())[name]
+            assert actual.grad is not None and parameter.grad is not None
+            torch.testing.assert_close(actual.grad, parameter.grad, rtol=1e-10, atol=1e-11)
+        assert engine.restore_analytical() is installed

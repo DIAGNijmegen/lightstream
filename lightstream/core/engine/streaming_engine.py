@@ -71,8 +71,17 @@ class StreamingEngine(torch.nn.Module):
         statistics_on_cpu : bool, optional
             Compatibility placement check. False requires a CUDA model.
             Preparation never moves the model or executes an image.
+        mean, std : sequence or torch.Tensor, optional
+            One value per channel. When normalization is active the three-channel
+            defaults require RGB. Pass both vectors for other input grids.
         registry : OperatorRegistry, optional
             Geometry and installation rules local to this preparation.
+
+        Notes
+        -----
+        Direct construction binds a rank-local model and in-memory plan.
+        Use prepare_streaming or StreamingConstructor.prepare_streaming_model
+        for collective preparation and managed cache publication.
         """
         from lightstream._streaming_setup import _prepare_analytical
 
@@ -172,16 +181,13 @@ class StreamingEngine(torch.nn.Module):
         self.gather_input_gradient = bool(saliency)
         self.copy_to_gpu = copy_to_gpu
 
-        if mean is not None and not isinstance(mean, torch.Tensor):
-            mean = torch.Tensor(mean)[:, None, None]
-
-        if std is not None and not isinstance(std, torch.Tensor):
-            std = torch.Tensor(std)[:, None, None]
-
-        self.mean = mean if mean is not None else torch.tensor([0.485, 0.456, 0.406])[:, None, None]
-        self.std = std if std is not None else torch.tensor([0.229, 0.224, 0.225])[:, None, None]
-
         self.should_normalize = normalize_on_gpu
+        self.register_buffer(
+            "mean", self._channel_constants("mean", mean, (0.485, 0.456, 0.406)), persistent=False,
+        )
+        self.register_buffer(
+            "std", self._channel_constants("std", std, (0.229, 0.224, 0.225)), persistent=False,
+        )
 
         self._analytical_installation = None
         self._saliency_hook_modes = {}
@@ -195,6 +201,23 @@ class StreamingEngine(torch.nn.Module):
         self._location_layers = ()
         self._replay_layers = ()
         self._streaming_reducers = []
+
+    def _channel_constants(self, name, supplied, defaults):
+        """Own one C11 tensor per option on the execution device and dtype."""
+        values = defaults if supplied is None else supplied
+        if isinstance(values, torch.Tensor):
+            data = values.detach().to(device=self.device, dtype=self.dtype, copy=True)
+        else:
+            data = torch.tensor(values, device=self.device, dtype=self.dtype)
+        if self.should_normalize:
+            channels = self.tile_shape[1]
+            if tuple(data.shape) not in ((channels,), (channels, 1, 1), (1, channels, 1, 1)):
+                raise ValueError(
+                    f"{name} must supply one value for each of {channels} input channels. "
+                    f"Received shape {tuple(data.shape)}. Supply matching mean and std "
+                    "or disable normalization with normalize_on_gpu=False."
+                )
+        return data.reshape(-1, 1, 1)
 
     def _bind_lifecycle(self):
         """Cache the installed traversal for both passes outside the tile loop."""
@@ -714,13 +737,12 @@ class StreamingEngine(torch.nn.Module):
         tile : torch.Tensor
             Input tile in NCHW layout.
         """
-        tile_norm = tile.to(self.dtype, copy=True)
+        tile_norm = tile.to(device=self.device, dtype=self.dtype, copy=True)
         del tile
         tile_norm.div_(255)
         tile_norm.sub_(self.mean)
         tile_norm.div_(self.std)
-        tile = tile_norm
-        return tile
+        return tile_norm
 
     def _remove_hooks(self):
         """Remove every engine-owned hook and clear its handle list.
