@@ -139,7 +139,7 @@ for call in geometry.calls:
 
 On a hit, preparation still traces the current model. `decode_analytical_cache` validates the graph and configuration, then binds the plan to current providers. To reuse this data, pass `tile_cache=cache, cache_only=True` when preparing another native copy with the same configuration. A strict mismatch fails before installation. Normal preparation regenerates stale data analytically. Use `tile_cache_path` instead of `tile_cache` for managed disk storage. Save learned weights separately.
 
-`StreamingEngine.from_analytical` installs the resolved layers through `engine/analytical_setup.py` under `lightstream/core/`. The installation transaction calls `StreamingConv2d.from_reference` for each convolution. Each replacement retains the original weight and bias objects. The convolution's replay stride describes its **input** grid, so each spatial stride here is one. The engine binds `grad_lost` from the call's `dependency_loss`. The single-head replay overlap is `32 − 26 = 6` in input pixels, even though the input dependency margins are all zero.
+`StreamingEngine.from_analytical` installs the resolved layers through `engine/preparation.py` under `lightstream/core/`. The installation transaction calls `StreamingConv2d.from_reference` for each convolution. Each replacement retains the original weight and bias objects. The convolution's replay stride describes its **input** grid, so each spatial stride here is one. The engine binds `grad_lost` from the call's `dependency_loss`. The single-head replay overlap is `32 − 26 = 6` in input pixels, even though the input dependency margins are all zero.
 
 ## Shift the last tile
 
@@ -201,7 +201,7 @@ The last convolution sees a value of nine at both query centers because the firs
 
 The last tile begins at (48, 48) in both passes. Its right and bottom flags stay set. Replay crops the local output and the matching upstream slice to `[7, 32)` on each axis. The first owned output at local column 7 can depend on tile input columns 4 through 10, including columns 4, 5 and 6 to the left of the owned crop. Keep those dependencies until the tile's autograd computation finishes.
 
-`ImageTilePlan` in `lightstream/core/engine/image_tile_plan.py` supplies the starts. The forward pass records them in row order. `assembly.py` clips each head and uses `_new_value_indices` to copy only the newly owned rectangle. The plan and traversal stay live while the caller forms the upstream gradient.
+`ImageTilePlan` in `lightstream/core/engine/planning.py` supplies the starts. The forward pass records them in row order. `assembly.py` clips each head and uses `_new_value_indices` to copy only the newly owned rectangle. The plan and traversal stay live while the caller forms the upstream gradient.
 
 `StreamingEngine.backward` checks the image and the gradient structure and shapes. For a terminal reducer it starts one replay of the saved statistics. Each recorded tile gets its own coordinates through the autograd call. `tiled_backward.py` uses the same ownership rule for dense outputs. The specialized convolution in `lightstream/core/layers/conv.py` computes the full local input and weight gradients. PyTorch accumulates contributions to the shared input leaf and parameters. Once replay ends, the engine releases the image and reducer state. If replay fails partway through, clear partial gradients and repeat forward before retrying.
 

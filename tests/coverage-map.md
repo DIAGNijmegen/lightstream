@@ -80,6 +80,8 @@ T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile 
 
 T39 adds `tests/reducers` for fully masked payloads and reducer gradient accumulation across domains. Existing assertions remain in place.
 
+T35 adds `tests/engine/test_engine_composition.py` for lazy imports in both orders, alias identity, the failed stitch diagnostic, cache reload, and delayed gradients via each constructor. Measured cache fixtures now select their route explicitly. Observer, saliency, private predicate, output and reducer assembly checks import their live owners. Existing selectors and device markers stay in place. T40 owns layer parity, T47 owns the measured-only retirements.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
