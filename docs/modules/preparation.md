@@ -2,6 +2,27 @@
 
 Use `lightstream.prepare_streaming` to prepare a PyTorch module or a zero-argument factory. The returned `StreamingEngine` is an `nn.Module`. Preparation resolves the model's sampling grids for one tile size. The same engine can handle different compatible image sizes.
 
+## Find a tile before preparing the engine
+
+Use `analyze_geometry` to find the required input height and width. It traces the graph and applies the registered rules without an image, a candidate tile or a numerical forward. Set the model mode first. A padded 3 by 5 convolution loses one row at each edge and two columns on each side. Its smallest tile has one useful output. A 64 by 96 tile leaves a 62 by 92 step.
+
+```python
+from torch import nn
+from lightstream import analyze_geometry, prepare_streaming
+
+model = nn.Sequential(nn.Conv2d(3, 4, (3, 5), padding=(1, 2))).cuda().eval()
+analysis = analyze_geometry(model)
+print(analysis.minimum_tile_size)  # (3, 5)
+print(analysis.explain())
+tile = (64, 96)
+cache = analysis.for_tile(tile)
+engine = prepare_streaming(model, tile_size=tile, tile_cache=cache, cache_only=True)
+```
+
+The example requires CUDA. Use `required_input_alignment` for the spacing of tile origins. Use `tile_multiple` for divisibility of physical tile sizes. An ordinary strided convolution can accept an odd height even when origins must be even. A decoder that upsamples complete cells can require both dimensions to be aligned. Equality with the reported minimum is legal.
+
+Reuse the analysis for additional sizes before installing layers. Each valid request computes one concrete plan including crops, dependencies and the safe step. A blocked request identifies the output, axis and next legal extent. Repeat analysis after changing the graph, mode, provider or module configuration. The public preparation factory expects RGB. For other channel counts use `channels=` during analysis and the matching direct engine shape. Persist only the returned cache. Older plans regenerate in normal mode. Strict reuse rejects a stale schema or a different rectangle.
+
 ## Generate a plan and require reuse
 
 This example requires CUDA. It writes to a new temporary directory and then loads the file using a fresh model with the same configuration. A path is optional. The height and width below are in input pixels.
@@ -95,6 +116,10 @@ For a quick source check, use a small irregular rectangle and compare to an inde
 ## Public API
 
 The direct PyTorch engine also remains available through the historical `StreamingCNN` alias. Use the factory here when starting from a native model. A user-supplied registry controls exactly this preparation, including validation on a hit.
+
+::: lightstream.core.analytical_geometry.analysis.analyze_geometry
+
+::: lightstream.core.analytical_geometry.analysis.GeometryAnalysis
 
 ::: lightstream.streaming.prepare_streaming
 

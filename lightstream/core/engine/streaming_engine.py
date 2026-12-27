@@ -111,8 +111,8 @@ class StreamingEngine(torch.nn.Module):
         ----------
         model : torch.nn.Module
             Original model from the same symbolic trace used for validation.
-        tile_size : int
-            Side length of the RGB tile in input pixels.
+        tile_size : int or tuple of int
+            Side length or (height, width) of an RGB tile in input pixels.
         trace : ResolvedTrace
             Current module identities and public output groups.
         bound : BoundForwardPlan
@@ -128,7 +128,8 @@ class StreamingEngine(torch.nn.Module):
             Installed engine. Call restore_analytical if publication fails.
         """
         engine = cls.__new__(cls)
-        engine._install_plan(model, (1, 3, tile_size, tile_size), trace, bound, cache, engine_options)
+        from lightstream.core.analytical_geometry.analysis import tile_pair
+        engine._install_plan(model, (1, 3, *tile_pair(tile_size)), trace, bound, cache, engine_options)
         return engine
 
     def _install_plan(self, model, tile_shape, trace, bound, cache, options):

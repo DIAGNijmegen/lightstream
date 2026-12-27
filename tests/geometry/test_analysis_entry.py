@@ -1,0 +1,71 @@
+"""Public sizing and cache binding on FX proxies and meta parameters only."""
+
+import pytest
+from torch import nn
+
+from lightstream import analyze_geometry
+from lightstream.core.analytical_geometry import cache
+from lightstream.core.analytical_geometry.binding import bind_calls
+from lightstream.core.analytical_geometry.graph import InvalidTileError
+from lightstream.core.analytical_geometry.tracer import trace_calls
+from lightstream.core.defaults import production_registry
+
+pytestmark = pytest.mark.cpu_safe
+
+
+def _model():
+    return nn.Sequential(nn.Conv2d(3, 4, (3, 5), padding=(1, 2), device="meta"))
+
+
+def test_repeated_rectangles_use_one_concrete_plan_each(monkeypatch):
+    sizes = []
+    original = cache.build_forward_plan
+
+    def record(calls, image, size, *args):
+        sizes.append(size)
+        return original(calls, image, size, *args)
+
+    monkeypatch.setattr(cache, "build_forward_plan", record)
+    analysis = analyze_geometry(_model)
+    assert analysis.minimum_tile_size == (3, 5)
+    assert analysis.required_input_alignment == analysis.tile_multiple == (1, 1)
+    assert "height" in analysis.explain() and "width" in analysis.explain()
+    with pytest.raises(InvalidTileError, match="width 4 requires at least 5"):
+        analysis.for_tile((3, 4))
+    assert sizes == []
+    for size, step in [((3, 5), (1, 1)), ((80, 120), (78, 116)), (2560, (2558, 2556))]:
+        encoded = analysis.for_tile(size)
+        assert encoded["plan"][9] == step
+    assert sizes == [(3, 5), (80, 120), (2560, 2560)]
+
+
+def test_public_cache_rebinds_without_forward_geometry(monkeypatch):
+    encoded = analyze_geometry(_model()).for_tile((5, 9))
+    trace = trace_calls(_model(), production_registry())
+
+    def forbid(*args, **kwargs):
+        pytest.fail("warm reuse evaluated a forward grid")
+
+    monkeypatch.setattr(cache, "build_forward_plan", forbid)
+    bound = cache.decode_analytical_cache(encoded, trace, bind_calls(trace), (5, 9), 3)
+    assert bound.geometry.minimum_tile_size == (3, 5)
+    assert bound.geometry.safe_step == (3, 5)
+    with pytest.raises(ValueError, match="fingerprint"):
+        cache.decode_analytical_cache(encoded, trace, (), (9, 5), 3)
+
+
+def test_reuse_detects_changed_kernel_configuration():
+    model = _model()
+    analysis = analyze_geometry(model)
+    model[0].stride = (2, 1)
+    with pytest.raises(ValueError, match="changed since analysis"):
+        analysis.for_tile(32)
+
+
+def test_validate_explicit_shapes_without_a_probe():
+    analysis = analyze_geometry(nn.Sequential(nn.Identity()))
+    for invalid in (False, (1,), (1, 0), (True, 1), (1, 1, 1), 1.5):
+        with pytest.raises(ValueError, match="tile_size"):
+            analysis.for_tile(invalid)
+    with pytest.raises(ValueError, match="channels"):
+        analyze_geometry(_model, channels=False)

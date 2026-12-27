@@ -4,12 +4,40 @@ from types import SimpleNamespace
 
 import pytest
 
-from lightstream.core.analytical_geometry.alignment import minimum_rectangular_tile, replay_alignment
+from lightstream.core.analytical_geometry.alignment import replay_alignment
 from lightstream.core.analytical_geometry.rules import Spatial
 from lightstream.core.geometry import Lost
 
 
 pytestmark = pytest.mark.cpu_safe
+
+
+def minimum_rectangular_tile(evaluate, upper, period):
+    """Exhaustive test oracle for a componentwise minimum within a finite bound.
+
+    ``evaluate`` returns False only for a tile too small for replay. Structural
+    and provider errors must propagate to the caller.
+    Enumerating candidates avoids assuming monotonicity of custom size rules.
+    An incomparable set of valid minima is rejected rather than misreported
+    as a unique rectangle. The caller supplies a known valid upper bound.
+    """
+    for name, pair in (("upper", upper), ("period", period)):
+        if len(pair) != 2 or any(type(x) is not int or x <= 0 for x in pair):
+            raise ValueError(f"{name} must be a positive height-width pair")
+    minimum = None
+    for height in range(1, upper[0] + 1):
+        for width in range(1, upper[1] + 1):
+            if evaluate((height, width)):
+                if minimum is None:
+                    minimum = (height, width)
+                    if width == 1:
+                        return minimum
+                elif width < minimum[1]:
+                    raise ValueError("valid tile sizes have incompatible rectangular minima")
+                break
+    if minimum is None:
+        raise ValueError(f"no valid tile within {upper} and period {period}")
+    return minimum
 
 
 def test_rectangular_grouped_heads_and_shifted_step():
@@ -53,21 +81,27 @@ def test_finalize_static_strided_plan_preserves_size_and_dependencies():
     from lightstream.core.analytical_geometry.operators.base import (
         BackwardGeometry, ForwardGeometry, Operand, OperandDependency,
     )
+    from lightstream.core.analytical_geometry.operators.sizing import TileRule
+    from lightstream.core.analytical_geometry.requirements import derive_requirements
     from lightstream.core.registry import OperatorRegistration
 
     class StrideRule:
         version = 1
 
+        def tile_rule(self, call):
+            return TileRule.window(1, stride=(2, 3))
+
         def forward(self, context):
             grid = context.resolve(context.args[0]).grid
-            return ForwardGeometry(replace(grid, height=grid.height // 2, width=grid.width // 3,
+            return ForwardGeometry(replace(grid, height=(grid.height + 1) // 2,
+                                           width=(grid.width + 2) // 3,
                                            stride=(2, 3)), (2, 3), (2, 3))
 
         def backward(self, context, forward, output_lost):
             return BackwardGeometry((OperandDependency("image", Lost(0, 0, 0, 0)),))
 
         def output_size(self, sizes, metadata):
-            return tuple(value // scale for value, scale in zip(sizes[0], metadata))
+            return tuple((value + scale - 1) // scale for value, scale in zip(sizes[0], metadata))
 
     rule = StrideRule()
     registration = OperatorRegistration("method", "stride", rule)
@@ -75,6 +109,9 @@ def test_finalize_static_strided_plan_preserves_size_and_dependencies():
                          None, registration),)
     geometry = build_forward_plan(calls, "image", (8, 12), 1, ("out",), ("output",),
                                   ("tensor",), ((0,),))
+
+    requirements = derive_requirements(calls, "image", ("out",), ("output",), ((0,),))
+    assert requirements.minimum_tile_size == (2, 3)
     finished, input_bounds = finalize_plan(bind_forward_plan(geometry, calls), calls, (2, 3))
     assert finished.output_size_transforms == geometry.output_size_transforms
     assert finished.minimum_tile_size == (2, 3)
@@ -102,19 +139,29 @@ def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
     calls = (ForwardCall("out", "conv", (Operand("image"),), (), ("image",),
                          config, registration),)
 
+    candidates = []
+
     def factory(size):
+        candidates.append(size)
         geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
                                       ("tensor",), ((0,),))
         return bind_forward_plan(geometry, calls), calls
 
     plan = build_bounded_plan(factory, (8, 12), (8, 12))
+    assert candidates == [(8, 12)]
     assert plan.minimum_tile_size == (3, 5)
+    # A padded interior window must cover three rows and five columns.
+    def has_window(size):
+        return size[0] >= 3 and size[1] >= 5
+
+    assert minimum_rectangular_tile(has_window, (8, 12), (1, 1)) == plan.minimum_tile_size
     assert plan.safe_step == (6, 8)
     assert plan.input_dependency == ("image", (0, 0, 0, 0))
     origin = tuple(3 * step for step in plan.safe_step)
     assert all(value % period == 0 for value, period in zip(origin, plan.required_input_alignment))
     with pytest.raises(InvalidTileError):
         build_bounded_plan(factory, (2, 5), (8, 12))
+    assert candidates == [(8, 12), (2, 5)]
     with pytest.raises(ValueError, match="supplied minimum"):
         build_bounded_plan(factory, (8, 12), (8, 12), minimum_tile_size=(4, 5))
     with pytest.raises(ValueError, match="positive height-width pair"):
@@ -147,7 +194,7 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
     assert plan.minimum_tile_size == (2, 2)
     assert plan.safe_step == (10, 12)
     assert plan.required_input_alignment == (2, 2)
-    assert len(candidates) <= 9 * 11 + 2
+    assert candidates == [(9, 11)]
     rows, cols = tile_grid(24, 30, 9, 11, *plan.safe_step)
     traversal = list(ImageTilePlan(24, 30, 9, 11, *plan.safe_step, rows, cols,
                                    plan.required_input_alignment))
@@ -211,15 +258,25 @@ def test_resampling_requires_aligned_physical_extents_and_bounded_request():
         ForwardCall("out", "add", (Operand("image"), Operand("up")), (), ("image", "up"), None,
                     rule("add", MergeGeometry("add"))),
     )
+    candidates = []
+
     def factory(size):
+        candidates.append(size)
         geometry = build_forward_plan(calls, "image", size, 1, ("out",), ("output",),
                                       ("tensor",), ((0,),))
         return bind_forward_plan(geometry, calls), calls
 
     plan = build_bounded_plan(factory, (10, 12), (10, 12))
+    assert candidates == [(10, 12)]
     assert plan.minimum_tile_size == (2, 2)
+
+    def complete_cells(size):
+        return size[0] % 2 == 0 and size[1] % 2 == 0
+
+    assert minimum_rectangular_tile(complete_cells, (10, 12), (2, 2)) == plan.minimum_tile_size
     with pytest.raises(InvalidTileError):
         build_bounded_plan(factory, (9, 11), (10, 12))
+    assert candidates == [(10, 12), (9, 11)]
     with pytest.raises(ValueError, match="exceeds search upper bound"):
         build_bounded_plan(factory, (11, 12), (10, 12))
     with pytest.raises(InvalidTileError):
