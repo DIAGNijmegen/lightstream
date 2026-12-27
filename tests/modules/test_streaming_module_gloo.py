@@ -100,6 +100,7 @@ def test_two_process_lightning_gloo_cache_and_failure_handshakes(tmp_path):
     previous = path.read_bytes()
     for stage, cause in (
         ("read-failure", "injected primary cache read failure"),
+        ("strict-stale", "fingerprint"),
         ("mismatch", "fingerprint"),
         ("corrupt-peer", "digest"),
         ("install-0", "injected installation failure on rank 0"),
@@ -119,6 +120,10 @@ def test_two_process_lightning_gloo_cache_and_failure_handshakes(tmp_path):
             failing_rank = 1 if stage in ("mismatch", "corrupt-peer", "install-1") else 0
             assert f"Rank {failing_rank}" in error, rows
             assert row["restored"], rows
+        assert rows[0]["error"] == rows[1]["error"], rows
+        if stage == "strict-stale":
+            assert [row["installs"] for row in rows] == [0, 0], rows
+            assert rows[1]["traces"] == 0, rows
         if stage == "install-0":
             # A primary failure is broadcast in place of the validated plan.
             assert [row["installs"] for row in rows] == [1, 0], rows

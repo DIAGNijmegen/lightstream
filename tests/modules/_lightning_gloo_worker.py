@@ -131,13 +131,20 @@ def main():
     torch.set_num_threads(1)
     predict = stage == "cuda-predict"
     counts = {"reads": 0, "writes": 0, "installs": 0, "traces": 0, "probes": 0}
-    source = Backbone(predict, counts)
+    if predict:
+        if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
+            raise RuntimeError("two visible CUDA devices are required")
+        torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
+        with torch.device("cuda"):
+            source = Backbone(True, counts)
+    else:
+        source = Backbone(False, counts)
     original = source.conv
     weight = original.weight
     # Change provider identity on both ranks to force regeneration before
     # installation failures. A divergent peer must reject the primary plan.
     revision = 2 if stage.startswith("install-") or stage in (
-        "stale", "write-failure", "stale-supplied",
+        "stale", "write-failure", "stale-supplied", "strict-stale",
     ) else 1
     if stage == "mismatch" and rank == 1:
         revision += 1
@@ -153,7 +160,7 @@ def main():
     def prepare_engine():
         """Set up rank-local caller options before entering collective preparation."""
         tile_size = 8
-        strict = stage == "strict"
+        strict = stage in ("strict", "strict-stale")
         cache_path = path
         supplied = None
         if stage == "stale-supplied":
@@ -178,7 +185,8 @@ def main():
             registry=registry, cache_only=strict, mean=(0, 0, 0), std=(1, 1, 1), verbose=False,
         )
 
-    module = Predictor(engine_factory=prepare_engine)
+    with torch.device("cuda" if predict else "cpu"):
+        module = Predictor(engine_factory=prepare_engine)
     row = {"rank": rank, "stage": stage, "error": None, "output_shape": None}
     timeout = timedelta(seconds=45)
     try:
@@ -187,15 +195,14 @@ def main():
             from lightning.pytorch.strategies import DDPStrategy
             from torch.utils.data import DataLoader, TensorDataset
 
-            if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
-                raise RuntimeError("two visible CUDA devices are required")
             trainer = L.Trainer(
                 accelerator="gpu", devices=2,
                 strategy=DDPStrategy(process_group_backend="gloo", timeout=timeout),
                 logger=False, enable_checkpointing=False, enable_progress_bar=False,
                 enable_model_summary=False, limit_predict_batches=1,
             )
-            loader = DataLoader(TensorDataset(torch.rand((2, 3, 16, 16))), batch_size=1)
+            images = torch.rand((2, 3, 16, 16), device="cuda")
+            loader = DataLoader(TensorDataset(images), batch_size=1)
             predictions = trainer.predict(module, dataloaders=loader)
             row["output_shape"] = list(predictions[0].shape) if predictions else module.prediction_shape
         else:

@@ -6,6 +6,9 @@ import torch
 from lightstream.core.layers import StatisticsProbe
 
 
+pytestmark = pytest.mark.cuda
+
+
 def _valid(tensor: torch.Tensor) -> torch.Tensor:
     # Streaming statistics use the maximum positive probe value to identify
     # positions to which every required branch contributed.
@@ -30,6 +33,10 @@ def test_probe_arithmetic_support_and_branch_gradients(operation, reversed_opera
     output = StatisticsProbe()(weighted_features)
 
     expected_valid = _valid(shallow_seen) & _valid(weights_seen)
+    # Compute the intersection directly in input pixels, independent of both probes.
+    interior = torch.zeros_like(shallow, dtype=torch.bool)
+    interior[..., 1:5, 2:6] = True
+    assert torch.equal(expected_valid, interior)
     assert torch.equal(_valid(weighted_features), expected_valid)
     assert torch.equal(_valid(output), expected_valid)
 

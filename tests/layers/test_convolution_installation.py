@@ -63,7 +63,6 @@ def test_rejects_mismatched_convolution_metadata():
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("height,width", [(12, 12), (13, 15), (25, 27)])
 def test_cuda_fp64_shared_weight_optimizer_control(height, width):
     torch.manual_seed(119)

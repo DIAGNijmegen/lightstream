@@ -41,10 +41,46 @@ def test_scale_round_trip_retains_parameter_and_reference():
 
 @pytest.mark.cpu_safe
 def test_changed_normalization_shape_is_rejected():
+    from types import SimpleNamespace
+
+    from lightstream.core.engine.preparation import InstallationTransaction
+
     native = ChannelLayerNorm(4)
     native.norm = nn.LayerNorm(5)
     with pytest.raises(ValueError, match="normalized_shape"):
         StreamingChannelLayerNorm.from_reference(native, None)
+
+    # A rejected second call must leave the preceding tied scale and its users intact.
+    scale = LayerScale((1, 4, 1, 1)).double().eval()
+    owner = nn.Module()
+    owner.first = owner.alias = scale
+    owner.second = native
+    parameter = scale.weight
+    parameter.grad = torch.ones_like(parameter)
+    gradient = parameter.grad
+    handle = scale.register_forward_hook(lambda module, args, output: None)
+    hooks = scale._forward_hooks
+
+    def call(name, target, streaming_layer):
+        return SimpleNamespace(
+            call_id=name, target=target, kind="call_module",
+            registration=SimpleNamespace(streaming_layer=streaming_layer),
+        )
+
+    trace = SimpleNamespace(
+        graph=None, calls=(
+            call("a", "first", StreamingLayerScale),
+            call("b", "second", StreamingChannelLayerNorm),
+        ),
+    )
+    transaction = InstallationTransaction(owner, trace, {"a": None, "b": None})
+    with pytest.raises(ValueError, match="normalized_shape"):
+        transaction.install()
+    assert owner.first is owner.alias is scale and owner.second is native
+    assert scale.weight is parameter and parameter.grad is gradient and not scale.training
+    assert scale._forward_hooks is hooks and handle.id in hooks
+    handle.remove()
+    assert not scale._forward_hooks
 
 
 @pytest.mark.cpu_safe
@@ -80,7 +116,6 @@ def test_nested_state_hooks_and_optional_lifecycle(factory, streaming_type):
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("height,width", [(12, 12), (13, 15), (17, 19), (24, 24), (33, 35)])
 def test_fp64_shared_branch_direct_conversion(height, width):
     """Compare values and all gradients of shared branches on CUDA."""
@@ -107,7 +142,6 @@ def test_fp64_shared_branch_direct_conversion(height, width):
 
 
 @pytest.mark.cuda
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_invalid_scale_broadcast_preserves_value_error_cause():
     scale = StreamingLayerScale.from_reference(LayerScale((1, 5, 1, 1)).cuda(), None)
     x = torch.ones(1, 4, 2, 2, device="cuda", dtype=torch.float64)
