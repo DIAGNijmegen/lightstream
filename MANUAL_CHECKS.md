@@ -426,7 +426,13 @@ Expect 13 passes and 15 CUDA cases deselected. A rejected cache or provider must
 python -m pytest -ra -v -m cpu_safe tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/equivalence/test_diagnostics.py
 ```
 
-Expect 17 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
+Expect 18 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
+
+For a small overlap control use data only. Expect five passes. When the second tile supplies the only nonzero contribution, ownership must lose support. When both tiles contribute, the first value can survive while the sum is wrong.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency.py -p no:cacheprovider
+```
 
 ### Analytical setup after probe retirement
 
@@ -465,7 +471,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 498 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 499 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -710,7 +716,7 @@ Run the section 3 preflight first. Expect four passes for the comparison runner,
 python -m pytest -ra -v -m "cuda and not cuda_integration and not natten" tests/test_gradient_comparison_examples.py
 ```
 
-After section 3 preflight use a high-memory CUDA allocation for the 3520 × 3520 FP64 TestNet diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. Check raw support and gradients first. Each 960 × 960 tile reports four unused positions at bottom and right, with zero at top and left. The diagnostic applies the crop only away from true image edges. Cropping must preserve every nonzero contribution and equal the raw map. The historical control must expose the gap in columns 930 through 953 and the ownership control must show missing support. If a crop fails, send the first tile origin, sides and actual border. A memory error leaves this check open.
+After section 3 preflight use a high-memory CUDA allocation for the 3520 × 3520 FP64 TestNet diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. Check raw support and gradients first. Each 960 × 960 tile reports four unused positions at bottom and right, with zero at top and left. The diagnostic applies the crop only away from true image edges. Cropping must preserve every nonzero contribution and equal the raw map. The historical control must expose the gap in columns 930 through 953 and the ownership control must discard nonzero tile contributions and differ from the untiled FP64 gradient beyond tolerance at a discarded contribution. Another tile can keep the final value nonzero. On failure, send the first differing tile or the ownership count and gradient details. A memory error leaves this check open.
 
 ```sh
 python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py -p no:cacheprovider --tb=short

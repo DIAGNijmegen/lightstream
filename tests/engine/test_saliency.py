@@ -217,11 +217,11 @@ def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
     assert scnn.saliency_coverage_map[:, :, 3:7, 5:11].all()
 
 
-@pytest.mark.cpu_safe
-def test_saliency_diagnostics_capture_stages_without_changing_production_map():
+def _diagnostic_buffers(height, width, dtype=torch.float32):
+    """Allocate small caller-owned maps for the real saliency hook."""
     scnn = SimpleNamespace()
     scnn.diagnose_saliency_assembly = True
-    scnn.saliency_map = torch.zeros(1, 3, 6, 6)
+    scnn.saliency_map = torch.zeros(1, 3, height, width, dtype=dtype)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_diagnostic_records = []
@@ -233,7 +233,49 @@ def test_saliency_diagnostics_capture_stages_without_changing_production_map():
         name: torch.zeros_like(scnn.saliency_map, dtype=torch.int32)
         for name in ("raw", "grad_lost", "ownership")
     }
-    scnn._saliency_diagnostic_destination_coverage = torch.zeros(6, 6, dtype=torch.bool)
+    scnn._saliency_diagnostic_destination_coverage = torch.zeros(height, width, dtype=torch.bool)
+    return scnn
+
+
+@pytest.mark.cpu_safe
+def test_saliency_ownership_discards_nonzero_writes_with_and_without_support_loss():
+    """First-claim cropping can hide a whole value or just one of its addends."""
+    scnn = _diagnostic_buffers(1, 6, dtype=torch.float64)
+    layer = SimpleNamespace(
+        in_channels=3, stride=1, output_stride=(1, 1, 1), grad_lost=Lost(0, 0, 0, 0)
+    )
+
+    def row(values, dtype=torch.float64):
+        return torch.tensor(values, dtype=dtype).view(1, 1, 1, -1).expand(1, 3, 1, -1)
+
+    # The second window overlaps columns 2 and 3. Their previous values are
+    # zero and two respectively. Both receive a nonzero second contribution.
+    output_grad = torch.ones(1, 2, 1, 4, dtype=torch.float64)
+    for x, values in ((0, [1, 0, 0, 2]), (2, [3, 5, 11, 0])):
+        layer.input_loc = Box(0, 1, x, 4, Sides(x == 0, True, x == 2, True))
+        scnn.saliency_old_indices = Box(0, 0, 0, 0, None) if x == 0 else Box(0, 1, 4, 0, None)
+        backward_saliency_hook(scnn, layer, (row(values),), (output_grad,))
+
+    maps = scnn.saliency_diagnostic_maps
+    counts = scnn.saliency_diagnostic_write_count_maps
+    reference = row([1, 0, 3, 7, 11, 0])
+    for name in ("raw", "grad_lost", "production"):
+        assert torch.equal(maps[name], reference)
+    assert torch.equal(scnn.saliency_map, reference)
+    assert torch.equal(counts["raw"], row([1, 0, 1, 2, 1, 0], torch.int32))
+    assert torch.equal(counts["grad_lost"], counts["raw"])
+    assert torch.equal(counts["ownership"], row([1, 0, 0, 1, 1, 0], torch.int32))
+    assert torch.equal(maps["ownership"], row([1, 0, 0, 2, 11, 0]))
+
+    additional_missing_support = reference.ne(0) & maps["grad_lost"].ne(0) & maps["ownership"].eq(0)
+    assert additional_missing_support.any()
+    assert torch.equal(additional_missing_support, row([0, 0, 1, 0, 0, 0], torch.bool))
+    assert maps["ownership"][..., 3].eq(2).all() and reference[..., 3].eq(7).all()
+
+
+@pytest.mark.cpu_safe
+def test_saliency_diagnostics_capture_stages_without_changing_production_map():
+    scnn = _diagnostic_buffers(6, 6)
 
     input_conv = SimpleNamespace(in_channels=3, stride=1)
     input_conv.grad_lost = Lost(1, 1, 1, 1)
