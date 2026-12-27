@@ -48,6 +48,7 @@ These historical analytical entry points use a different trace representation. U
         show_source: false
         show_signature_annotations: true
         members: []
+
 Use a private registry when a model contains an unknown function or a module with a new spatial rule. The [external operator tutorial](../developer_guide/extensions.md) traces a composite, installs a leaf and reuses a saved size formula. The following metadata example registers a function in a local copy. It creates no model or image.
 
 ```python

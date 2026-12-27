@@ -59,7 +59,8 @@ class StreamingConstructor:
         verbose : bool, optional
             Enable setup messages. Tile diagnostics use the engine's debug log.
         deterministic : bool, optional
-            Request deterministic cuDNN behavior during setup.
+            Analytical setup stores this flag without changing cuDNN settings.
+            Only the legacy measured route requests deterministic cuDNN setup.
         saliency : bool, optional
             Accumulate gradients of model inputs during replay.
         diagnose_saliency_assembly : bool, optional
