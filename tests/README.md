@@ -110,7 +110,7 @@ See [analytical setup after probe retirement](../MANUAL_CHECKS.md#analytical-set
 
 ## Generated API references
 
-`python -m pytest -ra -m cpu_safe tests/test_documentation_references.py` checks the source package markers and declared names used in the documentation. It reads files without importing the library. Expect one pass. Then use [the strict site check](../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) to diagnose generator and rendering problems.
+`python -m pytest -ra -m cpu_safe tests/test_documentation_references.py` uses PyYAML from the test extra to check the static discovery options in `mkdocs.yml`, the package markers and API declarations. The project root stays in `paths` and `allow_inspection` belongs under the Python `options` block. It reads files without importing the library. Expect one pass. Then use [the strict site check](../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) to diagnose generator and rendering problems.
 
 ## Device selection (T03)
 

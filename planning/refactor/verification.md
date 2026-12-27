@@ -1,8 +1,8 @@
 # Integrated refactor evidence
 
-**Implementation reviewed through [T46R at `3c3686ddf5`](https://github.com/DIAGNijmegen/lightstream/tree/3c3686ddf5b4300b33b562ea1f643b91a475fac5).** [#483](https://github.com/DIAGNijmegen/lightstream/pull/483) integrated the API discovery fix on `refactor`. [The T48 integration record](https://github.com/DIAGNijmegen/lightstream/issues/431) pins the final handoff revision after review. [T49](issues/T49.md) belongs to Stephan.
+**Handoff revision.** The [T46C correction and T48 evidence update](https://github.com/DIAGNijmegen/lightstream/issues/431) records the integrated SHA after squash. [The previous handoff at `04009ae2db`](https://github.com/DIAGNijmegen/lightstream/tree/04009ae2dbe06019c0bb546d2a28bc3c6097607b) included the [#483](https://github.com/DIAGNijmegen/lightstream/pull/483) package markers. [T49](issues/T49.md) belongs to Stephan.
 
-**The owner’s focused checks cleared the three T47 failures.** The site correction has passed static review. The strict rebuild, browser inspection, three laptop examples and full data selection remain pending. The CUDA receipts below apply only to the listed selections and revisions. Stephan can decide T49 with these gaps recorded.
+**The owner’s focused checks cleared the three T47 failures.** The isolated site environment passed dependency validation. The owner’s last strict run stopped while loading the Python handler options. The reviewed source changes address both site reports. The corrected build, browser preview, three data examples and full data selection remain unverified. Historical CUDA receipts apply only to the selections and revisions listed below. Stephan retains T49.
 
 ## Evidence by environment
 
@@ -59,7 +59,11 @@ python -m pytest -ra -m cpu_safe tests/test_documentation_references.py
 python -m mkdocs build --strict --site-dir ../lightstream-check-site
 ```
 
-Stephan's [T46 strict build receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121620498) records **failure** at `feff8048` with Python 3.11.9, mkdocstrings 0.24.0, Python handler 1.7.4 and Griffe 0.38.0. The handler failed to collect `lightstream.core.analytical_geometry.operators.base.Operand`. [T46R #483](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121755484) added explicit package markers for the operator parent and its spatial family. The reference source guard checks the identifiers and file layout. [The isolated environment instructions](../../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) require one data-only pass, a clean strict build and visible `Operand` and `SpatialOperand` entries. These results remain pending at 3c3686ddf5.
+Stephan's [T46 strict build receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121620498) records **failure** at `feff8048` with Python 3.11.9, mkdocstrings 0.24.0, Python handler 1.7.4 and Griffe 0.38.0. The handler failed to collect `lightstream.core.analytical_geometry.operators.base.Operand`. [T46R #483](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121755484) added explicit package markers for the operator parent and its spatial family.
+
+Stephan's [isolated strict retry](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8122191027) at [3c3686ddf5](https://github.com/DIAGNijmegen/lightstream/tree/3c3686ddf5b4300b33b562ea1f643b91a475fac5) passed `pip check`. Mkdocstrings 1.0.8 with Python handler 2.0.12 stopped in configuration. The handler rejected `allow_inspection` as a top-level argument before reading `lightstream.core.analytical_geometry.operators.base.Operand`. The Material end-of-life banner was informational. The site sources and configuration were identical through #484 at `04009ae2db`.
+
+The T46C change for [#430](https://github.com/DIAGNijmegen/lightstream/issues/430) retains the checkout root under `paths` and places `allow_inspection: false` in the Python handler’s `options`. The [existing environment](../../MANUAL_CHECKS.md#reuse-the-isolated-powershell-environment) is sufficient for the retry. Expect the guard to pass once, a clean strict build and both operand classes rendered. The focused case and site rebuild remain owner-run and unverified.
 
 The separate `pip check` failure concerns Poetry 1.5.1 requiring `build>=0.10.0,<0.11.0` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior remain unverified.
 

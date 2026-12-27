@@ -737,7 +737,22 @@ Expect six passes across nano and pico. Compare the native and channel-first con
 
 ### Check API discovery on a laptop
 
-In the existing test environment run `python -m pytest -ra -m cpu_safe tests/test_documentation_references.py`. Expect one pass. A missing package marker or renamed source definition can prevent a generated section from loading.
+In the existing test environment run `python -m pytest -ra -m cpu_safe tests/test_documentation_references.py`. Expect one pass. The case reads the YAML with PyYAML from the test extra. It checks the Python handler's root search path, nested inspection flag, package markers and declared names. The site still needs its separate strict build.
+
+#### Reuse the isolated PowerShell environment
+
+If the isolated install and `pip check` already succeeded, skip the setup block below. Run this from the checkout root. The strict command reads the working tree directly. It should finish without warnings and generate `api/geometry/index.html`. If it fails, stop at the first error. Record a configuration error separately from an API lookup failure.
+
+```powershell
+$docsPython = (Resolve-Path '..\lightstream-site-venv\Scripts\python.exe' -ErrorAction Stop).Path
+& $docsPython -m mkdocs build --strict --site-dir ../lightstream-check-site
+if ($LASTEXITCODE -ne 0) { throw 'Read the first strict site failure' }
+& $docsPython -m mkdocs serve --dev-addr 127.0.0.1:8000
+```
+
+Look for both operand classes as described below. Keep `allow_inspection: false` under `plugins → mkdocstrings → handlers → python → options`. A `PythonConfig` error naming this flag means the handler received an option at the wrong level. The Material lifecycle notice is informational.
+
+#### Create a docs environment once
 
 For the site alone, use a fresh sibling environment in PowerShell. These commands install the documentation tools listed under `docs` in `pyproject.toml`. They avoid changing Poetry's copy of `build`. Stop on an error and keep the first warning. The source reader searches the repository root with inspection disabled.
 
