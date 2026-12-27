@@ -1,29 +1,34 @@
+"""Synthetic model checks with the explicit CUDA NATTEN backend."""
+
+import os
+
 import pytest
 import torch
 
-pytest.importorskip("timm")
-pytest.importorskip("natten")
-
-from lightstream.models.nat import (
-    nchw_nat_nano,
-    nchw_nat_pico,
-    nat_nano,
-    nat_pico,
-)
+pytestmark = [pytest.mark.cuda, pytest.mark.cuda_integration, pytest.mark.natten]
 
 
-@pytest.mark.parametrize(
-    ("reference_factory", "nchw_factory", "embed_dim"),
-    [
-        (nat_nano, nchw_nat_nano, 32),
-        (nat_pico, nchw_nat_pico, 16),
-    ],
-)
-def test_synthetic_nhwc_factories_match_nchw_configuration(
-    reference_factory, nchw_factory, embed_dim
-):
-    reference = reference_factory()
-    model = nchw_factory()
+@pytest.fixture
+def factories(variant):
+    """Load both layouts only after the owner opts in and CUDA is available."""
+    if os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") != "1":
+        pytest.skip("Set LIGHTSTREAM_REQUIRE_NATTEN=1 on the NATTEN host")
+    if not torch.cuda.is_available():
+        pytest.fail("The synthetic NAT checks require CUDA")
+
+    from lightstream.models import nat
+
+    reference = getattr(nat, "nat_" + variant)
+    nchw = getattr(nat, "nchw_nat_" + variant)
+    with torch.device("cuda"):
+        yield reference, nchw
+
+
+@pytest.mark.parametrize(("variant", "embed_dim"), [("nano", 32), ("pico", 16)])
+def test_synthetic_nhwc_factories_match_nchw_configuration(factories, embed_dim):
+    reference_factory, nchw_factory = factories
+    reference = reference_factory().cuda()
+    model = nchw_factory(attention_backend="natten").cuda()
 
     assert reference.embed_dim == model.embed_dim == embed_dim
     assert reference.mlp_ratio == model.mlp_ratio == 2
@@ -40,29 +45,28 @@ def test_synthetic_nhwc_factories_match_nchw_configuration(
     )
 
 
-@pytest.mark.parametrize("factory", [nat_nano, nat_pico])
-def test_synthetic_nhwc_factories_reject_pretrained(factory):
+@pytest.mark.parametrize("variant", ["nano", "pico"])
+def test_synthetic_nhwc_factories_reject_pretrained(factories):
+    factory, _ = factories
     with pytest.raises(ValueError, match="no pretrained checkpoint exists"):
         factory(pretrained=True)
 
 
-@pytest.mark.parametrize(
-    ("factory", "embed_dim"),
-    [
-        (nchw_nat_nano, 32),
-        (nchw_nat_pico, 16),
-    ],
-)
-def test_synthetic_nchw_factory_accepts_direct_state_dict(factory, embed_dim):
+@pytest.mark.parametrize(("variant", "embed_dim"), [("nano", 32), ("pico", 16)])
+def test_synthetic_nchw_factory_accepts_direct_state_dict(factories, embed_dim):
+    _, factory = factories
     torch.manual_seed(7)
-    source = factory().eval()
-    restored = factory().eval()
+    source = factory(attention_backend="natten").cuda().eval()
+    restored = factory(attention_backend="natten").cuda().eval()
+    assert source.embed_dim == restored.embed_dim == embed_dim
     result = restored.load_state_dict(source.state_dict(), strict=True)
     assert result.missing_keys == []
     assert result.unexpected_keys == []
 
-    inputs = torch.randn(1, 3, 64, 64)
+    # Four stages reduce each axis by 32. The last 7-wide window needs 7 cells.
+    inputs = torch.randn(1, 3, 224, 224, device="cuda")
     with torch.no_grad():
         expected = source(inputs)
         actual = restored(inputs)
+    assert actual.is_cuda and expected.is_cuda
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)

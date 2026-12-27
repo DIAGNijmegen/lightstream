@@ -9,11 +9,9 @@ Tests are grouped by the part of Lightstream they exercise:
 - `modules/`: public preparation, caches, and distributed coordination.
 - `test_gradient_comparison_examples.py`: example gradient diagnostics.
 
-The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) records planned destinations and dispositions. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
+The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) links each definition to its current selector or retirement reason. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
 
 Stephan owns collection and execution except for the [explicitly authorized Sol listener](../planning/refactor/interactive-gpu.md). Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
-
-See [manual checks](../MANUAL_CHECKS.md) for the strict CUDA smoke and distributed selector gap.
 
 ## FP64 verification
 
@@ -36,7 +34,7 @@ The [diagnostic cases](equivalence/test_diagnostics.py) exercise error ranking, 
 
 ### Public setup controls
 
-[Public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) runs symbolic setup, rollback, defensive cache handling and CLI validation. [Two-rank preparation](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) uses two time-bounded Gloo workers. [Public CUDA output shapes](../MANUAL_CHECKS.md#public-cache-output-on-cuda) separates single-device shapes from dual-device prediction. The marked CUDA prediction requires its own opt-in. No optional attention backend is required. The 377 default cases include eight gated symbolic Gloo cases. Expect 369 runnable by source count before other environment-dependent skips. The four CUDA reference items at T22 remain owner-only except for the separately approved single dispatch in the `preparation` group.
+[Public preparation and cache reuse](../MANUAL_CHECKS.md#public-preparation-and-cache-reuse) runs symbolic setup, rollback, defensive cache handling and CLI validation. [Two-rank preparation](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) uses two time-bounded Gloo workers. [Public CUDA output shapes](../MANUAL_CHECKS.md#public-cache-output-on-cuda) separates single-device shapes from dual-device prediction. The marked CUDA prediction requires its own opt-in. No optional attention backend is required. The exact owner counts appear in the revision guide.
 
 ## Additions outside the baseline
 
@@ -112,16 +110,54 @@ See [analytical setup after probe retirement](../MANUAL_CHECKS.md#analytical-set
 
 ## Device selection (T03)
 
-The `cpu_safe` default selects audited non-model cases. Unclassified cases are tagged `legacy` pending an audit. Default collection excludes the attention model variants file with a module-scope backend import. Named constructor checks use a meta-device stand-in that rejects module calls and backend loading. The layer checks load the optional backend only after GPU checks. These exclusions are outside the skip and deselection totals.
+Stephan runs each selection from the repository root. Start with the [environment and device checks](../MANUAL_CHECKS.md). Run one selection at a time. Stop if CUDA preflight fails, a requested backend is missing or a case would run a network on CPU. Record the revision, environment, case IDs and skip reasons. A deselected case supplies no runtime evidence.
 
-Use the [owner guide](../MANUAL_CHECKS.md#2-quick-non-model-checks) for setup, collection and expected outcomes. This focused selection covers the registry, diagnostics, exports, shared output structure, synthetic marker behavior and the equivalence helper's data-only controls.
+The [coverage map](coverage-map.md#owner-selectors) lists 267 historical definitions and their current device groups. For one current case append its full pytest node to the matching selector. Select parametrized definitions by their common name to cover all variants. The map counts functions. The examples below count generated cases by source inspection.
+
+### Data and symbolic preparation
+
+`cpu_safe` selects fixed tensors, metadata, diagnostics and symbolic planning. Named attention constructors use meta tensors and reject module calls and backend loading. The default excludes the optional model variants file during collection. Its backend imports are also guarded inside the CUDA fixture. Unclassified items receive the `legacy` tag and require a device audit before use.
 
 ```sh
-python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_saliency_diagnostics.py tests/layers/test_layers_package.py tests/engine/test_output_structure_forward_backward.py tests/engine/test_shared_outputs.py tests/test_device_selection.py tests/equivalence/test_reference.py::test_diagnostics_detect_perturbation_and_preflight tests/equivalence/test_reference.py::test_preflight_reports_structure_shape_dtype_and_missing tests/equivalence/test_reference.py::test_relative_tolerance_is_scaled_by_reference tests/equivalence/test_reference.py::test_model_equivalence_rejects_missing_cuda_before_model_call tests/equivalence/test_reference.py::test_model_equivalence_rejects_cpu_data_before_model_call
+python -m pytest -ra -m cpu_safe tests
+python -m pytest -ra -m cpu_safe tests/test_gradient_comparison_examples.py
 ```
 
-Expect 32 passes. The two data-only planning and geometry files in the guide add 11 default cases. A negative-control failure such as `model must not run` indicates that a guard allowed execution to start. Record the SHA and test ID.
+The focused command selects two cases. One checks the missing bias and the verbose weight report. The other maps synthetic normalization names while excluding the classifier, checks complete, missing and unequal gradients, reshapes a 1×1 projection to a matrix and verifies an SGD update of −0.125 per component. It uses fixed tensors without a neural forward or optional backend. A failure identifies a diagnostic, layout or update regression.
 
-The focused `cuda` marker covers four equivalence checks, two replay precisions, four CUDA preparation controls, two cache prediction shapes, one two-device Gloo prediction and one strict NATTEN smoke. See the [preparation against direct cuda outputs](../MANUAL_CHECKS.md#preparation-against-direct-cuda-outputs) for the exact selection. The separate FP64 matrix adds 24 CUDA items across three families. The default data-only selection also includes three numerical diagnostics and seven synthetic listener checks. The layer matrix selects 63 ordinary CUDA cases plus separate BF16 and compilation checks. The `natten` marker selects one smoke and 21 additional hardware cases across two files. Use the exact paths, preflight and environment in [sections 3 and 4](../MANUAL_CHECKS.md#3-cuda-engine-check). A missing or skipped backend leaves GPU behavior unverified. See [specialized layer selectors](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for the audited suites. Record the SHA, failures, skips and device with each owner result.
+For two-rank symbolic setup, use the [Gloo preflight](../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) and set `LIGHTSTREAM_RUN_GLOO=1` for just this command.
+
+```sh
+python -m pytest -ra -m cpu_safe tests/modules/test_streaming_module_gloo.py
+```
+
+Eight data-only cases check synchronized failures and cache ownership. A hang or asymmetric error suggests divergent rank behavior. The [separate prediction case](../MANUAL_CHECKS.md#public-cache-output-on-cuda) requires two visible CUDA devices, Gloo, Lightning and the same opt-in.
+
+### CUDA comparisons
+
+After [CUDA preflight](../MANUAL_CHECKS.md#3-cuda-engine-check), use the exact paths below. The first command checks two runner configurations and two real FP64 engines. A tensor or masked tuple should produce zero error in the runner double. Real tensor and masked heads must agree with untiled outputs, weight and input gradients. The mask excludes the first three rows. The square in the second head uses a private pointwise method rule.
+
+```sh
+python -m pytest -ra -m "cuda and not cuda_integration and not natten" tests/test_gradient_comparison_examples.py
+python -m pytest -ra -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py
+```
+
+The second command needs room for a 3520 × 3520 FP64 TestNet image with 960-pixel tiles and the untiled backward graph. Its private registry describes the stateless tanh branch in the diagnostic fixture. Raw saliency must match the exact reference support and values within `rtol=1e-7` and `atol=1e-9`. The analytical crop must preserve every nonzero tile contribution and match the raw map exactly. A separate control applies the historical crop to the same tile origins and identifies an unwritten 24-column strip at the first interior seam. Check that the reference gradient exceeds tolerance there and that ownership filtering independently loses reference support.
+
+Use the [specialized layer selections](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for BF16, compiled execution and attention. Keep precision and compilation results separate. The [engine guide](../MANUAL_CHECKS.md#3-cuda-engine-check) lists shifted tiles, architecture parity, reducers, replay and shared gradients.
+
+### Optional CUDA attention
+
+Stephan runs this group on a CUDA host with compatible PyTorch, timm and the pinned NATTEN 0.17.5 Blackwell build after the backend checks in the [owner guide](../MANUAL_CHECKS.md). Set `LIGHTSTREAM_REQUIRE_NATTEN=1` only for the selected command. Missing CUDA or an import failure after opt-in fails the check. Without the opt-in the six cases skip.
+
+```sh
+python -m pytest -ra -m "cuda and natten and cuda_integration" tests/models/test_streaming_nat_variants.py
+```
+
+Each of the two synthetic variants checks NHWC/NCHW configuration, rejection of unavailable pretrained weights and strict checkpoint restoration. Identical 224 × 224 inputs must give identical CUDA predictions. A mismatch points to configuration, key transfer or backend behavior. The [real backend smoke and parity checks](../MANUAL_CHECKS.md) exercise hooks and gradients separately.
+
+### Examples and reports
+
+The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
 
 **Runtime unverified — owner-run.**

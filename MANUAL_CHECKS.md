@@ -428,6 +428,14 @@ python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.
 
 Expect two passes without the optional attention backend. The two constructor cases inspect shapes on the meta device and reject any neural call. An eager dependency import is a regression. See [analytical preparation on CUDA](#analytical-only-preparation-on-cuda) for the model checks.
 
+### Example gradient diagnostics
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/test_gradient_comparison_examples.py
+```
+
+Expect two passes and four deselections. These use stand-in parameters and synthetic gradients. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required.
+
 For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
 
 ```sh
@@ -443,7 +451,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 490 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes one optional model variants file with eager NATTEN imports. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 492 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -637,6 +645,20 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_b
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
 
+### Comparison examples and shifted saliency on CUDA
+
+Run the section 3 preflight first. Expect four passes for the comparison runner, including streamed outputs, masked input gradients and named weight gradients. Check the first masked rows for an unexpected contribution. No optional attention backend is needed.
+
+```sh
+python -m pytest -ra -v -m "cuda and not cuda_integration and not natten" tests/test_gradient_comparison_examples.py
+```
+
+Use a separate high-memory CUDA allocation for the 3520 × 3520 FP64 diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. The raw saliency must match the independent gradient. The current analytical crop must preserve the raw values and support exactly. The historical control leaves columns 930 through 953 uncovered. The ownership diagnostic must still expose lost contributions. A memory error leaves this diagnostic open.
+
+```sh
+python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py
+```
+
 ### Reference gradients on CUDA
 
 After the preflight, compare a shifted residual and a root convolution against full-image PyTorch. The two other cases cover copying tied parameters and rejecting mixed-device buffers before a forward.
@@ -688,6 +710,16 @@ LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test
 ```
 
 Expect 21 selected. Record any backend or device skips separately. A failure to load the pinned backend is a setup gap. A mismatch in weights, border placement or argument order needs investigation.
+
+### Attention model variants
+
+Deferred to Stephan on the dedicated CUDA host in section 4. After the CUDA preflight and strict smoke, use the same compatible NATTEN and timm environment.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m "cuda and cuda_integration and natten" tests/models/test_streaming_nat_variants.py
+```
+
+Expect six passes across nano and pico. Compare the native and channel-first configurations, check rejection of unavailable weights and require identical predictions after direct state restoration. Any skip leaves the corresponding variant unverified.
 
 ## 5. Packaging and docs
 
