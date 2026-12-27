@@ -544,6 +544,50 @@ def test_scnn_channel_layer_norm_elementwise_affine_false_forward_backward_parit
     _assert_channel_norm_scnn_parity(elementwise_affine=False)
 
 
+def _shifted_norm_diagnostics(reference, image, upstream, native_grad, replay_grad, actual):
+    """Separate pointwise transport, normalization and summation on the failing fixture."""
+    # The Jacobian of the following 1x1 convolution is W at every pixel.
+    # Computing W^T g explicitly in double avoids choosing another cuDNN kernel.
+    weights = reference[1].weight.detach().double()
+    direct = (upstream.double().unsqueeze(2) * weights.unsqueeze(0)).sum(dim=1)
+    norm = reference[0].norm
+
+    def native_scale_gradient(source, grad):
+        # Fresh scale and detached input keep this probe out of both models' .grad.
+        scale = norm.weight.detach().to(source.dtype).clone().requires_grad_()
+        output = torch.nn.functional.layer_norm(
+            source.detach().movedim(1, -1), norm.normalized_shape, scale, None, norm.eps
+        )
+        return torch.autograd.grad(output, scale, grad.movedim(1, -1))[0]
+
+    oracle = native_scale_gradient(image.double(), direct)
+    same_upstream = native_scale_gradient(image.double(), replay_grad.double())
+    full_upstream = native_scale_gradient(image.double(), native_grad.double())
+    native_replay = native_scale_gradient(image, replay_grad)
+    discrepancy = (actual - norm.weight.grad).abs()
+    allowance = 1e-5 + 1e-4 * norm.weight.grad.abs()
+    channel = int((discrepancy / allowance).argmax())
+    lines = [
+        f"cuDNN TF32 allowed={torch.backends.cudnn.allow_tf32}, "
+        f"matmul TF32 allowed={torch.backends.cuda.matmul.allow_tf32}",
+        f"worst normalized scale error on channel {channel}: "
+        f"abs={discrepancy[channel].item():.9g}, allowed={allowance[channel].item():.9g}",
+        f"scale gradients by channel: native={norm.weight.grad.tolist()}, "
+        f"streamed={actual.tolist()}, native FP32 on replay={native_replay.tolist()}",
+        f"native FP64 on direct W^T g={oracle.tolist()}, "
+        f"on full upstream={full_upstream.tolist()}, on replay={same_upstream.tolist()}",
+    ]
+    for label, grad in (("native", native_grad), ("replay", replay_grad)):
+        error = (grad.double() - direct).abs()
+        index = int(error.argmax())
+        lines.append(
+            f"{label} norm upstream vs direct: max abs={error.max().item():.9g} "
+            f"at flat NCHW index {index}, signed terms="
+            f"{grad.flatten()[index].item():.9g} vs {direct.flatten()[index].item():.9g}"
+        )
+    return "\n".join(lines)
+
+
 @pytest.mark.cuda
 def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     """Pointwise replay gives non-owned overlap positions zero upstream gradient."""
@@ -562,11 +606,26 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     ).eval()
     reference.load_state_dict(model.state_dict())
 
+    model_weight = model[0].norm.weight
     image = torch.randn(1, channels, *image_shape)
     upstream = torch.randn(1, output_channels, *image_shape)
     reference_image = image.detach().clone().requires_grad_(True)
-    reference_output = reference(reference_image)
+    # Retain exactly the gradient that the untiled convolution sends to the
+    # native LayerNorm. A second convolution could select a different kernel.
+    native_features = []
+
+    def retain_features(module, inputs, output):
+        output.retain_grad()
+        native_features.append(output)
+
+    handle = reference[0].register_forward_hook(retain_features)
+    try:
+        reference_output = reference(reference_image)
+    finally:
+        handle.remove()
     reference_output.backward(upstream)
+    (native_output,) = native_features
+    assert native_output.grad is not None
 
     from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -592,6 +651,9 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     # to exactly one tile and no owned output can depend on a neighboring
     # position. Thus shifted-tile overlap positions must receive zero here.
     norm = scnn.stream_module[0]
+    assert norm.norm.weight is model_weight
+    assert norm.norm.weight is not reference[0].norm.weight
+    assert norm.norm.weight.grad is None
     tile_records = []
 
     def save_norm_input(module, inputs, output):
@@ -617,6 +679,7 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     assert [record["start"] for record in tile_records] == tile_starts
     owned_globally = torch.zeros(image_shape, dtype=torch.bool)
     overlap_positions = 0
+    replay_grad = torch.zeros_like(image)
     summed_grad_bias = torch.zeros_like(norm.norm.bias)
     summed_grad_weight = torch.zeros_like(norm.norm.weight)
     for record in tile_records:
@@ -629,6 +692,10 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
         overlap_positions += int(non_owned.sum())
 
         assert torch.count_nonzero(tile_grad[:, :, non_owned]) == 0
+        torch.testing.assert_close(
+            tile_input, image[..., y : y + height, x : x + width], rtol=0, atol=0
+        )
+        replay_grad[..., y : y + height, x : x + width].add_(tile_grad)
         owned_globally[y : y + height, x : x + width] = True
 
         centered = tile_input - tile_input.mean(dim=1, keepdim=True)
@@ -646,22 +713,26 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     reference_parameters = dict(reference.named_parameters())
     streaming_parameters = dict(scnn.stream_module.named_parameters())
     assert reference_parameters.keys() == streaming_parameters.keys()
-    for name in ("0.norm.weight", "0.norm.bias", "1.weight", "1.bias"):
-        torch.testing.assert_close(
-            streaming_parameters[name].grad,
-            reference_parameters[name].grad,
-            atol=1e-5,
-            rtol=1e-4,
-            msg=f"parameter gradient differs for {name}",
+    # Keep every FP32 comparison visible even if the first scale entry fails.
+    failures = []
+    for name in ("0.norm.weight", "0.norm.bias", "1.weight", "1.bias", "input"):
+        if name == "input":
+            actual, expected = streaming_image.grad, reference_image.grad
+        else:
+            actual = streaming_parameters[name].grad
+            expected = reference_parameters[name].grad
+        assert actual is not None and expected is not None, f"missing gradient for {name}"
+        try:
+            torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-4)
+        except AssertionError as mismatch:
+            failures.append(f"gradient differs for {name}: {mismatch}")
+    if failures:
+        failures.append(
+            _shifted_norm_diagnostics(
+                reference, image, upstream, native_output.grad, replay_grad, norm.norm.weight.grad
+            )
         )
-    torch.testing.assert_close(
-        streaming_image.grad,
-        reference_image.grad,
-        atol=1e-5,
-        rtol=1e-4,
-        msg="input gradient differs",
-    )
-
+        pytest.fail("\n".join(failures), pytrace=False)
 
 @pytest.mark.cuda
 def test_streaming_channel_layer_norm_rejects_non_4d_input():
