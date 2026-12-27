@@ -358,6 +358,14 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_replay_lifecycle.py
 
 Expect seven passes and fourteen CUDA cases deselected. A hidden reducer input must keep its empty slot. Malformed structures and extents should fail before replay. Check that a failed reset still allows other cleanup callbacks to run.
 
+### Input gradient capture
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency_lifecycle.py
+```
+
+Expect five passes and fifteen CUDA cases deselected. Check the four crop bounds and the repeated registration cycle. Removing the saliency observer should preserve unrelated hooks. See [input gradient capture on CUDA](#input-gradient-capture-on-cuda) for gradient comparisons.
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -367,7 +375,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 391 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 396 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes three files with eager optional NATTEN imports. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -446,6 +454,16 @@ LIGHTSTREAM_RUN_GLOO=1 python -m pytest -ra -v -m cuda tests/modules/test_stream
 ```
 
 Expect a single pass. Both workers should report output shape (1, 2, 16, 16) and rank zero should publish once. Keep this selector outside the laptop checks.
+
+### Input gradient capture on CUDA
+
+Run the section 3 preflight in the same GPU allocation first. Stop if CUDA is unavailable.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_saliency_lifecycle.py
+```
+
+Expect 15 passes, zero skips. Compare the FP64 input map, outputs and named parameter gradients with untiled PyTorch. The shifted 11 × 13 case must finish at (3, 5). Watch for an offset on a strided first layer, clipped contributions from branches, double writes, or a stale map after a failed pass. Diagnostics must distinguish a recorded zero from a missed pixel.
 
 ### Backward replay on CUDA
 

@@ -76,6 +76,8 @@ T32 adds `tests/engine/test_forward_lifecycle.py` for session storage and restor
 
 T33 adds `tests/engine/test_replay_lifecycle.py` for gradient structure, replay order and cleanup after partial failure. Existing assertions remain in place.
 
+T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile boundaries and cleanup after interruption. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
