@@ -57,6 +57,24 @@ class _RegistryTracer(Tracer):
         super().__init__()
         self.registry = registry
         self.leaf_rules = defaultdict(deque)
+        self._fresh_attributes = []
+
+    def get_fresh_qualname(self, prefix):
+        """Track names FX reserves for constants it lifts onto the root."""
+        name = super().get_fresh_qualname(prefix)
+        self._fresh_attributes.append(name)
+        return name
+
+    def trace_module(self, model):
+        """Let the graph capture lifted constants before releasing them on the model."""
+        try:
+            return GraphModule(model, self.trace(model))
+        finally:
+            # Even a failed trace can have stashed a tensor (e.g. buffer[0]).
+            # Leaving it on the root changes the next FX target and cache key.
+            for name in self._fresh_attributes:
+                if hasattr(model, name):
+                    delattr(model, name)
 
     def is_leaf_module(self, module, module_qualified_name):
         rule = self.registry.resolve_module(module)
@@ -141,7 +159,7 @@ def trace_calls(model, registry):
             graph = _opaque_root(model)
             tracer.leaf_rules["root"].append(root_rule)
         else:
-            graph = GraphModule(model, tracer.trace(model))
+            graph = tracer.trace_module(model)
     except TraceError as error:
         raise ValueError(
             f"Cannot symbolically trace model {type(model).__qualname__}: {error}. "
