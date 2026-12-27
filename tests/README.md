@@ -108,6 +108,10 @@ See [whole image parity](../MANUAL_CHECKS.md#whole-image-parity) for ownership, 
 
 See [analytical setup after probe retirement](../MANUAL_CHECKS.md#analytical-setup-after-probe-retirement) for direct and public analytical setup, cold and strict cache ownership, removed helper diagnostics.
 
+## Generated API references
+
+`python -m pytest -ra -m cpu_safe tests/test_documentation_references.py` checks the source package markers and declared names used in the documentation. It reads files without importing the library. Expect one pass. Then use [the strict site check](../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) to diagnose generator and rendering problems.
+
 ## Device selection (T03)
 
 Stephan runs each selection from the repository root. Start with the [environment and device checks](../MANUAL_CHECKS.md). Run one selection at a time. Stop if CUDA preflight fails, a requested backend is missing or a case would run a network on CPU. Record the revision, environment, case IDs and skip reasons. A deselected case supplies no runtime evidence.

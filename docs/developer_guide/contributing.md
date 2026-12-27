@@ -25,6 +25,7 @@ Expect a clean build with a fresh `site/index.html`. Open the local URL printed 
 - Follow the [home page](../index.md) through installation and training. Check the mobile menu, search, dark palette, image and back button.
 - Navigate from [tiling](../tiling_systems.md) to the [worked CNN](../concepts/cnn_walkthrough.md). Verify the widths 30, 28 and 26 and the final origin (48, 48). Check that diagram columns stay aligned on a narrow screen. Visit the [reducer equations](../modules/reducers.md) and return through the navigation to check MathJax after page changes. Rendering the equations needs access to the configured MathJax CDN.
 - Follow the [API index](../api/index.md) to a signature, its parameters and its call site. Use a definition path for each generated entry and document public aliases alongside it. Link tutorials to the same entry so fixes to a signature appear in one place.
+- Open [Describe a call](../api/geometry.md#describe-a-call) and check the entries for `Operand` and `SpatialOperand`. If an entry is missing, check its definition and each package directory on its path. This site uses static discovery with `allow_inspection: false`. Give each new package an `__init__.py` file. A module docstring alone is enough.
 
 ## Check the examples
 
