@@ -273,7 +273,7 @@ Expect six passes with no skips. Two fresh interpreters check both import orders
 python -m pytest -ra -v -m cpu_safe tests/layers/test_convolution_installation.py
 ```
 
-Expect four metadata passes. Both installed layers should point to the existing shared weight. A new parameter object, changed frozen flag or lost cursor shows an installation regression. Includes half precision object checks without a forward pass.
+Expect five metadata passes. The cursor case tracks horizontal and vertical gaps and shifted overlap. The ownership helper must reject a gap. Both installed layers should point to the existing shared weight. A new parameter object, changed frozen flag or lost cursor shows an installation regression. Includes half precision object checks without a forward pass.
 
 ### Interpolation installation
 
@@ -408,7 +408,7 @@ Expect four passes and ten CUDA cases deselected. The engine-first and legacy-fi
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 77 passes and 88 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect 78 passes and 88 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
@@ -463,7 +463,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 493 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 494 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -567,6 +567,14 @@ python -m pytest -ra -v -m cuda tests/modules/test_prepare_streaming.py tests/mo
 ```
 
 Expect 20 selected cases and no skips. Two existing cache shape cases are included. Check the constructor and the prepared model against their direct references. Look for an unexpected provider change on a warm plan, a leaked registration after an exception or an unmatched parameter gradient. See the two-device prediction instructions below for the separate distributed check.
+
+For the convolution replay correction, isolate the sampled graph first in the same CUDA allocation.
+
+```sh
+python -m pytest -ra -v -m cuda tests/integration/test_private_extensions.py::test_external_graph_strict_constructor_replay -p no:cacheprovider
+```
+
+Expect three passes. The 10 × 10 control covers the short final step. At 14 × 18 and 26 × 30, a full step may leave a column unused before sampling. Both sizes must complete backward for tile widths 8 and 12 and match the native masked output, input gradient and named parameter gradients. A coverage assertion or a parity error is a failure.
 
 ### Public cache output on CUDA
 

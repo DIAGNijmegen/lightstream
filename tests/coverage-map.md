@@ -92,6 +92,8 @@ T09 adds `tests/extensions/test_registry.py` for external registration, isolated
 
 T25 adds `tests/layers/test_convolution_installation.py` for tied weight bindings, reduced precision and replay position. Existing assertions remain in place.
 
+T40U links the convolution cursor regression to `tests/integration/test_private_extensions.py::test_external_graph_strict_constructor_replay`. The observer can cross an unsampled column. The assembly and saliency checks still require contiguous ownership.
+
 T26 adds `tests/layers/test_upsampling_contract.py` for pre- and post-scale strides, reverse support and hook restoration. Existing assertions remain in place.
 
 T18 adds `tests/geometry/test_forward_planning_contract.py` and `tests/geometry/test_forward_binding_contract.py` for operand binding, repeated calls and rectangular image sizes. Existing assertions remain in place.

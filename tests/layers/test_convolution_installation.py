@@ -7,8 +7,8 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.geometry import Box, Sides
-from lightstream.core.layers.conv import StreamingConv2d
+from lightstream.core.geometry import Box, Sides, _new_value_indices
+from lightstream.core.layers.conv import StreamingConv2d, _update_seen_indices
 
 
 def geometry(module, input_stride=(2, 4)):
@@ -52,6 +52,23 @@ def test_tile_location_snapshot_and_pass_reset():
     assert layer.tile_output_box == Box(0, 0, 0, 0, None)
     assert layer.input_loc == Box(0, 0, 0, 0, None)
     assert layer.output_stride.tolist() == [1, 2, 4]
+
+
+@pytest.mark.cpu_safe
+def test_convolution_cursor_tracks_projected_gaps_and_shifted_overlap():
+    """Stride-two sampling can skip a column of the preceding convolution."""
+    shape = (1, 3, 7, 7)
+    cursor = Box(0, 0, 0, 0, None)
+    # The last row overlaps the previous projection, which ends at 15.
+    for y, row_boundary, row_end in ((0, 0, 7), (8, 8, 15), (10, 15, 17)):
+        for x in (0, 8, 10):
+            location = Box(y, 0, x, 0, None)
+            if x == 8 or (y == 8 and x == 0):
+                # The same gap is illegal on a head's actual ownership grid.
+                with pytest.raises(AssertionError):
+                    _new_value_indices(shape, location, cursor)
+            _update_seen_indices(shape, location, cursor)
+            assert cursor == Box(row_boundary, row_end, x + shape[-1], 0, None)
 
 
 @pytest.mark.cpu_safe
