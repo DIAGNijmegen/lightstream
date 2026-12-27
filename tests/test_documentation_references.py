@@ -1,15 +1,28 @@
-"""Check package boundaries for the generated API without loading model code."""
+"""Check static API discovery without loading model code."""
 
 import ast
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 @pytest.mark.cpu_safe
 def test_generated_api_has_static_package_paths():
-    """Require a discoverable module chain and a source declaration for each API entry."""
+    """Check handler options, package boundaries and generated API targets."""
     root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / "mkdocs.yml").read_text(encoding="utf-8"))
+    mkdocstrings = next(
+        plugin["mkdocstrings"]
+        for plugin in config["plugins"]
+        if isinstance(plugin, dict) and "mkdocstrings" in plugin
+    )
+    handler = mkdocstrings["handlers"]["python"]
+    # PythonConfig accepts search paths. PythonInputOptions controls inspection.
+    assert handler["paths"] == ["."]
+    assert "allow_inspection" not in handler
+    assert handler["options"]["allow_inspection"] is False
+
     package = root / "lightstream"
     # The static reader needs a regular package even when Python itself can
     # import a namespace directory. Include siblings such as operators/spatial.

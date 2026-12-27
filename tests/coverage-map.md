@@ -44,7 +44,7 @@ T47 replaces thirteen assertions. B014–B015 and B071 read analytical support. 
 
 ## Concurrent additions
 
-`tests/test_documentation_references.py::test_generated_api_has_static_package_paths` covers the missing package boundary reported for `operators.base.Operand` in T46. This data-only case checks explicit markers and the top-level source declarations referenced by generated pages. See the [strict check](../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) for the documentation toolchain. All 267 historical dispositions stay pinned.
+`tests/test_documentation_references.py::test_generated_api_has_static_package_paths` covers the missing package boundary reported for `operators.base.Operand` in T46. This data-only case checks explicit markers and the top-level source declarations referenced by generated pages. T46C extends the same case to reject an inspection flag at the handler level and require the disabled option within the Python options block. This catches the failure during plugin setup that preceded any page read. See the [strict check](../MANUAL_CHECKS.md#check-api-discovery-on-a-laptop) for the documentation toolchain. All 267 historical dispositions stay pinned.
 
 These are outside the 267 baseline definitions, integrated on refactor, and do not displace any baseline test. `tests/equivalence/test_reference.py` (T02) covers shifted CUDA residual outputs, input and named parameter gradients, and CPU-safe diagnostic negatives. `tests/preparation/test_registry.py` (T07) covers isolated registry copies, ambiguous targets, decorators, import order, replacement, and cache identity. No passing result is asserted here.
 
