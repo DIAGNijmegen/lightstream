@@ -4,6 +4,7 @@ This transient adapter reads tensor shapes only; no model forward or tensor
 sampling is performed. Constant transforms never receive a spatial operand.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import torch
@@ -12,6 +13,7 @@ from torch.nn import functional as F
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import Operand
+from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from lightstream.core.defaults import ConstantTransform
 from lightstream.core.reducers.base import AdditiveReducer
 
@@ -53,6 +55,31 @@ def _argument(call, args, kwargs, index, name):
     return kwargs[name]
 
 
+def _validate_reducer_channel(context, grid):
+    """Treat the auxiliary NHW field as the N1HW grid restored by the reducer."""
+    if grid.layout != "NCHW" or grid.channels != 1:
+        raise UnsupportedGeometryError(
+            context.target, context.call_id, "expected a single NCHW channel",
+            "project the auxiliary field to one channel before selecting it",
+        )
+
+
+def _reducer_channel(call, graph):
+    """Recognize only field[:, 0] used exclusively as auxiliary reducer input."""
+    if len(call.args) != 2 or call.kwargs:
+        return False
+    index = call.args[1]
+    if (type(index) is not tuple or len(index) != 2 or type(index[0]) is not slice
+            or index[0] != slice(None) or type(index[1]) is not int or index[1] != 0):
+        return False
+    node = next(node for node in graph.graph.nodes if node.name == call.call_id)
+    return bool(node.users) and all(
+        user.op == "call_module" and isinstance(graph.get_submodule(user.target), AdditiveReducer)
+        and user.args[0] is not node and node in user.args[1:]
+        for user in node.users
+    )
+
+
 def bind_calls(resolved_trace):
     """Resolve metadata-only constants and configuration for forward planning.
 
@@ -82,6 +109,14 @@ def bind_calls(resolved_trace):
             if not raw_args or not isinstance(raw_args[0], Operand):
                 _error(call, "constant transform needs a bound input", "supply a constant tensor")
             key = raw_args[0].binding_id
+            if provider.mode == "getitem" and key in spatial and _reducer_channel(call, resolved_trace.graph):
+                # The reducer restores the singleton axis before cropping. Keep
+                # the original FX call and fingerprint, and plan its H/W as identity.
+                rule = replace(call.registration, geometry=PointwiseGeometry(_validate_reducer_channel))
+                result.append(ForwardCall(call.call_id, call.target, (raw_args[0],), (),
+                                          (key,), None, rule))
+                spatial.add(call.call_id)
+                continue
             if key not in constants:
                 _error(call, "constant transform cannot reshape a spatial grid", "use a nonspatial constant")
             args = raw_args[1:]

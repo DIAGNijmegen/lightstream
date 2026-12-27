@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
 
+from lightstream.core.analytical_geometry.binding import _reducer_channel, _validate_reducer_channel
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import (
     Operand, OperandDependency, OperatorContext, SpatialOperand,
@@ -16,6 +18,7 @@ from lightstream.core.analytical_geometry.operators.pointwise import (
 )
 from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.defaults import production_registry
+from lightstream.core.reducers import AdditiveReducer
 from lightstream.core.geometry import Lost
 
 
@@ -35,8 +38,37 @@ def context(configuration=None, source=None, keyword=False):
     )
 
 
+def test_reducer_channel_requires_one_nchw_field_and_exclusive_consumers():
+    """Only the auxiliary input gets its missing axis restored before replay."""
+    image = object()
+    node = SimpleNamespace(name="attention")
+    reducer = Mock(spec=AdditiveReducer)
+    user = SimpleNamespace(op="call_module", target="reduce", args=(image, node, node))
+    node.users = (user,)
+    graph = SimpleNamespace(graph=SimpleNamespace(nodes=(node,)), get_submodule=lambda name: reducer)
+
+    def selection(index):
+        return SimpleNamespace(call_id=node.name, args=(Operand("image"), index), kwargs=())
+
+    call = selection((slice(None), 0))
+    assert _reducer_channel(call, graph)
+    for index in ((slice(None), 1), (slice(1), 0), (slice(None), False), (slice(None), 0, 0)):
+        assert not _reducer_channel(selection(index), graph)
+    user.args = (node, image)
+    assert not _reducer_channel(call, graph)
+    user.args = (image, node)
+    node.users = (user, SimpleNamespace(op="output"))
+    assert not _reducer_channel(call, graph)
+
+    _validate_reducer_channel(context(), replace(grid(), channels=1))
+    for invalid in (grid(), replace(grid("NHWC"), channels=1)):
+        with pytest.raises(UnsupportedGeometryError, match="single NCHW channel"):
+            _validate_reducer_channel(context(), invalid)
+
+
 def test_new_activation_preserves_complete_grid_and_dependencies():
     registry = production_registry()
+    assert isinstance(registry.resolve_function(torch.nn.functional.softplus).geometry, PointwiseGeometry)
     relu = registry.resolve_function(torch.relu)
     assert relu is not None
     assert registry.resolve_function(torch.relu_) is None

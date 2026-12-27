@@ -4,6 +4,8 @@
 
 **Private extension replay.** The owner cleared the three focused gradient checks. The [preparation selection](#sampled-convolution-replay) then exposed two failures before gradient comparison. The corrected replay path awaits an owner run.
 
+**CUDA reducers.** Stephan reported 173 passes, 14 failures and three deselections on an unspecified revision. One custom count reducer lacked a cache identity. Eight cases assumed a shifted right edge even when a stride-two grid ended on a full step. Five stopped at functional Softplus during tracing. The [focused CUDA group](../../MANUAL_CHECKS.md#reducer-parity-on-cuda) retains the native derivative comparisons and both mask resolutions. Owner verification of these changes and private extension replay remains open.
+
 ## Evidence by environment
 
 A receipt applies to its linked revision and selection. A deselected case never ran. A skipped case provides no result for its device. Counts in the second column are passes unless the entry explicitly says otherwise. Each row links to the original public report.
@@ -95,7 +97,7 @@ From the repository root in the prepared environment, confirm the SHA against th
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, and T40U adds a convolution cursor check for a projected 494 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
+The T41 static default estimate was 492 including eight opt-in symbolic Gloo cases. T46R adds one data-only reference control, and T40U adds a convolution cursor check for a projected 495 with eight gated. The default count comes from source. The [two-rank instructions](../../MANUAL_CHECKS.md#two-rank-preparation-on-data-only) separate symbolic coordination from actual prediction on two GPUs.
 
 ```sh
 python -m pytest -ra -m cpu_safe tests
