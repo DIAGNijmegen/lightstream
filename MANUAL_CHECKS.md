@@ -325,7 +325,7 @@ Expect 35 passes without skips. A valid warm hit should skip geometry propagatio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/engine/test_constructor_failure_restore.py tests/preparation/test_analytical_cache_api.py tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py tests/extensions/test_comparison_options.py
 ```
 
-Expect 62 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
+Expect 71 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
 
 ### Two-rank preparation on data only
 
@@ -340,7 +340,7 @@ try {
 }
 ```
 
-Expect eight passes with no timeouts. Every worker should see each injected error. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
+Expect eight passes with no timeouts. Every worker should see each injected error, including strict rejection of stale data. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
 
 ### Forward lifetime and delayed replay
 
@@ -390,6 +390,14 @@ python -m pytest -ra -v -m cpu_safe tests/layers
 
 Expect 66 passes with 97 CUDA cases deselected by source count. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
+### Public preparation and rollback
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py
+```
+
+Expect 13 passes and 15 CUDA cases deselected. A rejected cache or provider must leave the original registrations intact for a corrected retry. For the wider [preparation selection](#public-preparation-and-cache-reuse), include the constructor and extension controls. Distributed cases keep their own opt-in. Use the existing test environment with Lightning, timm, torchvision and Matplotlib (Agg).
+
 ### T03 device selection
 
 Use this selection for the marker checkpoint. The first command only inspects test IDs. The second uses synthetic cases and tensor diagnostics. It should reject missing CUDA or CPU input before a model call.
@@ -399,7 +407,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 436 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 445 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection excludes two optional model files with eager NATTEN imports. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -476,6 +484,16 @@ python -m pytest -ra -v -m cuda tests/preparation/test_analytical_setup_cuda.py
 ```
 
 Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls. The separate `preparation` listener group selects these same four cases. Check issue #373 before running. A laptop without CUDA can skip this selection. The `full` group excludes it.
+
+### Public contracts on CUDA
+
+Run the section 3 preflight in the project environment on one GPU. Stop if preflight fails.
+
+```sh
+python -m pytest -ra -v -m cuda tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py tests/integration/test_private_extensions.py
+```
+
+Expect 20 selected cases and no skips. Two existing cache shape cases are included. Check the constructor and the prepared model against their direct references. Look for an unexpected provider change on a warm plan, a leaked registration after an exception or an unmatched parameter gradient. See the two-device prediction instructions below for the separate distributed check.
 
 ### Public cache output on CUDA
 

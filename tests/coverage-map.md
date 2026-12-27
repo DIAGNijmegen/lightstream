@@ -84,6 +84,8 @@ T35 adds `tests/engine/test_engine_composition.py` for lazy imports in both orde
 
 T40 retains specialized-layer assertions in `tests/layers/`. Default controls cover geometry, masks, parameter metadata and layer aliases. Real forwards and gradients require CUDA. BF16, Inductor and pinned attention parity have separate selectors. The strict backend smoke keeps its historical node ID. The measured-observer stand-ins stay mapped until T47.
 
+T37 adds `tests/modules/test_prepare_streaming.py` and `tests/modules/test_streaming_public_api.py` and `tests/integration/test_private_extensions.py` for transactional public preparation, callbacks and distributed failure handling. Existing assertions remain in place.
+
 ## Known displaced checks
 
 - `test_constructor_converts_nearest_upsample_to_streaming_upsample` is unmarked and sets `statistics_on_cpu=False`, reaching a CUDA call during constructor setup. T03 and T40 own safe selection and coverage; see #387.
