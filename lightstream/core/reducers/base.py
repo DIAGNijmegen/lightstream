@@ -16,18 +16,6 @@ class AdditiveReducer(nn.Module, ABC):
         self.accumulator_dtype = accumulator_dtype
         self.mask_resize = mask_resize
         self.mask_resize_mode = mask_resize_mode
-        self._streaming_passthrough = False
-
-    @property
-    def _streaming_passthrough(self):
-        return self._capture_for_probe
-
-    @_streaming_passthrough.setter
-    def _streaming_passthrough(self, enabled):
-        self._capture_for_probe = bool(enabled)
-        if not enabled:
-            self._last_inputs = None
-            self._last_output = None
 
     @abstractmethod
     def compute_tile_statistics(self, *inputs, valid_mask=None):
@@ -38,10 +26,6 @@ class AdditiveReducer(nn.Module, ABC):
         """Map the sum of tile statistics to the image result."""
 
     def forward(self, *inputs, mask=None):
-        if self._streaming_passthrough:
-            reducer_input_tiles = capture_spatial_inputs(inputs)
-            self._last_inputs, self._last_output = reducer_input_tiles, reducer_input_tiles[0]
-            return reducer_input_tiles[0] if len(reducer_input_tiles) == 1 else reducer_input_tiles
         statistics = self._compute_statistics(inputs, mask)
         result = self.compute_image_result(*statistics)
         if not isinstance(result, torch.Tensor):
@@ -106,5 +90,3 @@ def softmax_statistics(logits, values, valid):
     maximum = masked.amax((-2, -1), keepdim=True).detach()
     weight = torch.where(valid, (masked - maximum).exp(), torch.zeros_like(masked))
     return maximum, spatial_sum(weight), spatial_sum(weight * values)
-
-

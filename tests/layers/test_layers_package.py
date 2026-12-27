@@ -3,7 +3,6 @@ import pytest
 from lightstream.core.layers import (
     ChannelLayerNorm,
     LayerScale,
-    StatisticsProbe,
     StreamingChannelLayerNorm,
     StreamingConv2d,
     StreamingLayerScale,
@@ -15,7 +14,6 @@ from lightstream.core.layers import (
 SUPPORTED_LAYER_CLASSES = {
     "ChannelLayerNorm": ChannelLayerNorm,
     "LayerScale": LayerScale,
-    "StatisticsProbe": StatisticsProbe,
     "StreamingChannelLayerNorm": StreamingChannelLayerNorm,
     "StreamingConv2d": StreamingConv2d,
     "StreamingLayerScale": StreamingLayerScale,
@@ -26,7 +24,6 @@ SUPPORTED_LAYER_CLASSES = {
 CONCRETE_LAYER_MODULES = {
     "ChannelLayerNorm": "lightstream.core.layers.layer_norm",
     "LayerScale": "lightstream.core.layers.layer_scale",
-    "StatisticsProbe": "lightstream.core.layers.statisticsprobe",
     "StreamingChannelLayerNorm": "lightstream.core.layers.layer_norm",
     "StreamingConv2d": "lightstream.core.layers.conv",
     "StreamingLayerScale": "lightstream.core.layers.layer_scale",

@@ -1,13 +1,7 @@
-"""Probe metadata and coordinate streaming setup across distributed ranks."""
+"""Bind FX tile plans locally and coordinate installation across distributed ranks."""
 from __future__ import annotations
 
-import io
 import torch
-from lightstream.core.engine import tile_cache as engine_cache
-from lightstream.core.constructor import StreamingConstructor
-from lightstream.core.outputs import _flatten_output_structure
-from lightstream.core.reducers import AdditiveReducer
-from lightstream.core.layers import NeighborhoodAttention2D
 from lightstream._tile_cache_store import TileCacheStore
 
 
@@ -120,7 +114,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     torch.distributed.all_gather_object(failures, failure)
     if not any(failures) and rank == 0 and cache_path is not None and engine._analytical_cache_generated:
         try:
-            TileCacheStore(cache_path, {}).save_analytical(engine.analytical_cache)
+            TileCacheStore(cache_path).save_analytical(engine.analytical_cache)
         except Exception as error:
             failure = _rank_error(rank, "publication", error)
     else:
@@ -149,133 +143,6 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         raise RuntimeError("Analytical preparation failed: " + "; ".join(
             failures + [item for item in rollback_errors if item]))
     return engine
-
-
-def _install(model, tile_size, cache, options, *, cache_only=False):
-    constructor = StreamingConstructor(model, tile_size, tile_cache=cache,
-                                       cache_only=cache_only, **options)
-    return constructor.prepare_streaming_model()
-
-
-def _prepare_primary(model, tile_size, cache_path, supplied_cache, options):
-    """Probe, load or measure, and persist geometry on the primary rank only."""
-    executed = set()
-    metadata = build_metadata(model, tile_size, executed)
-    store = TileCacheStore(cache_path, metadata) if cache_path is not None else None
-    cache = store.load() if supplied_cache is None and store is not None else supplied_cache
-    if cache is not None:
-        try:
-            compatible = (
-                engine_cache.is_valid(cache, model, executed)
-                and ("tile_cache_metadata" not in cache
-                     or cache["tile_cache_metadata"] == metadata)
-                and _flatten_spec(cache.get("output_spec", ("tensor", None)))
-                    == metadata["flattened_public_output_spec"]
-                and len(cache.get("output_stride_per_output", [cache["output_stride"]]))
-                    == metadata["flattened_internal_output_count"]
-            )
-        except (TypeError, ValueError, KeyError, IndexError):
-            compatible = False
-        if not compatible:
-            cache = None
-    try:
-        engine = _install(model, tile_size, cache, options)
-    except Exception:
-        if cache is None:
-            raise
-        # Constructor rollback restores the original model before a fresh probe.
-        cache = None
-        engine = _install(model, tile_size, None, options)
-    if cache is None and supplied_cache is None and store is not None:
-        store.save(engine.get_tile_cache())
-    return engine, sorted(executed)
-
-
-def build_metadata(model, tile_size, executed=None):
-    """Probe output structure and record executed local layers on rank zero.
-
-    Temporary hooks and model modes are restored after the forward probes.
-    """
-    reducers = [m for m in model.modules() if isinstance(m, AdditiveReducer)]
-    metadata = {
-        "version": 3,
-        "geometry_fingerprint": _geometry_fingerprint(model),
-        "model_class_name": model.__class__.__name__,
-        "tile_shape": (1, 3, tile_size, tile_size),
-        "flattened_public_output_spec": None,
-        "flattened_internal_output_count": None,
-        "reducer_class_names": [m.__class__.__name__ for m in reducers],
-    }
-    parameter = next(model.parameters(), None)
-    device = parameter.device if parameter is not None else torch.device("cpu")
-    dtype = parameter.dtype if parameter is not None else torch.get_default_dtype()
-    modes = {m: m.training for m in model.modules()}
-    passthrough = {m: getattr(m, "_streaming_passthrough", False) for m in reducers}
-    handles = []
-    if executed is not None:
-        local_layers = (torch.nn.Conv2d, torch.nn.MaxPool2d, torch.nn.AvgPool2d,
-                        torch.nn.Upsample, NeighborhoodAttention2D)
-        for name, module in model.named_modules():
-            if isinstance(module, local_layers):
-                handles.append(module.register_forward_hook(
-                    lambda module, inputs, output, name=name: executed.add(name)))
-    try:
-        model.eval()
-        size = min(int(tile_size), 1024)
-        tile = torch.ones((1, 3, size, size), dtype=dtype, device=device)
-        with torch.no_grad():
-            for m in reducers:
-                m._streaming_passthrough = False
-            _, spec = _flatten_output_structure(model(tile))
-            for m in reducers:
-                m._streaming_passthrough = True
-            outputs, _ = _flatten_output_structure(model(tile))
-        metadata["flattened_public_output_spec"] = _flatten_spec(spec)
-        metadata["flattened_internal_output_count"] = len(outputs)
-    finally:
-        for handle in handles:
-            handle.remove()
-        for m, value in passthrough.items():
-            m._streaming_passthrough = value
-        for m, training in modes.items():
-            m.training = training
-    return metadata
-
-def _flatten_spec(spec, path=""):
-    kind, payload = spec
-    if kind == "tensor":
-        return [f"{path}:tensor"]
-    if kind in {"tuple", "list"}:
-        return [item for index, child in enumerate(payload)
-                for item in _flatten_spec(child, f"{path}/{kind}[{index}]")]
-    if kind == "dict":
-        return [item for key, child in payload
-                for item in _flatten_spec(child, f"{path}/dict[{key!r}]")]
-    raise TypeError(f"Unsupported output spec kind: {kind}")
-
-def _cpu_cache(cache):
-    """Move nested serialized geometry to CPU before broadcasting to peers."""
-    buffer = io.BytesIO()
-    torch.save(cache, buffer)
-    buffer.seek(0)
-    return torch.load(buffer, map_location="cpu", weights_only=False)
-
-
-def _geometry_fingerprint(model):
-    """Record module structure and attributes that affect spatial geometry."""
-    keys = ("in_channels", "out_channels", "groups", "kernel_size", "stride", "padding",
-            "dilation", "ceil_mode", "count_include_pad", "divisor_override", "output_size",
-            "scale_factor", "mode", "align_corners", "recompute_scale_factor", "num_heads",
-            "head_dim", "window_size", "is_causal", "padding_mode")
-    def freeze(value):
-        if isinstance(value, (str, int, float, bool, type(None))):
-            return value
-        if isinstance(value, (tuple, list, torch.Size)):
-            return tuple(freeze(v) for v in value)
-        return repr(value)
-    return tuple((name, f"{type(module).__module__}.{type(module).__qualname__}",
-                  tuple((key, freeze(getattr(module, key))) for key in keys if hasattr(module, key)))
-                 for name, module in model.named_modules())
 
 
 def _capture_callback_state(model):
@@ -326,12 +193,11 @@ def _restore_with_note(state, error):
 
 def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
                         registry=None, cache_only=False, constructor_options=None, _defer_publish=False,
-                        _callback_state=None):
+                        _callback_state=None, _direct_engine=None, _tile_shape=None):
     """Prepare through symbolic geometry without invoking tensor forwards.
 
-    This inactive route is single-rank; public and distributed activation is
-    owned by the subsequent integration. Managed disk publication occurs only
-    after installation and callbacks succeed.
+    Rank zero publishes only after installation and callbacks succeed.
+    Direct engine callers can specify a complete NCHW shape.
     """
     from lightstream.core.analytical_geometry.binding import bind_calls
     from lightstream.core.analytical_geometry.cache import decode_analytical_cache, encode_analytical_cache
@@ -342,8 +208,12 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
 
     if supplied_cache is not None and cache_path is not None:
         raise ValueError("Pass either tile_cache or tile_cache_path, not both")
-    if type(tile_size) is not int or tile_size <= 0:
-        raise ValueError("tile_size must be a positive integer")
+    if _tile_shape is None:
+        if type(tile_size) is not int or tile_size <= 0:
+            raise ValueError("tile_size must be a positive integer")
+        _tile_shape = (1, 3, tile_size, tile_size)
+    _, channels, height, width = _tile_shape
+    tile = (height, width)
     registry = production_registry() if registry is None else registry
     options = dict(constructor_options or {})
     keep = options.pop("add_keep_modules", ()) or ()
@@ -365,6 +235,10 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
     after = tuple(options.pop("after_streaming_init_callbacks", ()) or ())
     allowed = {"verbose", "deterministic", "saliency", "diagnose_saliency_assembly",
                "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std"}
+    if _direct_engine is not None:
+        allowed.add("dtype")
+    if "eps" in options:
+        raise ValueError("eps was a measurement tolerance and has been retired. Remove eps for FX preparation.")
     unknown = set(options) - allowed
     if unknown:
         raise ValueError(f"unsupported analytical constructor options: {sorted(unknown)}")
@@ -373,21 +247,25 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                 "statistics_on_cpu": True, "normalize_on_gpu": True,
                 "mean": None, "std": None}
     defaults.update(options)
+    if type(defaults["statistics_on_cpu"]) is not bool:
+        raise ValueError("statistics_on_cpu must be a bool. Use True to keep the current model device.")
     if not defaults["statistics_on_cpu"]:
         tensors = tuple(model.parameters()) + tuple(model.buffers())
         if not tensors or any(value.device.type != "cuda" for value in tensors):
             raise ValueError("statistics_on_cpu=False requires a CUDA-placed model; move it to CUDA before preparation")
-    tile = (tile_size, tile_size)
     trace = trace_calls(model, registry)
     calls = bind_calls(trace)
-    store = TileCacheStore(cache_path, {}) if cache_path is not None else None
+    store = TileCacheStore(cache_path) if cache_path is not None else None
     cache = store.load_analytical() if store is not None else supplied_cache
     bound = None
     if cache is not None:
         try:
-            bound = decode_analytical_cache(cache, trace, calls, tile, 3)
+            bound = decode_analytical_cache(cache, trace, calls, tile, channels)
         except ValueError:
             if cache_only:
+                if type(cache) is dict and "engine_cache_version" in cache:
+                    raise ValueError("Retired measured cache in cache-only mode. "
+                                     "Remove cache_only once to generate an analytical plan.") from None
                 raise
     elif cache_only:
         raise ValueError("analytical cache required in cache-only mode")
@@ -404,8 +282,8 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
                 prepared_calls = bind_calls(prepared_trace)
             else:
                 prepared_trace, prepared_calls = trace, calls
-            cache = encode_analytical_cache(prepared_trace, prepared_calls, tile, 3)
-            prepared_key = analytical_fingerprint(prepared_trace, prepared_calls, tile, 3)
+            cache = encode_analytical_cache(prepared_trace, prepared_calls, tile, channels)
+            prepared_key = analytical_fingerprint(prepared_trace, prepared_calls, tile, channels)
         except BaseException as error:
             if state is not None:
                 _restore_with_note(state, error)
@@ -414,24 +292,28 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
             _restore_callback_state(state)
         restored_trace = trace_calls(model, registry) if before else trace
         restored_calls = bind_calls(restored_trace) if before else calls
-        if analytical_fingerprint(restored_trace, restored_calls, tile, 3) != prepared_key:
+        if analytical_fingerprint(restored_trace, restored_calls, tile, channels) != prepared_key:
             raise ValueError("preparation callbacks changed the analytical graph or configuration")
         trace, calls = restored_trace, restored_calls
-        bound = decode_analytical_cache(cache, trace, calls, tile, 3)
+        bound = decode_analytical_cache(cache, trace, calls, tile, channels)
         try:
             for callback in after:
                 callback(model)
             if after:
                 checked_trace = trace_calls(model, registry)
                 checked_calls = bind_calls(checked_trace)
-                bound = decode_analytical_cache(cache, checked_trace, checked_calls, tile, 3)
+                bound = decode_analytical_cache(cache, checked_trace, checked_calls, tile, channels)
                 trace = checked_trace
         except BaseException as error:
             if state is not None:
                 _restore_with_note(state, error)
             raise
     try:
-        engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
+        if _direct_engine is None:
+            engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
+        else:
+            _direct_engine._install_plan(model, _tile_shape, trace, bound, cache, defaults)
+            engine = _direct_engine
         engine._analytical_cache_generated = generated
         if store is not None and generated and not _defer_publish:
             store.save_analytical(cache)

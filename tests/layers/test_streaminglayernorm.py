@@ -1,7 +1,3 @@
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-from lightstream.core.engine.layer_conversion import convert_modules_for_streaming, reset_converted_modules
-from lightstream.core.engine.state import ForwardState
-
 import pytest
 import torch
 
@@ -39,40 +35,39 @@ def test_channel_layer_norm_matches_nhwc_layer_norm():
 
 
 @pytest.mark.cuda
-def test_channel_layer_norm_statistics_passthrough_returns_input_identity():
+def test_channel_layer_norm_still_normalizes_during_symbolic_installation():
     torch.manual_seed(8)
-    module = ChannelLayerNorm(3, eps=1e-6, elementwise_affine=True)
-    x = torch.randn(2, 3, 5, 7)
+    norm = ChannelLayerNorm(3, eps=1e-6, elementwise_affine=True).double().eval()
+    image = torch.randn(2, 3, 5, 7, dtype=torch.float64)
+    expected = norm(image)
+    assert not torch.allclose(expected, image)
+    from lightstream.core.scnn.scnn import StreamingCNN
 
-    normal_output = module(x)
-    module._streaming_statistics_passthrough = True
-    passthrough_output = module(x)
-    module._streaming_statistics_passthrough = False
-
-    assert passthrough_output is x
-    torch.testing.assert_close(passthrough_output, x)
-    assert not torch.allclose(normal_output, x)
-    torch.testing.assert_close(module(x), normal_output)
+    engine = StreamingCNN(torch.nn.Sequential(norm), (2, 3, 5, 7), normalize_on_gpu=False)
+    torch.testing.assert_close(engine(image), expected, rtol=1e-10, atol=1e-11)
+    engine.release_slide_state()
+    engine.disable()
+    torch.testing.assert_close(norm(image), expected, rtol=0, atol=0)
 
 
 @pytest.mark.cpu_safe
-def test_scnn_toggles_channel_layer_norm_statistics_passthrough():
-
+def test_layer_norm_binding_never_toggles_normalization_payloads():
     from lightstream.core.scnn.scnn import StreamingCNN
 
-    norm = ChannelLayerNorm(3)
-    model = torch.nn.Sequential(norm)
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    torch.nn.Module.__init__(scnn)
-    scnn.stream_module = model
+    class NoCalls(torch.nn.Module):
+        def forward(self, image):
+            return self.norm(image)
 
-    scnn._geometry_probe()._set_channel_layer_norm_statistics_passthrough(True)
-    assert norm._streaming_statistics_passthrough is True
-
-    scnn._geometry_probe()._set_channel_layer_norm_statistics_passthrough(False)
-    assert norm._streaming_statistics_passthrough is False
+    model = NoCalls()
+    model.norm = ChannelLayerNorm(3)
+    native = model.norm
+    child = native.norm
+    engine = StreamingCNN(model, (1, 3, 8, 8))
+    assert isinstance(model.norm, StreamingChannelLayerNorm)
+    assert native.norm is child
+    engine.disable()
+    assert model.norm is native
+    assert native.norm is child
 
 
 @pytest.mark.cuda
@@ -98,42 +93,33 @@ def test_channel_layer_norm_is_public_from_layers_package():
 
 
 @pytest.mark.cpu_safe
-def test_constructor_considers_only_channel_layer_norm_streamable():
-    from lightstream.core.constructor import StreamingConstructor
+def test_constructor_resolves_channel_norm_separately_from_plain_layer_norm():
+    from lightstream.core.defaults import production_registry
 
-    model = torch.nn.Sequential(
-        torch.nn.Conv2d(3, 3, 1),
-        ChannelLayerNorm(3),
-        torch.nn.LayerNorm(3),
-    )
-    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=False)
-
-    assert ChannelLayerNorm in constructor.keep_modules
-    assert torch.nn.LayerNorm not in constructor.keep_modules
+    registry = production_registry()
+    assert registry.resolve_module(ChannelLayerNorm).streaming_layer is StreamingChannelLayerNorm
+    assert registry.resolve_module(torch.nn.LayerNorm).streaming_layer is None
 
 
 @pytest.mark.cpu_safe
-def test_convert_to_identity_skips_children_of_kept_channel_layer_norm():
+def test_registered_channel_norm_owns_children_and_preserves_siblings():
     from lightstream.core.constructor import StreamingConstructor
 
-    model = torch.nn.Sequential(
-        torch.nn.Sequential(
-            ChannelLayerNorm(3, eps=1e-6),
-            torch.nn.ReLU(),
-        ),
-    )
-    constructor = StreamingConstructor(model, tile_size=32, verbose=False, statistics_on_cpu=False)
-
-    constructor.convert_to_identity(model)
-
-    assert isinstance(model[0][0], ChannelLayerNorm)
-    assert isinstance(model[0][0].norm, torch.nn.LayerNorm)
-    assert model[0][0].norm.eps == 1e-6
-    assert isinstance(model[0][1], torch.nn.Identity)
+    model = torch.nn.Sequential(torch.nn.Sequential(ChannelLayerNorm(3, eps=1e-6), torch.nn.ReLU()))
+    norm, activation = model[0]
+    child = norm.norm
+    constructor = StreamingConstructor(model, tile_size=32, verbose=False)
+    constructor.add_modules_to_keep([ChannelLayerNorm])
+    engine = constructor.prepare_streaming_model()
+    assert isinstance(model[0][0], StreamingChannelLayerNorm)
+    assert isinstance(child, torch.nn.LayerNorm) and child.eps == 1e-6
+    assert model[0][0].norm is child and model[0][1] is activation
+    engine.disable()
+    assert model[0][0] is norm and model[0][1] is activation
 
 
 @pytest.mark.cpu_safe
-def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm():
+def test_analytical_setup_preserves_batch_norm_and_channel_layer_norm():
 
     from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -148,25 +134,18 @@ def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm():
         model[2].norm.weight.copy_(torch.tensor([1.5, 2.5, 3.5]))
         model[2].norm.bias.copy_(torch.tensor([-1.0, 0.0, 1.0]))
 
-    scnn = StreamingCNN.__new__(StreamingCNN)
+    engine = StreamingCNN(model, (1, 3, 16, 16))
+    engine.disable()
 
-    scnn.geometry = ModelTileGeometry()
-
-    scnn._forward_state = ForwardState()
-    torch.nn.Module.__init__(scnn)
-    scnn.stream_module = model
-
-    scnn._geometry_probe()._reset_parameters_to_constant()
-
-    torch.testing.assert_close(model[1].weight, torch.ones(3))
-    torch.testing.assert_close(model[1].bias, torch.zeros(3))
+    torch.testing.assert_close(model[1].weight, torch.tensor([2.0, 3.0, 4.0]))
+    torch.testing.assert_close(model[1].bias, torch.tensor([0.5, 0.25, -0.5]))
     assert model[1].training is False
     torch.testing.assert_close(model[2].norm.weight, torch.tensor([1.5, 2.5, 3.5]))
     torch.testing.assert_close(model[2].norm.bias, torch.tensor([-1.0, 0.0, 1.0]))
 
 
-@pytest.mark.cuda
-def test_streaming_statistics_hooks_include_channel_layer_norm():
+@pytest.mark.cpu_safe
+def test_streaming_plan_keeps_channel_layer_norm():
 
     from lightstream.core.scnn.scnn import StreamingCNN
     from lightstream.core.scnn.utils import Lost
@@ -183,17 +162,17 @@ def test_streaming_statistics_hooks_include_channel_layer_norm():
         verbose=False,
         deterministic=True,
         copy_to_gpu=False,
-        statistics_on_cpu=False,
+        statistics_on_cpu=True,
         normalize_on_gpu=False,
     )
 
     norm = scnn.stream_module[1]
-    stats = scnn.geometry.module_stats[norm]
-
-    assert stats["stride"].tolist() == [1, 1, 1]
-    assert stats["lost"] == Lost(1, 1, 1, 1)
-    assert stats["grad_lost"] == Lost(1, 1, 1, 1)
-    assert stats["output_stride"].tolist() == [1, 1, 1]
+    grid, = scnn.analytical_plan.geometry.output_grids
+    assert grid.stride == (1, 1)
+    assert grid.lost == Lost(1, 1, 1, 1)
+    assert norm.grad_lost == Lost(1, 1, 1, 1)
+    assert norm.output_stride.tolist() == [1, 1, 1]
+    scnn.restore_analytical()
 
 
 @pytest.mark.cpu_safe
@@ -297,54 +276,44 @@ def test_streaming_channel_layer_norm_conversion_rejects_replaced_norm():
         StreamingChannelLayerNorm.from_channel_layer_norm(module)
 
 @pytest.mark.cpu_safe
-def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
+def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
     from lightstream.core.scnn.scnn import StreamingCNN
-    from lightstream.core.layers import StreamingChannelLayerNorm
-    from lightstream.core.scnn.utils import Lost
+    from lightstream.core.geometry import Lost
 
     norm = ChannelLayerNorm(3)
-    model = torch.nn.Sequential(torch.nn.Sequential(norm))
-    stats = {
-        "grad_lost": Lost(2, 3, 4, 5),
-        "output_stride": torch.tensor([1, 2, 2]),
-    }
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    scnn.geometry.module_stats = {norm: stats}
-    scnn._streaming_reducers = []
-
-    converted = convert_modules_for_streaming(model, scnn.geometry, scnn._streaming_reducers)
-
-    streaming_norm = converted[0][0]
-    assert isinstance(streaming_norm, StreamingChannelLayerNorm)
-    assert streaming_norm.grad_lost == stats["grad_lost"]
-    torch.testing.assert_close(streaming_norm.output_stride, stats["output_stride"])
-    assert scnn.geometry.module_stats == {streaming_norm: stats}
+    model = torch.nn.Sequential(
+        torch.nn.Conv2d(3, 3, 1, stride=2),
+        torch.nn.Sequential(norm),
+        torch.nn.Conv2d(3, 3, 3, padding=1),
+    )
+    engine = StreamingCNN(model.eval(), (1, 3, 32, 32))
+    installed = model[1][0]
+    assert isinstance(installed, StreamingChannelLayerNorm)
+    record = next(record for record in engine.analytical_plan.geometry.calls
+                  if record.target == "1.0")
+    assert installed.grad_lost == Lost(*dict(record.metadata)["dependency_loss"])
+    assert installed.output_stride.tolist() == [1, 2, 2]
+    assert installed.norm is norm.norm
 
 
 @pytest.mark.cpu_safe
-def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
+def test_scnn_restores_channel_layer_norm_and_preserves_geometry():
     from lightstream.core.scnn.scnn import StreamingCNN
-    from lightstream.core.layers import StreamingChannelLayerNorm
-    from lightstream.core.scnn.utils import Lost
 
-    streaming_norm = StreamingChannelLayerNorm(3)
-    model = torch.nn.Sequential(streaming_norm)
-    stats = {
-        "grad_lost": Lost(1, 1, 1, 1),
-        "output_stride": torch.tensor([1, 4, 4]),
-    }
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    scnn.geometry.module_stats = {streaming_norm: stats}
-
-    restored = reset_converted_modules(model, scnn.geometry)
-
-    norm = restored[0]
-    assert isinstance(norm, ChannelLayerNorm)
-    assert scnn.geometry.module_stats == {norm: stats}
+    norm = ChannelLayerNorm(3)
+    model = torch.nn.Sequential(torch.nn.Conv2d(3, 3, 1, stride=4), norm).eval()
+    engine = StreamingCNN(model, (1, 3, 24, 24))
+    planned = engine.get_tile_cache()
+    installed = model[1]
+    assert isinstance(installed, StreamingChannelLayerNorm)
+    assert installed.output_stride.tolist() == [1, 4, 4]
+    engine.disable()
+    assert model[1] is norm
+    engine.load_tile_cache(planned)
+    assert isinstance(model[1], StreamingChannelLayerNorm)
+    assert model[1].grad_lost == installed.grad_lost
+    assert torch.equal(model[1].output_stride, installed.output_stride)
+    assert engine.get_tile_cache() == planned
 
 
 @pytest.mark.cuda

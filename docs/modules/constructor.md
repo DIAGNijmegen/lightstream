@@ -49,6 +49,17 @@ A one-pixel kernel preserves the complete 35 × 41 grid. The two paths apply the
 
 Keep initialization callbacks separate from [per-tile callbacks](../architecture/index.md#callback-order-and-cleanup). If installation specializes an opaque root, the streamable root can differ from the input object. Use the returned [engine](scnn.md) to switch bindings between images.
 
+### Migrating old setup calls
+
+| Previous API | Current owner |
+| --- | --- |
+| `add_modules_to_keep` | Register the leaf's analytical geometry and replacement in a private registry first. A keep list alone cannot specify a spatial rule. See the [extension guide](../developer_guide/extensions.md). |
+| Identity conversion and restoration helpers | Use the prepared engine to restore the native model. Finish replay or call `release_slide_state()` before `disable()`. An unsupported call should fail before replacing layers. |
+| `TileCacheStore.load` or `save` for the old binary format | Use `tile_cache_path` through the public factory. Keep a separate backup for older revisions. |
+| A `StatisticsProbe` or an explicit measurement tolerance | Remove the observer and the `eps` preparation option. Analytical sizing does not run convolution or reducer kernels. |
+
+For a rectangular tile or non-RGB data, direct engine callers can supply `(N, C, H, W)` with explicit normalization options. The registry and plan validator enforce the model's actual channel and alignment requirements before installation.
+
 ## Constructor reference
 
 ::: lightstream.core.constructor.StreamingConstructor

@@ -6,10 +6,26 @@ import torch
 from torch import nn
 
 from lightstream import prepare_streaming
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
+from lightstream.core.defaults import production_registry
+from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+from lightstream.core.engine.planning import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.reducers import SumReducer, MeanReducer
+
+
+class _FixtureSoftplus(nn.Softplus):
+    """Retain the native operation with a data-only identity for its scalar settings."""
+
+    def cache_fingerprint(self):
+        return {"version": 1, "beta": self.beta, "threshold": self.threshold}
+
+
+def _softplus_registry():
+    """Limit this extra pointwise leaf to models that opt into the fixture."""
+    registry = production_registry()
+    registry.register_module(_FixtureSoftplus, geometry=PointwiseGeometry(), leaf=True)
+    return registry
 
 
 def _metadata_only_scnn(module):
@@ -17,9 +33,7 @@ def _metadata_only_scnn(module):
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
-    scnn.analytical_plan = None
     scnn.stream_module = module
-    scnn.geometry.module_stats = {}
     return scnn
 
 class AllReducerHeadsNet(nn.Module):

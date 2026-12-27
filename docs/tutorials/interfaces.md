@@ -64,4 +64,4 @@ Every distributed process chooses its local device, joins the group and calls pr
 
 Only preparation coordinates this geometry. In a plain PyTorch training loop, define when to synchronize replay and head gradients across ranks. For Lightning, defer the same work with an `engine_factory` and review [trainer options](trainer_options.md).
 
-See [preparation](../modules/preparation.md) for cache invalidation, callback timing and regeneration of measured caches. The [engine reference](../modules/scnn.md) describes replay arguments and cleanup.
+See [preparation](../modules/preparation.md) for cache invalidation, callback timing and replacement of measured caches with analytical plans. The [engine reference](../modules/scnn.md) describes replay arguments and cleanup.

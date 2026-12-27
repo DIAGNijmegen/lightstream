@@ -10,18 +10,15 @@ import torch
 from lightstream.core.geometry import Box, H_DIM, W_DIM
 from lightstream.core.outputs import _flatten_output_structure
 
-from . import planning, tile_cache
+from . import planning
 from .assembly import OutputAssembly
-from .layer_conversion import convert_modules_for_streaming, reset_converted_modules
 from .lifecycle import _is_backward_streaming_module, bind_lifecycle
-from .model_tile_geometry import ModelTileGeometry
 from .saliency import (
     capture_input_gradient,
     initialize_input_saliency,
     register_input_saliency_hook,
 )
 from .state import ForwardState, tensor_version, validate_image_shape
-from .tile_geometry_measurement import GeometryProbe
 from .tiled_backward import (
     ReplayHeads, ReplayInputs, _single_head_traversal, map_gradients, replay_heads, reset_replay_layer,
 )
@@ -49,73 +46,62 @@ class StreamingEngine(torch.nn.Module):
         deterministic=False,
         saliency=False,
         diagnose_saliency_assembly=False,
-        eps=1e-5,
+        eps=None,
         copy_to_gpu=True,
         dtype=None,
-        statistics_on_cpu=False,
+        statistics_on_cpu=True,
         normalize_on_gpu=False,
         mean=None,
         std=None,
         state_dict=None,
         cache_only=False,
+        *,
+        registry=None,
     ):
-        """Configure the caller's model for tiled execution.
+        """Install the model using symbolic geometry for an NCHW tile.
 
         Parameters
         ----------
         stream_module : torch.nn.Module
-            Model containing the layers to stream. Its first parameter supplies
-            the default device and dtype. Supported children may be replaced
-            in place after probing or loading cached geometry.
+            Untiled model. Preparation preserves parameter identities and device.
         tile_shape : tuple of int
-            Setup tile shape (N, C, H, W). H and W also size runtime tiles.
-        verbose : bool, optional
-            Print probe progress and layer statistics during fresh configuration.
-        deterministic : bool, optional
-            Retained engine option. Fresh probing temporarily enables
-            deterministic cuDNN behavior and disables benchmarking, then
-            restores the previous backend settings.
-        saliency : bool, optional
-            Accumulate input-gradient contributions during backward.
-        diagnose_saliency_assembly : bool, optional
-            Retain additional saliency placement metadata and candidate maps
-            when saliency is enabled.
-        eps : float, optional
-            Relative tolerance used to identify valid probe support.
-        copy_to_gpu : bool, optional
-            Transfer the full image to the model device before processing.
-            Otherwise the engine transfers each tile as needed.
-        dtype : torch.dtype, optional
-            Override the dtype of probes, output buffers, and normalization.
-        statistics_on_cpu : bool, optional
-            Run the fresh geometry probe on CPU and restore the model device
-            before sampling its public output structure.
-        normalize_on_gpu : bool, optional
-            Convert each tile to engine dtype, divide its pixel values by 255,
-            then apply channel-wise mean and standard deviation.
-        mean, std : sequence of float or torch.Tensor, optional
-            Per-channel normalization values broadcast across an NCHW tile.
-            Sequences are reshaped to (C, 1, 1).
+            Positive NCHW dimensions. The spatial axes may differ.
         state_dict : dict, optional
-            Versioned tile geometry cache. A compatible cache supplies geometry
-            without probing; incompatible and absent caches trigger measurement.
+            Supplied analytical tile cache. Strict mode requires a matching plan.
+        statistics_on_cpu : bool, optional
+            Compatibility placement check. False requires a CUDA model.
+            Preparation never moves the model or executes an image.
+        mean, std : sequence or torch.Tensor, optional
+            One value per channel. When normalization is active the three-channel
+            defaults require RGB. Pass both vectors for other input grids.
+        registry : OperatorRegistry, optional
+            Geometry and installation rules local to this preparation.
+
+        Notes
+        -----
+        Direct construction binds a rank-local model and in-memory plan.
+        Use prepare_streaming or StreamingConstructor.prepare_streaming_model
+        for collective preparation and managed cache publication.
         """
-        self._initialize_runtime(
-            stream_module, tile_shape, verbose=verbose, deterministic=deterministic,
+        from lightstream._streaming_setup import _prepare_analytical
+
+        if eps is not None:
+            raise ValueError("eps was a measurement tolerance. Remove eps for analytical preparation.")
+        if not isinstance(tile_shape, (tuple, list)):
+            raise ValueError("tile_shape must contain four positive NCHW integers")
+        shape = tuple(tile_shape)
+        if len(shape) != 4 or any(type(v) is not int or v <= 0 for v in shape):
+            raise ValueError("tile_shape must contain four positive NCHW integers")
+        options = dict(
+            verbose=verbose, deterministic=deterministic,
             saliency=saliency, diagnose_saliency_assembly=diagnose_saliency_assembly,
-            eps=eps, copy_to_gpu=copy_to_gpu, dtype=dtype,
-            statistics_on_cpu=statistics_on_cpu, normalize_on_gpu=normalize_on_gpu,
-            mean=mean, std=std,
+            copy_to_gpu=copy_to_gpu, dtype=dtype, statistics_on_cpu=statistics_on_cpu,
+            normalize_on_gpu=normalize_on_gpu, mean=mean, std=std,
         )
-        self.geometry = ModelTileGeometry()
-        if cache_only and not tile_cache.is_valid(state_dict, stream_module):
-            raise ValueError("Invalid tile cache; cache-only engine cannot measure geometry")
-        if tile_cache.is_compatible(state_dict):
-            self.load_tile_cache(state_dict)
-        else:
-            self._configure()
-        if self._bindings is None:
-            self._bind_lifecycle()
+        _prepare_analytical(
+            stream_module, shape[-1], supplied_cache=state_dict, cache_only=cache_only,
+            registry=registry, constructor_options=options, _direct_engine=self, _tile_shape=shape,
+        )
 
     @classmethod
     def from_analytical(cls, model, tile_size, trace, bound, cache, **engine_options):
@@ -134,29 +120,31 @@ class StreamingEngine(torch.nn.Module):
         cache : dict
             Validated data-only plan for subsequent preparations.
         **engine_options
-            Runtime options accepted by the measured constructor.
+            Options for streaming execution and normalization.
 
         Returns
         -------
         StreamingEngine
             Installed engine. Call restore_analytical if publication fails.
         """
+        engine = cls.__new__(cls)
+        engine._install_plan(model, (1, 3, tile_size, tile_size), trace, bound, cache, engine_options)
+        return engine
+
+    def _install_plan(self, model, tile_shape, trace, bound, cache, options):
+        """Install the current trace once, including rectangular and non-RGB tiles."""
         from .preparation import configure_analytical
 
-        # Both routes call nn.Module.__init__ in _initialize_runtime. The
-        # measured constructor also owns cache loading and probe selection.
-        engine = cls.__new__(cls)
-        engine._initialize_runtime(model, (1, 3, tile_size, tile_size), **engine_options)
-        object.__setattr__(engine, "_analytical_reference", model)
-        configure_analytical(engine, trace, bound, cache)
+        self._initialize_runtime(model, tile_shape, **options)
+        object.__setattr__(self, "_analytical_reference", model)
+        configure_analytical(self, trace, bound, cache)
         try:
-            engine._bind_lifecycle()
+            self._bind_lifecycle()
         except BaseException:
-            engine.restore_analytical()
+            self.restore_analytical()
             raise
         from lightstream.core.analytical_geometry.cache import _digest
-        engine._analytical_installed_plan_digest = _digest(cache["plan"])
-        return engine
+        self._analytical_installed_plan_digest = _digest(cache["plan"])
 
     def _initialize_runtime(
         self,
@@ -166,7 +154,6 @@ class StreamingEngine(torch.nn.Module):
         deterministic=False,
         saliency=False,
         diagnose_saliency_assembly=False,
-        eps=1e-5,
         copy_to_gpu=True,
         dtype=None,
         statistics_on_cpu=False,
@@ -174,12 +161,11 @@ class StreamingEngine(torch.nn.Module):
         mean=None,
         std=None,
     ):
-        """Initialize common engine options and state before either setup path."""
+        """Initialize engine options and replay state before plan installation."""
         super().__init__()
         self.stream_module = stream_module
         self.verbose = verbose
         self.deterministic = deterministic
-        self.eps = eps
         reference = next(stream_module.parameters(), None)
         if reference is None:
             reference = next(stream_module.buffers(), None)
@@ -194,23 +180,17 @@ class StreamingEngine(torch.nn.Module):
         self.diagnose_saliency_assembly = bool(diagnose_saliency_assembly)
         self.gather_input_gradient = bool(saliency)
         self.copy_to_gpu = copy_to_gpu
-        self.statistics_on_cpu = statistics_on_cpu
-
-        if mean is not None and not isinstance(mean, torch.Tensor):
-            mean = torch.Tensor(mean)[:, None, None]
-
-        if std is not None and not isinstance(std, torch.Tensor):
-            std = torch.Tensor(std)[:, None, None]
-
-        self.mean = mean if mean is not None else torch.tensor([0.485, 0.456, 0.406])[:, None, None]
-        self.std = std if std is not None else torch.tensor([0.229, 0.224, 0.225])[:, None, None]
 
         self.should_normalize = normalize_on_gpu
+        self.register_buffer(
+            "mean", self._channel_constants("mean", mean, (0.485, 0.456, 0.406)), persistent=False,
+        )
+        self.register_buffer(
+            "std", self._channel_constants("std", std, (0.229, 0.224, 0.225)), persistent=False,
+        )
 
-        self.analytical_plan = None
         self._analytical_installation = None
         self._saliency_hook_modes = {}
-        self._saved_tensors = {}
         self.debug_reducer_replay = False
         self.debug_forward_sentinel_check = False
         self.debug_backward_tile_alignment = False
@@ -222,6 +202,23 @@ class StreamingEngine(torch.nn.Module):
         self._replay_layers = ()
         self._streaming_reducers = []
 
+    def _channel_constants(self, name, supplied, defaults):
+        """Own one C11 tensor per option on the execution device and dtype."""
+        values = defaults if supplied is None else supplied
+        if isinstance(values, torch.Tensor):
+            data = values.detach().to(device=self.device, dtype=self.dtype, copy=True)
+        else:
+            data = torch.tensor(values, device=self.device, dtype=self.dtype)
+        if self.should_normalize:
+            channels = self.tile_shape[1]
+            if tuple(data.shape) not in ((channels,), (channels, 1, 1), (1, channels, 1, 1)):
+                raise ValueError(
+                    f"{name} must supply one value for each of {channels} input channels. "
+                    f"Received shape {tuple(data.shape)}. Supply matching mean and std "
+                    "or disable normalization with normalize_on_gpu=False."
+                )
+        return data.reshape(-1, 1, 1)
+
     def _bind_lifecycle(self):
         """Cache the installed traversal for both passes outside the tile loop."""
         self._bindings, self._location_layers = bind_lifecycle(self.stream_module)
@@ -232,15 +229,9 @@ class StreamingEngine(torch.nn.Module):
     def enable(self):
         """Rebind callbacks after switching to specialized layers."""
         self._forward_state.check_available()
-        if self.analytical_plan is not None:
-            from .preparation import install_analytical
+        from .preparation import install_analytical
 
-            install_analytical(self)
-        else:
-            self._remove_hooks()
-            self._streaming_reducers = []
-            self.stream_module = convert_modules_for_streaming(self.stream_module, self.geometry, self._streaming_reducers)
-            self._register_input_saliency_hook()
+        install_analytical(self)
         try:
             self._bind_lifecycle()
         except BaseException:
@@ -250,15 +241,7 @@ class StreamingEngine(torch.nn.Module):
     def disable(self):
         """Require pending replay to finish before changing registrations."""
         self._forward_state.check_available()
-        if self.analytical_plan is not None:
-            self.restore_analytical()
-            return
-        self._remove_hooks()
-        self.saliency_input_module = None
-        self.stream_module = reset_converted_modules(self.stream_module, self.geometry)
-        self._bindings = None
-        self._location_layers = ()
-        self._replay_layers = ()
+        self.restore_analytical()
 
     def restore_analytical(self):
         """Return the original model and drop outgoing installation bindings."""
@@ -289,17 +272,8 @@ class StreamingEngine(torch.nn.Module):
         return self.stream_module
 
     def get_tile_cache(self):
-        """Return the cache belonging to the preparation route in use.
-
-        Returns
-        -------
-        dict
-            Analytical engines return a copy of the validated plan data.
-            Measured engines return their versioned geometry by module name.
-        """
-        if self.analytical_plan is not None:
-            return deepcopy(self.analytical_cache)
-        return tile_cache.get_tile_cache(self)
+        """Return a detached copy of the validated analytical plan."""
+        return deepcopy(self.analytical_cache)
 
     def load_tile_cache(self, state):
         """Validate cached geometry and enable the corresponding streaming layers.
@@ -322,38 +296,36 @@ class StreamingEngine(torch.nn.Module):
 
         Notes
         -----
-        A directly constructed measured engine uses its own versioned cache.
-        Both routes require an idle engine before changing bindings.
+        A strict reload rejects measured cache data. To migrate, use normal
+        preparation on the restored model and keep the returned analytical plan.
         """
         self._forward_state.check_available()
-        if self.analytical_plan is not None:
-            # Reload is restricted to the already-installed plan. The saved
-            # reference trace is used because tracing streaming layers would
-            # describe different operators. Re-prepare after topology changes.
-            from lightstream.core.analytical_geometry.cache import _digest, decode_analytical_cache
+        if type(state) is dict and "engine_cache_version" in state:
+            raise ValueError("Retired measured cache. Prepare again with cache_only=False.")
+        # Reload is restricted to the already-installed plan. The saved
+        # reference trace is used because tracing streaming layers would
+        # describe different operators. Re-prepare after topology changes.
+        from lightstream.core.analytical_geometry.cache import _digest, decode_analytical_cache
 
-            transaction = self._analytical_installation
-            if transaction is not None:
-                if (self.stream_module is not transaction.root or any(
-                        parent._modules.get(name) is not replacement
-                        for parent, name, _, replacement in transaction._changes)):
-                    raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
-            elif self.stream_module is not self._analytical_reference:
-                raise ValueError("Analytical model root changed; restore and re-prepare the model")
-            bound = decode_analytical_cache(
-                state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
-            )
-            if _digest(state["plan"]) != self._analytical_installed_plan_digest:
-                raise ValueError("Analytical cache geometry differs from the installed plan")
-            cache = deepcopy(state)
-            if transaction is None:
-                # install_analytical rolls back partial installation on failure.
-                self.enable()
-            self.analytical_plan = bound
-            self.analytical_cache = cache
-            return None
-        # The legacy cache delegate calls enable(), which binds the new layers.
-        return tile_cache.load_tile_cache(self, state)
+        transaction = self._analytical_installation
+        if transaction is not None:
+            if (self.stream_module is not transaction.root or any(
+                    parent._modules.get(name) is not replacement
+                    for parent, name, _, replacement in transaction._changes)):
+                raise ValueError("Analytical model registrations changed; restore and re-prepare the model")
+        elif self.stream_module is not self._analytical_reference:
+            raise ValueError("Analytical model root changed; restore and re-prepare the model")
+        bound = decode_analytical_cache(
+            state, self.analytical_trace, (), tuple(self.tile_shape[-2:]), self.tile_shape[1],
+        )
+        if _digest(state["plan"]) != self._analytical_installed_plan_digest:
+            raise ValueError("Analytical cache geometry differs from the installed plan")
+        cache = deepcopy(state)
+        if transaction is None:
+            # install_analytical rolls back partial installation on failure.
+            self.enable()
+        self.analytical_plan = bound
+        self.analytical_cache = cache
 
     @property
     def output_strides(self):
@@ -385,7 +357,7 @@ class StreamingEngine(torch.nn.Module):
         -------
         tuple of mapping
             One entry per statistics output, with its path, spatial stride, and
-            measured tile shape.
+            planned tile shape.
         """
         return self.geometry.output_metadata
 
@@ -429,7 +401,6 @@ class StreamingEngine(torch.nn.Module):
             self._forward_state.close(error)
         finally:
             self._forward_state = ForwardState()
-            self._saved_tensors = {}
 
     def _assembly(self):
         """Supply geometry and a single live image to both passes."""
@@ -546,7 +517,6 @@ class StreamingEngine(torch.nn.Module):
             leaves, _ = _flatten_output_structure(output)
             state.public_shapes = tuple(tuple(leaf.shape) for leaf in leaves)
             state.dense_claimed_boxes.clear()
-            self._saved_tensors = {}
         except BaseException as error:
             self._close_forward_state(error)
             raise
@@ -709,7 +679,6 @@ class StreamingEngine(torch.nn.Module):
             input_x : input_x + backward_ctx.heads.tile_shape[-1],
         ]
 
-        self._saved_tensors = {}
 
         if not self.copy_to_gpu:
             tile = tile.to(self.device, non_blocking=True)
@@ -735,11 +704,11 @@ class StreamingEngine(torch.nn.Module):
             replay_heads(tile_output, backward_ctx, input_y, input_x, sides)
 
     def _plan_image(self, image):
-        """Compute the bound head sizes and aligned traversal in input pixels."""
+        """Bind the tile grid directly to the plan's origin alignment and safe step."""
+        geometry = self.analytical_plan.geometry
         return planning.bind_image(
             image, self.tile_shape, self._compute_full_output_sizes(image),
-            self._compute_valid_input_step(*self._compute_valid_output_sizes()),
-            self._compute_internal_alignment(),
+            geometry.safe_step, geometry.required_input_alignment,
         )
 
     def _evaluate_tile(self, context):
@@ -758,49 +727,21 @@ class StreamingEngine(torch.nn.Module):
 
     def _compute_full_output_sizes(self, image):
         """Evaluate live size rules once per call in internal payload order."""
-        if self.analytical_plan is None:
-            return planning.compute_full_output_sizes(self.geometry, self.tile_shape, image)
         sizes = self.analytical_plan.output_sizes(tuple(image.shape[-2:]))
         heights, widths = zip(*sizes)
         return list(heights), list(widths)
 
     def _compute_internal_alignment(self):
         """Return the common tile-origin period in input pixels."""
-        if self.analytical_plan is None:
-            return planning.compute_internal_alignment(
-                self.stream_module.modules(), self._module_alignment_stats
-            )
         return self.analytical_plan.geometry.required_input_alignment
 
     def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
         """Use the step already aligned across all analytical payloads."""
-        if self.analytical_plan is None:
-            return planning.compute_valid_input_step(
-                self.geometry, valid_output_heights, valid_output_widths,
-                self._compute_multi_output_input_step,
-                self._compute_internal_safe_input_step, self._compute_internal_alignment,
-            )
         return self.analytical_plan.geometry.safe_step
 
     def _compute_internal_safe_input_step(self):
-        """Return the backward-safe step in input pixels."""
-        return planning.compute_internal_safe_input_step(
-            self.tile_shape, self.geometry, self.stream_module.modules()
-        )
-
-    def _module_alignment_stats(self, module):
-        """Return upstream and local spatial stride vectors."""
-        return planning.module_alignment_stats(self.geometry, module)
-
-    def _compute_multi_output_input_step(
-        self, valid_output_heights, valid_output_widths, include_grad_safe=True
-    ):
-        """Return the joint head step in input pixels."""
-        return planning.compute_multi_output_input_step(
-            self.geometry, valid_output_heights, valid_output_widths,
-            self._compute_internal_safe_input_step, self._compute_internal_alignment,
-            include_grad_safe,
-        )
+        """Return the common replay-safe analytical step, in input pixels."""
+        return self.analytical_plan.geometry.safe_step
 
     def _compute_valid_output_sizes(self):
         """Return valid tile extents in each output head's pixels."""
@@ -810,198 +751,6 @@ class StreamingEngine(torch.nn.Module):
         """Install the observer belonging to the current streaming model."""
         register_input_saliency_hook(self)
 
-    # Direct construction retains the historical calibration transaction
-    # until probe removal. Prepared engines enter through from_analytical.
-    def _geometry_probe(self):
-        """Share the measurement transaction's temporary tables with its observers."""
-        return GeometryProbe(
-            stream_module=getattr(self, "stream_module", None),
-            geometry=self.geometry, tile_shape=getattr(self, "tile_shape", None),
-            dtype=getattr(self, "dtype", None), device=getattr(self, "device", None),
-            eps=getattr(self, "eps", 1e-5),
-            _saved_tensors=getattr(self, "_saved_tensors", {}),
-            _stats_per_grad_fn=getattr(self, "_stats_per_grad_fn", {}),
-            _print_verbose=self._print_verbose, _hooks=getattr(self, "_hooks", []),
-        )
-
-    def _print_verbose(self, *args: object, **kwargs: object) -> None:
-        """Print the supplied arguments only when verbose setup reporting is enabled.
-        """
-        if self.verbose:
-            print(*args, **kwargs)
-
-    def _configure(self):
-        """Measure the model and install streaming layers, rolling back if any stage fails.
-        """
-        (original_root, state_dict, original_modules, original_registrations,
-         original_gradients) = self._snapshot_configuration()
-        (
-            old_deterministic_flag,
-            old_benchmark_flag,
-        ) = self._set_cudnn_flags_to_determistic()
-        previous_grad_enabled = torch.is_grad_enabled()
-        original_device = self.device
-        try:
-            self._measure_geometry()
-            self._restore_measured_model(state_dict, original_modules, original_device)
-            self._capture_public_output_spec()
-            self._streaming_reducers = []
-            self.stream_module = convert_modules_for_streaming(
-                self.stream_module, self.geometry, self._streaming_reducers
-            )
-            self.geometry.required_input_alignment = self._compute_internal_alignment()
-            self._register_input_saliency_hook()
-
-            # Remove temporary data
-            self._saved_tensors = {}
-            del self._stats_per_grad_fn
-
-            # Zero the gradients
-            for param in self.stream_module.parameters():
-                if param.grad is not None:
-                    param.grad.data.zero_()
-
-        except BaseException:
-            self._rollback_configuration(
-                original_root, original_modules, original_registrations,
-                original_gradients, state_dict, original_device
-            )
-            raise
-        finally:
-            self._set_cudnn_flags(old_deterministic_flag, old_benchmark_flag)
-            torch.set_grad_enabled(previous_grad_enabled)
-
-    def _snapshot_configuration(self):
-        """Capture model identities and values needed to undo configuration.
-
-        Returns
-        -------
-        tuple
-            Root, state dictionary, child/mode registrations, parameter/buffer
-            registrations and original gradient objects with their values.
-        """
-        original_root = self.stream_module
-        state_dict = self._geometry_probe()._save_parameters()
-        original_modules = []
-        original_registrations = []
-        flag_names = ("_streaming_passthrough", "_streaming_statistics_passthrough",
-                      "_streaming_statistics_mode")
-        for module in self.stream_module.modules():
-            original_modules.append((module, dict(module._modules), module.training))
-            flags = {}
-            for name in flag_names:
-                flags[name] = (hasattr(module, name), getattr(module, name, None))
-            original_registrations.append((
-                module, dict(module._parameters), dict(module._buffers),
-                module._is_full_backward_hook, flags,
-            ))
-        original_gradients = []
-        for parameter in self.stream_module.parameters():
-            gradient = parameter.grad
-            value = None if gradient is None else gradient.detach().clone()
-            original_gradients.append((parameter, gradient, value))
-        return (original_root, state_dict, original_modules,
-                original_registrations, original_gradients)
-
-    def _rollback_configuration(self, original_root, original_modules,
-                                original_registrations, original_gradients,
-                                state_dict, original_device):
-        """Restore the caller's model after any configuration failure."""
-        self._geometry_probe()._set_streaming_merge_statistics_mode(False)
-        self._remove_hooks()
-        self.saliency_input_module = None
-        self._saved_tensors = {}
-        if hasattr(self, "_stats_per_grad_fn"):
-            del self._stats_per_grad_fn
-        self.stream_module = original_root
-        for module, children, training in original_modules:
-            module._modules.clear()
-            module._modules.update(children)
-            module.training = training
-        if self.statistics_on_cpu:
-            self.stream_module = self.stream_module.to(original_device)
-            self.device = original_device
-        for module, parameters, buffers, hook_marker, flags in original_registrations:
-            module._parameters.clear()
-            module._parameters.update(parameters)
-            module._buffers.clear()
-            module._buffers.update(buffers)
-            module._is_full_backward_hook = hook_marker
-            for name, (existed, value) in flags.items():
-                if existed:
-                    setattr(module, name, value)
-                elif hasattr(module, name):
-                    delattr(module, name)
-        self._geometry_probe()._restore_parameters(state_dict)
-        for parameter, gradient, value in original_gradients:
-            parameter.grad = gradient
-            if gradient is not None:
-                with torch.no_grad():
-                    gradient.copy_(value)
-
-    def _measure_geometry(self):
-        """Measure forward and backward tile geometry using temporary model state."""
-        probe = self._geometry_probe()
-        probe._reset_parameters_to_constant()
-        probe._set_reducer_passthrough(True)
-        probe._set_channel_layer_norm_statistics_passthrough(True)
-        self._stats_per_grad_fn = {}
-        if self.statistics_on_cpu:
-            self.stream_module = self.stream_module.cpu()
-            self.device = torch.device("cpu")
-        tile = torch.ones(self.tile_shape, dtype=self.dtype, requires_grad=True, device=self.device)
-        probe = self._geometry_probe()
-        probe._add_hooks_for_statistics()
-        probe._set_streaming_merge_statistics_mode(True)
-        try:
-            probe._gather_forward_statistics(tile)
-            self._print_verbose("")
-            probe._gather_backward_statistics(tile)
-        finally:
-            probe._set_streaming_merge_statistics_mode(False)
-
-    def _restore_measured_model(self, state_dict, original_modules, original_device):
-        """Remove measurement state before inspecting the public output."""
-        if self.statistics_on_cpu:
-            self.stream_module = self.stream_module.to(original_device)
-            self.device = original_device
-        self._remove_hooks()
-        probe = self._geometry_probe()
-        probe._set_reducer_passthrough(False)
-        probe._set_channel_layer_norm_statistics_passthrough(False)
-        probe._restore_parameters(state_dict)
-        for module, _, training in original_modules:
-            module.training = training
-
-    def _capture_public_output_spec(self) -> None:
-        """Capture user-facing output structure with reducers in normal (non-passthrough) mode."""
-        spec_tile = torch.ones(self.tile_shape, dtype=self.dtype, device=self.device)
-        with torch.no_grad():
-            output = self.stream_module(spec_tile)
-        _, output_spec = _flatten_output_structure(output)
-        self.geometry.output_spec = output_spec
-
-    def _set_cudnn_flags(self, deterministic_flag, benchmark_flag):
-        """Set the process-wide cuDNN deterministic and benchmark flags.
-
-        Parameters
-        ----------
-        deterministic_flag : bool
-            cuDNN deterministic setting to restore.
-        benchmark_flag : bool
-            cuDNN benchmark setting to restore.
-        """
-        torch.backends.cudnn.deterministic = deterministic_flag
-        torch.backends.cudnn.benchmark = benchmark_flag
-
-    def _set_cudnn_flags_to_determistic(self):
-        """Save the cuDNN flags and select deterministic measurement settings.
-        """
-        deterministic_flag = torch.backends.cudnn.deterministic
-        benchmark_flag = torch.backends.cudnn.benchmark
-        self._set_cudnn_flags(True, False)
-        return deterministic_flag, benchmark_flag
-
     def _normalize_on_gpu(self, tile):
         """Normalize a private tile copy, preserving the source image for replay.
 
@@ -1010,13 +759,12 @@ class StreamingEngine(torch.nn.Module):
         tile : torch.Tensor
             Input tile in NCHW layout.
         """
-        tile_norm = tile.to(self.dtype, copy=True)
+        tile_norm = tile.to(device=self.device, dtype=self.dtype, copy=True)
         del tile
         tile_norm.div_(255)
         tile_norm.sub_(self.mean)
         tile_norm.div_(self.std)
-        tile = tile_norm
-        return tile
+        return tile_norm
 
     def _remove_hooks(self):
         """Remove every engine-owned hook and clear its handle list.

@@ -7,12 +7,7 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.analytical_geometry.binding import bind_calls
-from lightstream.core.analytical_geometry.cache import decode_analytical_cache, encode_analytical_cache
-from lightstream.core.analytical_geometry.tracer import trace_calls
-from lightstream.core.defaults import production_registry
-from lightstream.core.engine.streaming_engine import StreamingEngine
-from lightstream.core.engine.preparation import configure_analytical
+from lightstream.core.scnn.scnn import StreamingCNN
 
 
 pytestmark = pytest.mark.cuda
@@ -26,23 +21,13 @@ def require_cuda():
 
 
 def _install(reference, channels, tile_hw):
-    """Use the analytical installer directly for the historical non-RGB shapes.
-
-    The high-level factory takes one integer for a square RGB tile. Here the
-    original 8 by 9 control needs independent dimensions and two channels.
-    """
-    model = deepcopy(reference)
-    trace = trace_calls(model, production_registry())
-    calls = bind_calls(trace)
-    cache = encode_analytical_cache(trace, calls, tile_hw, channels)
-    bound = decode_analytical_cache(cache, trace, calls, tile_hw, channels)
-    engine = StreamingEngine.__new__(StreamingEngine)
-    engine._initialize_runtime(
-        model, (1, channels, *tile_hw), deterministic=True, copy_to_gpu=False,
+    """Exercise direct analytical setup with the original rectangular and non-RGB shapes."""
+    engine = StreamingCNN(
+        deepcopy(reference), (1, channels, *tile_hw), deterministic=True,
+        copy_to_gpu=False, statistics_on_cpu=False, normalize_on_gpu=False,
     )
-    object.__setattr__(engine, "_analytical_reference", model)
-    configure_analytical(engine, trace, bound, cache)
-    engine._bind_lifecycle()
+    grid, = engine.analytical_plan.geometry.input_grids
+    assert (grid.channels, grid.height, grid.width) == (channels, *tile_hw)
     return engine
 
 

@@ -12,6 +12,8 @@ For an end-to-end CUDA example with one dense and one pooled prediction, start w
 
 The engine class is defined in `lightstream.core.engine.streaming_engine`. The names `lightstream.core.engine.StreamingEngine` and `lightstream.core.scnn.StreamingEngine` resolve to that class. The historical import `lightstream.core.scnn.scnn.StreamingCNN` also refers to the same class. Use the public factory for analytical geometry and portable plan data.
 
+Direct `StreamingEngine` construction installs an analytical plan locally. When several ranks share a managed cache, initialize the process group before calling `prepare_streaming` on each rank. Only rank zero reads or publishes the shared file. Each worker still binds its own parameters. The [constructor migration](constructor.md#migrating-old-setup-calls) covers direct callers and retired setup options.
+
 ### LayerScale for discoverable learned scaling
 
 A learnable per-channel multiplier in NCHW layout needs shape `(1, C, 1, 1)`. The shape `(C,)` aligns with the last axis under PyTorch broadcasting. Use a named `LayerScale` child so the registry can identify the scaling operation and retain the original weight parameter. A zero initial value suppresses a residual branch until the scale learns to open it.

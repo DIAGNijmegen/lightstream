@@ -1,14 +1,30 @@
 import copy
+import sys
 
 import pytest
 import torch
 from torch import nn
 
-pytest.importorskip("timm")
-pytest.importorskip("natten")
-
 from lightstream.core.layers import NeighborhoodAttention2D, StreamingNeighborhoodAttention2D
-from lightstream.models.nat import factories as nat_factories
+
+
+pytestmark = pytest.mark.cpu_safe
+
+
+@pytest.fixture
+def nat_factories(monkeypatch):
+    """The named factory must inspect only its supplied leaf's shape metadata."""
+    def forbidden(*args, **kwargs):
+        pytest.fail("factory touched an attention backend or neural forward")
+    monkeypatch.setitem(sys.modules, "timm", None)
+    monkeypatch.setitem(sys.modules, "natten", None)
+    monkeypatch.setattr(nn.Module, "_call_impl", forbidden)
+    monkeypatch.setattr(_MinimalNattenAttention, "forward", forbidden)
+    monkeypatch.setattr(nn.Linear, "forward", forbidden)
+    monkeypatch.setattr(NeighborhoodAttention2D, "forward", forbidden)
+    from lightstream.models.nat import factories
+    with torch.device("meta"):
+        yield factories
 
 
 class _MinimalNattenAttention(nn.Module):
@@ -30,8 +46,7 @@ def _source():
     return nn.Sequential(NeighborhoodAttention2D(attention=_MinimalNattenAttention()))
 
 
-def test_streaming_nat_fresh_statistics_preserve_natten_projections(monkeypatch):
-    monkeypatch.setattr(nn.Module, "cuda", lambda self, *args, **kwargs: self)
+def test_streaming_nat_cold_plan_preserves_natten_projections(monkeypatch, nat_factories):
     source = _source()
     original_attention = source[0].attention
     original_qkv_type, original_proj_type = type(original_attention.qkv), type(original_attention.proj)
@@ -42,7 +57,9 @@ def test_streaming_nat_fresh_statistics_preserve_natten_projections(monkeypatch)
     engine = nat_factories.streaming_nat_nano(tile_size=8, pretrained=False, verbose=False,
         mean=(0, 0, 0), std=(1, 1, 1))
     streamed_attention = engine.stream_module[0]
-    assert engine.get_tile_cache()["net_stats"]
+    assert all(parameter.is_meta for parameter in engine.stream_module.parameters())
+    assert engine._analytical_cache_generated
+    assert engine.get_tile_cache()["plan"]
     assert isinstance(streamed_attention, StreamingNeighborhoodAttention2D)
     qkv, proj = streamed_attention.attention.qkv, streamed_attention.attention.proj
     assert type(qkv) is original_qkv_type and type(proj) is original_proj_type
@@ -50,21 +67,19 @@ def test_streaming_nat_fresh_statistics_preserve_natten_projections(monkeypatch)
     assert [parameter.shape for parameter in proj.parameters()] == original_proj_shapes
 
 
-def test_named_nat_factory_uses_supplied_geometry_cache(monkeypatch):
-    monkeypatch.setattr(nn.Module, "cuda", lambda self, *args, **kwargs: self)
+def test_named_nat_factory_uses_supplied_geometry_cache(monkeypatch, nat_factories):
     source = _source()
     monkeypatch.setattr(nat_factories.models, "nchw_nat_nano", lambda **kwargs: copy.deepcopy(source))
     first = nat_factories.streaming_nat_nano(tile_size=8, pretrained=False, verbose=False,
         mean=(0, 0, 0), std=(1, 1, 1))
     cache = first.get_tile_cache()
-    from lightstream.core.engine.streaming_engine import StreamingEngine
-    measured = []
-    original = StreamingEngine._measure_geometry
-    def count_measure(engine):
-        measured.append(True)
-        return original(engine)
-    monkeypatch.setattr(StreamingEngine, "_measure_geometry", count_measure)
+    from lightstream.core.analytical_geometry import cache as cache_api
+    def forbidden(*args, **kwargs):
+        pytest.fail("a verified supplied plan must skip analytical generation")
+
+    monkeypatch.setattr(cache_api, "encode_analytical_cache", forbidden)
     engine = nat_factories.streaming_nat_nano(tile_size=8, pretrained=False, verbose=False,
-        mean=(0, 0, 0), std=(1, 1, 1), tile_cache=cache)
+        mean=(0, 0, 0), std=(1, 1, 1), tile_cache=cache, cache_only=True)
     assert isinstance(engine.stream_module[0], StreamingNeighborhoodAttention2D)
-    assert measured == []
+    assert engine._analytical_cache_generated is False
+    assert engine.get_tile_cache() == cache

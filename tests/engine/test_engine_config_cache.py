@@ -1,63 +1,24 @@
-from tests.engine.helpers import _metadata_only_scnn
+"""Data-only engine configuration and guarded CUDA replay through analytical plans."""
 
-from lightstream.core.layers import (
-    ChannelLayerNorm,
-    LayerScale,
-    StatisticsProbe,
-    StreamingChannelLayerNorm,
-    StreamingConv2d,
-    StreamingLayerScale,
-    StreamingMerge,
-    StreamingUpsample2d,
-)
-from lightstream.core.scnn.utils import Lost
-from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.engine.state import ForwardState
-from lightstream.core.engine.tiled_backward import _single_head_traversal
-from lightstream.core.engine.layer_conversion import convert_modules_for_streaming, reset_converted_modules
 import logging
 import math
-import torch.nn as nn
+
 import pytest
 import torch
+from torch import nn
 
-class _BackwardReplayPrecisionProbe(StreamingConv2d):
-    """Record the precision selected for the activation entering replay."""
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
 
-    def __init__(self, channels):
-        super().__init__(channels, channels, kernel_size=1)
-        self.record_replay = False
-        self.replay_states = []
+from lightstream.core.engine.planning import ModelTileGeometry
+from lightstream.core.engine.state import ForwardState
+from lightstream.core.engine.tiled_backward import _single_head_traversal
+from lightstream.core.geometry import Lost
+from lightstream.core.layers import (
+    ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
+    StreamingLayerScale, StreamingMerge, StreamingUpsample2d,
+)
+from lightstream.core.scnn.scnn import StreamingCNN
 
-    def forward(self, input):
-        if self.record_replay:
-            self.replay_states.append(
-                (torch.is_autocast_enabled("cuda"), input.dtype)
-            )
-        return super().forward(input)
-
-def _conv2d_backward_valid_lost_for_dilation(dilation):
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cpu")
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = nn.Conv2d(1, 1, kernel_size=2, stride=2, dilation=dilation, bias=False)
-    module.weight.data.fill_(1)
-    inpt = torch.ones(1, 1, 8, 8, requires_grad=True)
-    output = module(inpt)
-    scnn.geometry.module_stats[module] = {}
-
-    output.sum().backward()
-    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
-
-    return scnn.geometry.module_stats[module]["backward_valid_lost"]
 
 def _seen_indices_by_module(scnn: StreamingCNN):
     return {
@@ -73,83 +34,28 @@ def _seen_indices_by_module(scnn: StreamingCNN):
     }
 
 
-class _BackwardReplayPrecisionProbe(StreamingConv2d):
-    """Record the precision selected for the activation entering replay."""
-
-    def __init__(self, channels):
-        super().__init__(channels, channels, kernel_size=1)
-        self.record_replay = False
-        self.replay_states = []
-
-    def forward(self, input):
-        if self.record_replay:
-            self.replay_states.append(
-                (torch.is_autocast_enabled("cuda"), input.dtype)
-            )
-        return super().forward(input)
-def _conv2d_backward_valid_lost_for_dilation(dilation):
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cpu")
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
-
-    module = nn.Conv2d(1, 1, kernel_size=2, stride=2, dilation=dilation, bias=False)
-    module.weight.data.fill_(1)
-    inpt = torch.ones(1, 1, 8, 8, requires_grad=True)
-    output = module(inpt)
-    scnn.geometry.module_stats[module] = {}
-
-    output.sum().backward()
-    scnn._geometry_probe()._backward_gather_statistics_hook(module, (inpt.grad,), (torch.ones_like(output),))
-
-    return scnn.geometry.module_stats[module]["backward_valid_lost"]
-def _seen_indices_by_module(scnn: StreamingCNN):
-    return {
-        name: (
-            module.seen_indices.y,
-            module.seen_indices.height,
-            module.seen_indices.x,
-            module.seen_indices.width,
-            module.seen_indices.sides,
-        )
-        for name, module in scnn.stream_module.named_modules()
-        if hasattr(module, "seen_indices")
-    }
-
+@pytest.mark.cpu_safe
 def test_internal_alignment_combines_input_stride_with_local_pool_stride():
-    encoder = nn.Conv2d(3, 3, kernel_size=1, stride=8)
-    pool = nn.AvgPool2d(kernel_size=64, stride=64)
-    scnn = _metadata_only_scnn(nn.Sequential(encoder, pool))
-    scnn.geometry.module_stats[encoder] = {
-        "output_stride": torch.tensor([1, 1, 1]),
-        "stride": torch.tensor([1, 8, 8]),
-    }
-    scnn.geometry.module_stats[pool] = {
-        "output_stride": torch.tensor([1, 8, 8]),
-        "stride": torch.tensor([1, 64, 64]),
-    }
+    """The pool samples every 64 encoder positions, each already eight pixels apart."""
+    model = nn.Sequential(nn.Conv2d(3, 3, 1, stride=8), nn.AvgPool2d(64, stride=64))
+    engine = StreamingCNN(model, (1, 3, 512, 512))
+    assert engine._compute_internal_alignment() == (512, 512)
 
-    assert scnn._compute_internal_alignment() == (512, 512)
 
+@pytest.mark.cpu_safe
 def test_internal_alignment_uses_lcm_not_numerical_maximum():
-    conv4 = nn.Conv2d(3, 3, kernel_size=1, stride=4)
-    conv6 = nn.Conv2d(3, 3, kernel_size=1, stride=6)
-    scnn = _metadata_only_scnn(nn.ModuleList([conv4, conv6]))
-    scnn.geometry.module_stats[conv4] = {
-        "output_stride": torch.tensor([1, 1, 1]),
-        "stride": torch.tensor([1, 4, 4]),
-    }
-    scnn.geometry.module_stats[conv6] = {
-        "output_stride": torch.tensor([1, 1, 1]),
-        "stride": torch.tensor([1, 6, 6]),
-    }
+    class Parallel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.quarter = nn.Conv2d(3, 3, 1, stride=4)
+            self.sixth = nn.Conv2d(3, 3, 1, stride=6)
 
-    assert scnn._compute_internal_alignment() == (12, 12)
+        def forward(self, image):
+            return self.quarter(image), self.sixth(image)
+
+    engine = StreamingCNN(Parallel(), (1, 3, 24, 24))
+    assert engine._compute_internal_alignment() == (12, 12)
+
 
 @pytest.mark.cuda
 @pytest.mark.cuda_integration
@@ -162,14 +68,16 @@ def test_internal_alignment_uses_lcm_not_numerical_maximum():
     ],
 )
 def test_backward_replay_uses_autocast_only_for_low_precision(
-    streaming_dtype, expected_autocast, expected_activation_dtype
+    streaming_dtype, expected_autocast, expected_activation_dtype, monkeypatch
 ):
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for precision replay")
     if streaming_dtype is torch.bfloat16 and not torch.cuda.is_bf16_supported():
         pytest.skip("CUDA bfloat16 is required")
 
     module = nn.Sequential(
-        StreamingConv2d(3, 4, kernel_size=1),
-        _BackwardReplayPrecisionProbe(4),
+        nn.Conv2d(3, 4, kernel_size=1),
+        nn.Conv2d(4, 4, kernel_size=1),
     ).to(device="cuda", dtype=streaming_dtype)
     streaming = StreamingCNN(
         module,
@@ -183,125 +91,91 @@ def test_backward_replay_uses_autocast_only_for_low_precision(
 
     image = torch.randn(1, 3, 4, 4, device="cuda", dtype=streaming_dtype)
     output = streaming(image)
-    probe = next(
-        child
-        for child in streaming.stream_module.modules()
-        if isinstance(child, _BackwardReplayPrecisionProbe)
-    )
-    probe.replay_states.clear()
-    probe.record_replay = True
+    replay_states = []
+    second = streaming.stream_module[1]
+    assert isinstance(second, StreamingConv2d)
+    forward = second.forward
 
+    def observe(tile):
+        replay_states.append((torch.is_autocast_enabled("cuda"), tile.dtype))
+        return forward(tile)
+
+    monkeypatch.setattr(second, "forward", observe)
     streaming.backward(image, torch.ones_like(output))
 
-    assert probe.replay_states
+    assert replay_states
     assert all(
         state == (expected_autocast, expected_activation_dtype)
-        for state in probe.replay_states
+        for state in replay_states
     )
 
-def test_convert_and_reset_every_supported_layer_type():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    scnn._streaming_reducers = []
 
-    conv = nn.Conv2d(3, 3, kernel_size=1)
-    norm = ChannelLayerNorm(3)
-    scale = LayerScale((1, 3, 1, 1))
-    upsample = nn.Upsample(scale_factor=2, mode="nearest")
-    probe = StatisticsProbe()
-    merge = StreamingMerge("add")
-    model = nn.ModuleList([conv, norm, scale, upsample, probe, merge])
+@pytest.mark.cpu_safe
+def test_install_and_restore_every_supported_layer_type():
+    """Install a real graph, retaining the merge, identity, aliases and model parameters."""
+    class Network(nn.Sequential):
+        def forward(self, x):
+            value = self[4](self[3](self[2](self[1](self[0](x)))))
+            return self[5](value, value)
 
-    stats = {
-        "grad_lost": Lost(0, 0, 0, 0),
-        "output_stride": torch.tensor([1, 1, 1]),
-    }
-    scnn.geometry.module_stats = {
-        conv: dict(stats),
-        norm: dict(stats),
-        scale: dict(stats),
-        upsample: dict(stats),
-    }
-
-    converted = convert_modules_for_streaming(model, scnn.geometry, scnn._streaming_reducers)
-
+    model = Network(
+        nn.Conv2d(3, 3, 1), ChannelLayerNorm(3), LayerScale((1, 3, 1, 1)),
+        nn.Upsample(scale_factor=2, mode="nearest"), nn.Identity(), StreamingMerge("add"),
+    )
+    original = tuple(model)
+    parameters = dict(model.named_parameters())
+    engine = StreamingCNN(model, (1, 3, 12, 12))
+    converted = engine.stream_module
     assert isinstance(converted[0], StreamingConv2d)
     assert isinstance(converted[1], StreamingChannelLayerNorm)
     assert isinstance(converted[2], StreamingLayerScale)
     assert isinstance(converted[3], StreamingUpsample2d)
-    assert converted[4] is probe
-    assert converted[5] is merge
-
-    restored = reset_converted_modules(converted, scnn.geometry)
-
+    assert converted[4] is original[4] and converted[5] is original[5]
+    assert all(p is parameters[name] for name, p in converted.named_parameters())
+    restored = engine.restore_analytical()
+    assert restored is model
+    assert all(before is after for before, after in zip(original, restored, strict=True))
     assert type(restored[0]) is nn.Conv2d
     assert type(restored[1]) is ChannelLayerNorm
     assert type(restored[2]) is LayerScale
     assert type(restored[3]) is nn.Upsample
-    assert restored[4] is probe
-    assert restored[5] is merge
 
-def test_forward_statistics_store_and_preserve_dilated_conv2d_dilation():
-    scnn = StreamingCNN.__new__(StreamingCNN)
-    scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = ForwardState()
-    nn.Module.__init__(scnn)
-    scnn.analytical_plan = None
-    scnn.eps = 1e-5
-    scnn.dtype = torch.float32
-    scnn.device = torch.device("cpu")
-    scnn._saved_tensors = {}
-    scnn.geometry.module_stats = {}
-    scnn._print_verbose = lambda *args, **kwargs: None
 
-    module = nn.Conv2d(3, 4, kernel_size=3, padding=(2, 3), dilation=(2, 3), bias=False)
-    scnn.stream_module = nn.Sequential(module)
-    inpt = torch.ones(1, 3, 16, 16)
+@pytest.mark.cpu_safe
+def test_analytical_cache_preserves_dilated_conv2d_dilation():
+    def model():
+        return nn.Sequential(nn.Conv2d(3, 4, 3, padding=(2, 3), dilation=(2, 3), bias=False))
 
-    with torch.no_grad():
-        output = module(inpt)
-        scnn._geometry_probe()._forward_gather_statistics_hook(module, (inpt,), output)
+    shape = (1, 3, 16, 16)
+    engine = StreamingCNN(model(), shape)
+    plan = engine.get_tile_cache()
+    warm = StreamingCNN(model(), shape, state_dict=plan, cache_only=True)
+    assert not warm._analytical_cache_generated
+    for current in (engine, warm):
+        assert current.stream_module[0].dilation == (2, 3)
+        assert current.geometry.tile_output_lost_all == [Lost(2, 3, 2, 3)]
+        assert current._compute_full_output_sizes(torch.empty(1, 3, 23, 29, device="meta")) == ([23], [29])
+    warm.load_tile_cache(plan)
+    assert warm.stream_module[0].dilation == (2, 3)
 
-    module_stats = scnn.geometry.module_stats[module]
-    assert module_stats["dilation"] == (1, 2, 3)
 
-    scnn.geometry.output_stride = torch.tensor([1, 1, 1])
-    scnn.geometry.tile_output_lost = Lost(0, 0, 0, 0)
-    scnn.geometry.tile_output_lost_all = [scnn.geometry.tile_output_lost]
-    scnn.geometry.tile_gradient_lost = Lost(0, 0, 0, 0)
-    scnn.geometry.tile_output_shape = torch.Size([1, 4, 16, 16])
-    scnn.geometry.tile_output_shapes = [scnn.geometry.tile_output_shape]
-    scnn.geometry.output_stride_per_output = [scnn.geometry.output_stride]
-    scnn.geometry.output_spec = ("tensor", None)
+@pytest.mark.cpu_safe
+def test_backward_plan_uses_dilated_effective_kernel_for_overlap():
+    def input_loss(dilation):
+        module = nn.Conv2d(1, 1, 2, stride=2, dilation=dilation, bias=False)
+        plan = StreamingCNN(nn.Sequential(module), (1, 1, 8, 8)).analytical_plan
+        return Lost(*plan.geometry.input_dependency[1]), plan.geometry.safe_step
 
-    scnn.geometry.required_input_alignment = (1, 1)
-    scnn.geometry.output_metadata = ()
-    state = scnn.get_tile_cache()
-    restored = StreamingCNN.__new__(StreamingCNN)
-    restored.geometry = ModelTileGeometry()
-    restored._forward_state = ForwardState()
-    nn.Module.__init__(restored)
-    restored.analytical_plan = None
-    restored.stream_module = scnn.stream_module
-    restored.geometry.module_stats = {}
-    restored.disable = lambda: None
-    restored.enable = lambda: None
+    original, regular_step = input_loss(1)
+    dilated, dilated_step = input_loss(2)
+    assert original == Lost(0, 0, 0, 0)
+    assert regular_step == (8, 8)
+    assert dilated.top > original.top and dilated.left > original.left
+    assert dilated.bottom > original.bottom and dilated.right > original.right
+    assert all(value < 8 for value in dilated_step)
 
-    restored.load_tile_cache(state)
 
-    assert restored.geometry.module_stats[module]["dilation"] == (1, 2, 3)
-
-def test_backward_statistics_use_dilated_effective_kernel_for_overlap():
-    dilation_1_lost = _conv2d_backward_valid_lost_for_dilation(1)
-    dilation_2_lost = _conv2d_backward_valid_lost_for_dilation(2)
-
-    assert dilation_1_lost == Lost(0, 0, 0, 0)
-    assert dilation_2_lost.top > dilation_1_lost.top
-    assert dilation_2_lost.left > dilation_1_lost.left
-    assert dilation_2_lost.bottom > dilation_1_lost.bottom
-    assert dilation_2_lost.right > dilation_1_lost.right
-
+@pytest.mark.cpu_safe
 def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache():
     def configure(running_mean, running_var):
         model = nn.Sequential(
@@ -323,7 +197,7 @@ def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache(
             tile_shape=(1, 3, 8, 8),
             deterministic=True,
             copy_to_gpu=False,
-            statistics_on_cpu=False,
+            statistics_on_cpu=True,
             normalize_on_gpu=False,
         )
 
@@ -365,15 +239,20 @@ def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache(
 
     assert_identical_finite(first_cache, second_cache)
 
-def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state():
+
+@pytest.mark.cuda
+def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for cached convolution replay")
     torch.manual_seed(5)
+    registry = _softplus_registry()
 
     def make_model():
         return nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=1, bias=True),
-            nn.Softplus(),
+            _FixtureSoftplus(),
             nn.Conv2d(5, 2, kernel_size=1, bias=True),
-        ).eval()
+        ).double().cuda().eval()
 
     source = make_model()
     source_state = {name: value.detach().clone() for name, value in source.state_dict().items()}
@@ -381,6 +260,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
     scnn = StreamingCNN(
         source,
         tile_shape=(1, 3, 4, 4),
+        registry=registry,
         deterministic=True,
         copy_to_gpu=False,
         statistics_on_cpu=False,
@@ -395,6 +275,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
     cached_scnn = StreamingCNN(
         cached_source,
         tile_shape=(1, 3, 4, 4),
+        registry=registry,
         deterministic=True,
         copy_to_gpu=False,
         statistics_on_cpu=False,
@@ -407,7 +288,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
 
     def run_cycle(streaming_model: StreamingCNN, cycle: int):
         streaming_model.zero_grad(set_to_none=True)
-        stream_input = (torch.rand(1, 3, 9, 11) + 0.05).requires_grad_(True)
+        stream_input = (torch.rand(1, 3, 9, 11, device="cuda", dtype=torch.float64) + 0.05).requires_grad_(True)
 
         reference = make_model()
         reference.load_state_dict(source_state)
@@ -421,7 +302,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
         streaming_model.backward(stream_input, output_gradient.detach().clone())
 
         torch.testing.assert_close(streaming_output, reference_output.detach(), rtol=1e-4, atol=1e-5)
-        torch.testing.assert_close(streaming_model.saliency_map, reference_input.grad, rtol=1e-4, atol=1e-5)
+        torch.testing.assert_close(streaming_model.saliency_map, reference_input.grad.cpu(), rtol=1e-4, atol=1e-5)
 
         streaming_parameters = dict(streaming_model.stream_module.named_parameters())
         reference_parameters = dict(reference.named_parameters())
@@ -447,6 +328,8 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_statistics_reset_state
     assert second_reset_state == first_reset_state
     assert cached_reset_state == first_reset_state
 
+
+@pytest.mark.cpu_safe
 def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
@@ -455,8 +338,8 @@ def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
     scnn.geometry.output_stride = torch.tensor([1, 1, 1])
     scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
 
-    image = torch.empty(1, 3, 4000, 1920)
-    grad_tensors = [torch.empty(1, 1, 4000, 1920)]
+    image = torch.empty(1, 3, 4000, 1920, device="meta")
+    grad_tensors = [torch.empty(1, 1, 4000, 1920, device="meta")]
 
     _, tile_iter = _single_head_traversal(
         scnn.geometry, (8, 8), image, grad_tensors, 1920, 1920,
@@ -467,6 +350,8 @@ def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
     assert 1764 not in y_starts
     assert all(input_y % 8 == 0 and input_x % 8 == 0 for input_y, input_x, _sides in tile_iter)
 
+
+@pytest.mark.cpu_safe
 def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
@@ -476,8 +361,8 @@ def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
     scnn.geometry.tile_output_shape = (1, 1, 1920, 1920)
     scnn.debug_backward_tile_alignment = True
 
-    image = torch.empty(1, 3, 4022, 1920)
-    grad_tensors = [torch.empty(1, 1, 4022, 1920)]
+    image = torch.empty(1, 3, 4022, 1920, device="meta")
+    grad_tensors = [torch.empty(1, 1, 4022, 1920, device="meta")]
 
     with caplog.at_level(logging.DEBUG, logger="lightstream.core.engine.tiled_backward"):
         _, tile_iter = _single_head_traversal(
@@ -490,4 +375,3 @@ def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
     assert bottom_tile_y % 8 != 0
     assert "valid_grad_height=1760" in caplog.text
     assert f"y={bottom_tile_y}" in caplog.text
-

@@ -18,7 +18,7 @@ from lightstream.core.layers import (
     StreamingNeighborhoodAttention2D, StreamingUpsample2d,
 )
 
-from .model_tile_geometry import ModelTileGeometry
+from .planning import ModelTileGeometry
 from torch import nn
 from torch.fx import Node
 

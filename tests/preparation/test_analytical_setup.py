@@ -190,9 +190,9 @@ def test_public_and_constructor_private_registry_delegate(monkeypatch):
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     constructor = StreamingConstructor(SymbolicOnly(), 4, registry=registry)
-    assert isinstance(constructor._prepare_analytical(), Engine)
-    assert isinstance(captured[0], CustomProvider)
+    assert isinstance(constructor.create_streaming_model(), Engine)
     assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert isinstance(captured[0], CustomProvider)
     assert isinstance(prepare_streaming(SymbolicOnly(), tile_size=4, registry=registry), Engine)
     assert all(isinstance(provider, CustomProvider) for provider in captured)
 

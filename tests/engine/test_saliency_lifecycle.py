@@ -7,6 +7,8 @@ import pytest
 import torch
 from torch import nn
 
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
+
 from lightstream import prepare_streaming
 from lightstream.core.engine import saliency
 from lightstream.core.engine.streaming_engine import StreamingEngine
@@ -170,14 +172,13 @@ def test_shifted_softplus_stack_matches_native(gpu, size, height, width, require
     """Preserve the convolution–Softplus–convolution contract on a shifted rectangle."""
     model = nn.Sequential(
         nn.Conv2d(3, 4, 3, padding=1, **gpu),
-        nn.Softplus(),
+        _FixtureSoftplus(),
         nn.Conv2d(4, 2, 3, padding=1, **gpu),
     ).eval()
     native = copy.deepcopy(model)
-    # This established direct engine route accepts Softplus independently of
-    # the operator registry used by public analytical preparation.
     engine = StreamingEngine(
-        model, tile_shape=(1, 3, size, size), saliency=True, deterministic=True,
+        model, tile_shape=(1, 3, size, size), registry=_softplus_registry(),
+        saliency=True, deterministic=True,
         diagnose_saliency_assembly=diagnostics, copy_to_gpu=False, normalize_on_gpu=False,
         statistics_on_cpu=False,
     )

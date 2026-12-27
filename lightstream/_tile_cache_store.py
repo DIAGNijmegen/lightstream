@@ -1,58 +1,18 @@
 """Validate and atomically persist tile geometry."""
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
-import pickle
 import tempfile
 from pathlib import Path
 
-import torch
-from lightstream.core.engine import tile_cache as engine_cache
-
 
 class TileCacheStore:
-    """Store measured geometry at one path, used by the primary rank only.
+    """Read primitive plan data and replace the managed file atomically."""
 
-    Loading reads trusted cache files. Saving replaces the file atomically.
-    """
-
-    def __init__(self, path: Path, metadata: dict):
+    def __init__(self, path: Path, metadata: dict | None = None):
         self.path = Path(path)
-        self.metadata = metadata
-
-    def load(self):
-        """Return compatible trusted legacy geometry, or None for a cache miss.
-
-        Missing and malformed files are misses. Permission and unrelated I/O
-        failures propagate to the caller. Legacy files use PyTorch pickle and
-        must come from a trusted source; analytical files use ``load_analytical``.
-        """
-        try:
-            with self.path.open("rb") as stream:
-                cache = torch.load(stream, map_location="cpu", weights_only=False)
-        except FileNotFoundError:
-            return None
-        except (pickle.UnpicklingError, EOFError, ValueError, UnicodeDecodeError):
-            cache = None
-        except RuntimeError as error:
-            if not any(marker in str(error) for marker in
-                       ("PytorchStreamReader", "invalid header", "failed finding central directory",
-                        "Invalid magic number; corrupt file?", "Invalid protocol version")):
-                raise
-            cache = None
-        try:
-            if (engine_cache.is_valid(cache)
-                    and cache.get("tile_cache_metadata") == self.metadata):
-                return cache
-        except (TypeError, ValueError, KeyError, IndexError, RuntimeError):
-            # Deserialized legacy data may contain malformed values. This
-            # boundary excludes file reads and therefore never hides I/O errors.
-            pass
-        print(f"Warning: ignoring stale or invalid tile cache {self.path}")
-        return None
 
     def load_analytical(self):
         """Read a primitive-only analytical payload, or None if absent/corrupt.
@@ -80,12 +40,6 @@ class TileCacheStore:
         payload = json.dumps(_encode_data(cache), ensure_ascii=True, allow_nan=False,
                              separators=(",", ":")).encode("utf-8")
         self._publish(lambda stream: stream.write(payload))
-
-    def save(self, cache):
-        """Atomically replace the cache with geometry and validation metadata."""
-        cache = dict(cache)
-        cache["tile_cache_metadata"] = copy.deepcopy(self.metadata)
-        self._publish(lambda stream: torch.save(cache, stream))
 
     def _publish(self, writer):
         """Write and close a same-directory temporary before atomic replacement."""

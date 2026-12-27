@@ -78,12 +78,11 @@ def test_streaming_layer_scale_public_export():
 
 @pytest.mark.cpu_safe
 def test_constructor_keeps_layer_scale_streamable():
-    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.defaults import production_registry
 
-    constructor = StreamingConstructor(
-        torch.nn.Sequential(LayerScale((1, 3, 1, 1))), tile_size=8, verbose=False
-    )
-    assert LayerScale in constructor.keep_modules
+    registration = production_registry().resolve_module(LayerScale)
+    assert registration is not None and registration.leaf
+    assert registration.streaming_layer is StreamingLayerScale
 
 
 class SmallLayerScaleNet(torch.nn.Module):

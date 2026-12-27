@@ -1,6 +1,5 @@
 """Public layers used by Lightstream's streaming orchestration engine."""
 
-from lightstream.core.layers.statisticsprobe import StatisticsProbe
 from lightstream.core.layers.conv import StreamingConv2d
 from lightstream.core.layers.layer_norm import ChannelLayerNorm, StreamingChannelLayerNorm
 from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
@@ -16,7 +15,6 @@ from lightstream.core.layers.upsample import StreamingUpsample2d
 __all__ = [
     "ChannelLayerNorm",
     "LayerScale",
-    "StatisticsProbe",
     "StreamingChannelLayerNorm",
     "StreamingConv2d",
     "StreamingLayerScale",

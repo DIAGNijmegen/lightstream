@@ -100,8 +100,8 @@ def forbid_probes(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("real forward or measured setup during analytical preparation")
 
-    monkeypatch.setattr(StreamingEngine, "_measure_geometry", forbidden, raising=False)
-    monkeypatch.setattr(StreamingEngine, "_capture_public_output_spec", forbidden, raising=False)
+    assert not hasattr(StreamingEngine, "_measure_geometry")
+    assert not hasattr(StreamingEngine, "_capture_public_output_spec")
     monkeypatch.setattr(nn.Conv2d, "forward", forbidden)
     monkeypatch.setattr(StreamingConv2d, "forward", forbidden)
     monkeypatch.setattr(nn.Identity, "forward", forbidden)

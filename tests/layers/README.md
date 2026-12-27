@@ -8,7 +8,7 @@ The [owner guide](../../MANUAL_CHECKS.md) covers setup and CUDA preflight. Run t
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 66 cases covering parameter identity, device and dtype metadata, state keys, hook removal, lifecycle coordinates, synthetic border masks and invalid configurations. The architecture checks use shape-only parameters and reject module execution and attention creation. The attention support check gives the probe a rectangular mask and a zero or NaN output. Its expected losses come from adding the declared support to the four input margins.
+Expect 77 metadata passes with 86 device cases deselected covering parameter identity, device and dtype metadata, state keys, cleanup, lifecycle coordinates, synthetic border masks and invalid configurations. The architecture checks use shape-only parameters and reject module execution and attention creation. The neighborhood geometry oracle uses residue classes and a shifted final crop. The ordinary provider must reject non-unit dilation. At T40 the same broad metadata selector had 66 passes and 97 deselections.
 
 ## CUDA comparisons
 
@@ -18,7 +18,7 @@ After CUDA preflight, select the ordinary cases independently of compilation, au
 python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers
 ```
 
-Expect 73 cases. Compare stitched outputs, input and parameter derivatives, and optimizer steps where applicable. A seam-only discrepancy can identify a missing halo contribution. Check repeated image ownership and the coordinate grid of each backward bound. The [FP64 guide](../README.md#fp64-verification) describes bounded diagnosis.
+Expect 63 cases. Compare stitched outputs, input and parameter derivatives, and optimizer steps where applicable. A seam-only discrepancy can identify a missing halo contribution. Check repeated image ownership and the coordinate grid of each backward bound. The [FP64 guide](../README.md#fp64-verification) describes bounded diagnosis.
 
 ### Optional CUDA controls
 
@@ -42,4 +42,4 @@ The smoke checks the actual backend input device. The extended selection covers 
 
 ## Measurement migration
 
-T40 keeps the original test paths and assertions. Legacy measurement remains visible until T47. The synthetic attention border observer, normalization setup and upsampling records still use the T35 geometry probe. Preserve their input-domain, stride, mode and gradient guarantees through analytical checks before retiring those helpers. The historical replay predicate case now checks callback placement and cleanup alongside the type assertions.
+T47 replaces the dilated-convolution and interpolation observers with explicit formulas for stride, extent, overlap and backward support. The pointwise, merge and normalization controls preserve parameter identity, branch order and disable/restore behavior. Four measured-only assertions are recorded in the historical inventory. One private geometry rule covers five real dilation-two parity cases under the owner-only backend marker. The controls compare the same values and gradients at their previous tolerances. The optional module is loaded only after GPU preflight.

@@ -6,8 +6,9 @@ import pytest
 import torch
 from torch import nn
 
+from tests.engine.helpers import _FixtureSoftplus, _softplus_registry
+
 from lightstream.core.geometry import Sides
-from lightstream.core.defaults import production_registry
 from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from tests.engine.helpers import AllReducerHeadsNet, _make_streaming as _prepare_copy
 from tests.equivalence.engine_reference import compare_tiles
@@ -28,8 +29,7 @@ def require_cuda():
 
 def _fixture_registry(model):
     """Declare the fixture's scalar-only pointwise rules on a private registry."""
-    registry = production_registry()
-    registry.register_module(nn.Softplus, geometry=PointwiseGeometry(), leaf=True, replace=True)
+    registry = _softplus_registry()
     if isinstance(model, SharedRGeMNet):
         # The four exponent branches clamp one input and add scalar offsets.
         # This local rule applies solely to that fixture's scalar additions.
@@ -98,7 +98,7 @@ class NGWPMultiHeadNet(nn.Module):
         super().__init__()
         self.backbone = nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=3, padding=1, bias=False),
-            nn.Softplus(),
+            _FixtureSoftplus(),
         )
         self.score_heads = nn.ModuleList([nn.Conv2d(5, 2, kernel_size=1) for _ in range(4)])
         self.activation_heads = nn.ModuleList([nn.Conv2d(5, 2, kernel_size=1) for _ in range(4)])
@@ -119,13 +119,13 @@ class FusedAttentionGeMHeadNet(nn.Module):
         super().__init__()
         self.backbone = nn.Sequential(
             nn.Conv2d(3, 5, kernel_size=3, padding=1, bias=False),
-            nn.Softplus(),
+            _FixtureSoftplus(),
         )
         self.value_heads = nn.ModuleList(
             [
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
-                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), nn.Softplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
+                nn.Sequential(nn.Conv2d(5, 2, kernel_size=1, bias=True), _FixtureSoftplus()),
             ]
         )
         self.logit_heads = nn.ModuleList([nn.Conv2d(5, 1, kernel_size=1, bias=True) for _ in range(3)])
@@ -468,20 +468,20 @@ def test_ngwp_passthrough_preserves_two_input_payload_order():
     scores = torch.randn(1, 2, 4, 5, device="cuda", dtype=torch.float64)
     activation_masks = torch.rand(1, 2, 4, 5, device="cuda", dtype=torch.float64)
     reducer = NGWPReducer().double().cuda()
-    reducer._streaming_passthrough = True
+    from lightstream.core.reducers.base import capture_spatial_inputs
 
-    offline_payload = reducer(scores, activation_masks)
+    native_payload = capture_spatial_inputs((scores, activation_masks))
     streaming = ReducerAdapter(reducer)
-    streaming_payload = streaming(scores, activation_masks)
+    installed_payload = streaming(scores, activation_masks)
 
-    for owner, payload in ((reducer, offline_payload), (streaming, streaming_payload)):
+    for payload in (native_payload, installed_payload):
         assert len(payload) == 2
         assert torch.equal(payload[0], scores)
         assert torch.equal(payload[1], activation_masks)
         assert payload[0].data_ptr() == scores.data_ptr()
         assert payload[1].data_ptr() == activation_masks.data_ptr()
-        assert owner._last_inputs is payload
-        assert owner._last_output is payload[0]
+    assert streaming._last_inputs is installed_payload
+    assert streaming._last_output is installed_payload[0]
 
 
 def test_scnn_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_parity():
