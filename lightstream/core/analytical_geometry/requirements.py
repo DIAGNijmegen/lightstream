@@ -146,7 +146,8 @@ def _transform(source, stage, axis, name):
                      (bias + 2 * pad - span) // step + 1,
                      origin + (span - 1 - 2 * pad) * jump, sampled)
     if stage.kind == "neighborhood":
-        return _Grid(start + stage.kernel[axis] // 2, jump, bias, origin, sampled)
+        radius = (stage.kernel[axis] // 2) * stage.dilation[axis]
+        return _Grid(start + radius, jump, bias, origin, sampled)
     if stage.kind in ("nearest", "bilinear"):
         scale = stage.scale[axis]
         if jump % scale:
@@ -168,7 +169,11 @@ def _required_stop(stop, stage, axis):
         span = (stage.kernel[axis] - 1) * stage.dilation[axis] + 1
         return (stop - 1) * stage.stride[axis] + span - stage.padding[axis]
     if stage.kind == "neighborhood":
-        return stop + stage.kernel[axis] // 2
+        dilation = stage.dilation[axis]
+        kernel = stage.kernel[axis]
+        # Shifted edge windows need kernel samples in every residue class.
+        # The interior alone can fit one query before the last class is full.
+        return max(kernel * dilation, stop + (kernel // 2) * dilation)
     if stage.kind in ("nearest", "bilinear"):
         scale = stage.scale[axis]
         margin = scale // 2 if stage.kind == "bilinear" else 0

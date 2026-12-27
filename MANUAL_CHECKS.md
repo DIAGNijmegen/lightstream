@@ -141,10 +141,10 @@ Expect 12 passes across the two files. Five cover planning. The static boundary 
 For the T35 image-binding regression first run the focused selection below. It uses shape metadata and rejects any attention execution.
 
 ```sh
-python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop
+python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop -p no:cacheprovider
 ```
 
-Expect six passes. A rejected step keyword blocks image traversal before the first tile. Verify that row and column steps stay distinct and the shifted attention crop reaches (9, 10).
+Expect six passes. A rejected step keyword blocks image traversal before the first tile. Verify that row and column steps stay distinct and the shifted attention crop reaches (9, 10). For the private dilation-two fixture, three taps need six positions to cover both residues. The 9 by 11 grid should lose two positions per side and allow a 5 by 7 step. An error requiring unit dilation during private preparation points to the wrong sizing rule. The built-in provider must continue to reject dilation two. This selection uses metadata only and needs no GPU or attention backend.
 
 Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
 
