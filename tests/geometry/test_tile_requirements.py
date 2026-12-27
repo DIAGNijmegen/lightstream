@@ -80,6 +80,18 @@ def test_neighborhood_branch_and_shared_head_constraints():
     assert solution.limits[0].call_id == "fine"
     assert solution.limits[0].count == 4
 
+    # Each residue needs a full window. On the width axis, positions 0, 3,
+    # 6, 9 and 12 fit at 13, but positions 2, 5, 8, 11 and 14 need 15.
+    rule = TileRule.neighborhood((3, 5), dilation=(2, 3))
+    assert rule.fingerprint() != TileRule.neighborhood((3, 5)).fingerprint()
+    sampled = _call("sampled", rule, "image")
+    separate = _solve(sampled)
+    assert separate.minimum_tile_size == (6, 15)
+    assert separate.tile_multiple == separate.required_input_alignment == (1, 1)
+    # The next retained query needs another two cells on both sides.
+    stacked = _solve(sampled, _call("next", TileRule.neighborhood(5), "sampled"))
+    assert stacked.minimum_tile_size == (9, 17)
+
 
 def test_reducer_payloads_and_elementwise_inputs_share_the_valid_intersection():
     calls = (_call("wide", TileRule.window((1, 7), padding=(0, 3)), "image"),

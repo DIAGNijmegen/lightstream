@@ -7,7 +7,7 @@ _PARAMETERS = {
     "identity": (),
     "merge": (),
     "window": ("kernel", "stride", "padding", "dilation"),
-    "neighborhood": ("kernel",),
+    "neighborhood": ("kernel", "dilation"),
     "nearest": ("scale",),
     "bilinear": ("scale",),
     "border": ("before", "after"),
@@ -88,9 +88,13 @@ class TileRule:
         return cls((Stage("window", kernel=kernel, stride=stride, padding=padding, dilation=dilation),))
 
     @classmethod
-    def neighborhood(cls, kernel):
-        """Declare a centered attention neighborhood with odd side lengths."""
-        return cls((Stage("neighborhood", kernel=kernel),))
+    def neighborhood(cls, kernel, *, dilation=1):
+        """Declare a centered odd window on each interleaved query grid.
+
+        Each dilation residue needs a complete window at the physical edge.
+        The interior radius counts the gaps between consecutive taps.
+        """
+        return cls((Stage("neighborhood", kernel=kernel, dilation=dilation),))
 
     @classmethod
     def upsample(cls, scale, *, bilinear=False):

@@ -7,11 +7,16 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError, UnsupportedTileError
+from lightstream.core.analytical_geometry.errors import (
+    InvalidTileError, UnsupportedGeometryError, UnsupportedTileError,
+)
+from lightstream.core.analytical_geometry.forward import ForwardCall
 from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, Operand, OperandDependency, OperatorContext, SpatialOperand,
 )
+from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
+from lightstream.core.analytical_geometry.requirements import derive_requirements
 from lightstream.core.analytical_geometry.rules import Spatial, pair
 from lightstream.core.defaults import production_registry
 from lightstream.core.layers import (
@@ -579,20 +584,38 @@ def _dilated_dependency(length, kernel, before, after):
 class _ParityAttentionGeometry(NeighborhoodAttentionGeometry):
     """Test-only extension for the existing dilation-two backend controls."""
 
-    version = 1
+    version = 2
 
     def cache_fingerprint(self):
         return ("test-dilated-windows", self.version, 2, (3, 5, 7))
 
-    def forward(self, context):
-        config = context.configuration
-        if pair(config.dilation) == (1, 1):
-            return super().forward(context)
+    @staticmethod
+    def _parity_kernel(call, inputs):
+        config = call.configuration
+        dilation = pair(config.dilation)
+        if dilation == (1, 1):
+            return None
         kernel = pair(config.kernel_size)
-        if (pair(config.dilation) != (2, 2) or kernel not in ((3, 3), (5, 5), (7, 7))
-                or pair(config.stride) != (1, 1) or len(context.operands) != 1):
-            raise UnsupportedGeometryError(context.target, context.call_id,
-                                           "unsupported parity fixture", "use a covered square window")
+        stride = pair(config.stride)
+        if (dilation != (2, 2) or kernel not in ((3, 3), (5, 5), (7, 7))
+                or stride != (1, 1) or len(inputs) != 1
+                or any(type(axis) is not int for axis in (*kernel, *stride, *dilation))):
+            raise UnsupportedGeometryError(call.target, call.call_id,
+                                        "unsupported parity fixture", "use a covered square window")
+        return kernel
+
+    def tile_rule(self, call):
+        """Keep the tap spacing separate from the replay origin period."""
+        kernel = self._parity_kernel(call, call.input_ids)
+        if kernel is None:
+            return super().tile_rule(call)
+        # Each residue needs k taps, but the query halo is only k - 1.
+        return TileRule.neighborhood(kernel, dilation=2)
+
+    def forward(self, context):
+        kernel = self._parity_kernel(context, context.operands)
+        if kernel is None:
+            return super().forward(context)
         grid = context.operands[0].grid
         if grid.layout != "NCHW" or grid.stride != (1, 1):
             raise UnsupportedGeometryError(context.target, context.call_id,
@@ -626,6 +649,55 @@ def _parity_registry():
     return registry
 
 
+def _check_parity_limits(context):
+    """Check declared and concrete limits on both axes with metadata alone."""
+    registration = _parity_registry().resolve_module(NeighborhoodAttention2D)
+    provider = registration.geometry
+    source, = context.operands
+    call = ForwardCall(context.call_id, context.target, context.args, context.kwargs,
+                       (source.binding_id,), context.configuration, registration)
+    stock = NeighborhoodAttentionGeometry()
+    with pytest.raises(UnsupportedGeometryError, match="dilation 1"):
+        stock.tile_rule(call)
+    unit = replace(call, configuration=SimpleNamespace(kernel_size=3, dilation=1, stride=1))
+    assert provider.tile_rule(unit) == stock.tile_rule(unit)
+
+    for kernel, minimum in ((3, 6), (5, 10), (7, 14)):
+        config = SimpleNamespace(kernel_size=kernel, dilation=2, stride=1)
+        bound = replace(call, configuration=config)
+        limits = derive_requirements(
+            (bound,), source.binding_id, (bound.call_id,), ("queries",), ((0,),),
+        )
+        # At 2k-1, the odd positions have only k-1 taps. At 2k there
+        # are k taps per parity, leaving two usable queries at unit stride.
+        assert limits.minimum_tile_size == (minimum, minimum)
+        assert limits.required_input_alignment == limits.tile_multiple == (1, 1)
+        limits.check((minimum, minimum))
+        limits.check((minimum + 1, minimum + 1))
+        grid = replace(source.grid, height=minimum, width=minimum)
+        operands = (replace(source, grid=grid),)
+        actual = provider.forward(replace(context, configuration=config, operands=operands))
+        radius = kernel - 1
+        assert actual.output.lost == Lost(radius, radius, radius, radius)
+        for axis in (0, 1):
+            shape = [minimum, minimum]
+            shape[axis] -= 1
+            with pytest.raises(InvalidTileError):
+                limits.check(tuple(shape))
+            small = replace(source.grid, height=shape[0], width=shape[1])
+            operand = replace(source, grid=small)
+            with pytest.raises(UnsupportedTileError):
+                provider.forward(replace(context, configuration=config, operands=(operand,)))
+
+    for kernel, dilation, stride in ((4, 2, 1), ((3, 5), 2, 1), (9, 2, 1),
+                                     (3, (1, 2), 1), (3, 3, 1), (3, 2, 2)):
+        config = SimpleNamespace(kernel_size=kernel, dilation=dilation, stride=stride)
+        with pytest.raises(UnsupportedGeometryError):
+            provider.tile_rule(replace(call, configuration=config))
+        with pytest.raises(UnsupportedGeometryError):
+            provider.forward(replace(context, configuration=config))
+
+
 @pytest.mark.cpu_safe
 def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
     """Hand-check a shifted crop and both residue grids using metadata alone."""
@@ -640,6 +712,7 @@ def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
                            (SpatialOperand("x", grid),), config)
     with pytest.raises(UnsupportedGeometryError, match="dilation 1"):
         NeighborhoodAttentionGeometry().forward(call)
+    _check_parity_limits(call)
     provider = _ParityAttentionGeometry()
     result = provider.forward(call)
     assert result.output.lost == Lost(2, 2, 2, 2)
@@ -656,6 +729,7 @@ def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
     layer = NeighborhoodAttention2D(attention=_LocalNHWCBackend(kernel_size=3, dilation=2))
     engine = StreamingCNN(layer, tile_shape=(1, 4, 9, 11), copy_to_gpu=False, registry=_parity_registry())
     assert isinstance(engine.stream_module, StreamingNeighborhoodAttention2D)
+    assert engine.analytical_plan.geometry.minimum_tile_size == (6, 6)
     plan, heights, widths = engine._plan_image(SimpleNamespace(shape=(1, 4, 18, 21)))
     assert (heights, widths) == ([18], [21])
     assert (plan.valid_input_height, plan.valid_input_width) == (5, 7)
