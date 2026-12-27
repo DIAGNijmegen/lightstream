@@ -35,16 +35,19 @@ def test_named_output_strides_provides_immutable_path_lookup():
         scnn.named_output_strides["p_fused"] = (4, 4)
 
 
+@pytest.mark.cuda
 def test_strided_conv_backward_accepts_gap_before_shifted_final_replay_row():
     """A diagnostic cursor gap must not discard any dependency gradients."""
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for the native and replay convolution")
     torch.manual_seed(93)
-    streaming = StreamingConv2d(1, 2, kernel_size=3, stride=2, padding=1).double()
-    reference = streaming.to_torch_conv2d()
+    streaming = StreamingConv2d(1, 2, kernel_size=3, stride=2, padding=1).double().cuda()
+    reference = streaming.to_torch_conv2d().cuda()
     streaming.output_stride = torch.tensor([1, 1, 1])
 
     replay_tiles = (
-        (torch.randn(1, 1, 9, 7, dtype=torch.double), 0),
-        (torch.randn(1, 1, 3, 7, dtype=torch.double), 12),
+        (torch.randn(1, 1, 9, 7, dtype=torch.double, device="cuda"), 0),
+        (torch.randn(1, 1, 3, 7, dtype=torch.double, device="cuda"), 12),
     )
     expected_input_gradients = []
     actual_input_gradients = []
@@ -80,4 +83,3 @@ def test_strided_conv_backward_accepts_gap_before_shifted_final_replay_row():
         torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(streaming.weight.grad, reference.weight.grad)
     torch.testing.assert_close(streaming.bias.grad, reference.bias.grad)
-

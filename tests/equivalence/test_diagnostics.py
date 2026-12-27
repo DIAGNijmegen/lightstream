@@ -1,5 +1,6 @@
 """Non-model regression cases for failure classification and localization."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -40,3 +41,27 @@ def test_equal_totals_do_not_hide_moved_contributions():
     evidence = reduction_evidence(a, a, 0, 1e-12, None)
     assert "consistent with reduction order" in evidence
     assert "condition=inf" in evidence
+
+
+def test_example_reports_missing_and_divergent_gradients(monkeypatch, capsys):
+    """Feed the example reporter synthetic snapshots without creating a network."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "examples"))
+    from gradient_comparison import report_gradients
+
+    weights = {
+        name: SimpleNamespace(requires_grad=name != "frozen")
+        for name in ("missing", "divergent", "invalid", "frozen")
+    }
+    metadata = SimpleNamespace(named_parameters=weights.items, parameters=weights.values)
+    normal = {name: torch.zeros(2, dtype=torch.float64) for name in weights}
+    stream = {
+        "divergent": torch.tensor([0.0, -0.5], dtype=torch.float64),
+        "invalid": torch.tensor([0.0, float("nan")], dtype=torch.float64),
+    }
+    report_gradients(metadata, stream, normal)
+    report = capsys.readouterr().out
+    assert "Frozen parameters excluded: 1" in report
+    assert "missing: MISSING gradient (streaming)" in report
+    assert "invalid: INVALID gradient" in report
+    assert "Parameter gradients: 1/3 compared" in report
+    assert "divergent:" in report and "max abs diff=5.000000e-01" in report
