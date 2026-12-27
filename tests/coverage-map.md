@@ -36,7 +36,7 @@ T23 replaces three measured cache assertions with cold generation, warm current-
 - B031, B032, B040 and B041 replace an undefined reducer fixture with positional softmax attention. The independent CUDA oracle `tests/reducers/test_masked_replay.py::test_positional_attention_replay` covers odd masked borders and gradients of both branches. The data control `tests/reducers/test_reducer_assembly.py::test_invalid_positional_payloads` rejects bad shapes and input order separately.
 - B043 corrects the misleading reference to two payloads. Three values and three logits supply six internal shapes and one public head. The adapter verifies all six positions.
 - B096 observes callback and replay state after the private predicate disappeared. B267 uses the same named comparison and SGD step as the example, with distinct controls for a missing gradient and an unequal gradient.
-- B160 preserves the input dimensions, loss and support checks through a private tanh leaf and cache fingerprint. B165 uses a 224-pixel input so each final attention window has seven cells per side.
+- B160 keeps the full FP64 input, loss and support checks through a private tanh leaf and cache fingerprint. The analytical crop removes two trailing zero pixels per interior axis. Applying the old full-window rule to the same traversal leaves columns 930 through 953 unwritten. The ownership candidate still loses reference support. B165 uses a 224-pixel input so each final attention window has seven cells per side.
 
 ### Measurement removal
 
@@ -395,7 +395,7 @@ A P beside the source link identifies baseline parametrization. Each expected re
 
 | ID | Baseline definition | Expected result or retirement reason | Disposition | Group | Current pytest node |
 | --- | --- | --- | --- | --- | --- |
-| B160 | [`test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/models/test_saliency.py#L9) | Compare raw FP64 support and values and localize the later crop and ownership regressions. | Retained | Integration | `tests/models/test_saliency.py::test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions` |
+| B160 | [`test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/models/test_saliency.py#L9) | Match raw and analytical-crop FP64 gradients, expose the historical seam gap and detect support lost to ownership. | Retained | Integration | `tests/models/test_saliency.py::test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions` |
 
 ### tests/models/test_streaming_nat_constructor.py
 
