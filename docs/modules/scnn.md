@@ -10,7 +10,7 @@ For an end-to-end CUDA example with one dense and one pooled prediction, start w
 | A caller using constructor options and an in-memory cache | [`StreamingConstructor`](constructor.md) | Same analytical delegate |
 | A caller with a prepared engine | `engine(image)`, then `engine.backward(image, grad)` for training | Reuse that engine's installed plan |
 
-The engine class is defined in `lightstream.core.engine.streaming_engine`. The names `lightstream.core.engine.StreamingEngine` and `lightstream.core.scnn.StreamingEngine` resolve to that class. The historical import `lightstream.core.scnn.scnn.StreamingCNN` also refers to the same class. A direct engine constructor still has a separate measured setup route at this revision. Use the public factory for analytical geometry and portable plan data.
+The engine class is defined in `lightstream.core.engine.streaming_engine`. The names `lightstream.core.engine.StreamingEngine` and `lightstream.core.scnn.StreamingEngine` resolve to that class. The historical import `lightstream.core.scnn.scnn.StreamingCNN` also refers to the same class. Use the public factory for analytical geometry and portable plan data.
 
 ### LayerScale for discoverable learned scaling
 

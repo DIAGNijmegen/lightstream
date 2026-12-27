@@ -39,7 +39,7 @@ with torch.inference_mode():
     torch.testing.assert_close(engine(image), native(image), rtol=1e-9, atol=1e-11)
 ```
 
-A one-pixel kernel preserves the complete 35 × 41 grid. The two paths apply the same weights. The first object contributes only the validated plan. A strict cache error points to a changed graph, registry entry, mode or tile configuration. To regenerate, prepare a native model in ordinary mode and take a new copy with `get_tile_cache()`.
+A one-pixel kernel preserves the complete 35 × 41 grid. The two paths apply the same weights. The first object contributes only the validated plan. An ordinary preparation regenerates a stale plan. `cache_only=True` rejects an incompatible plan before installation. Check the graph, registry entries, model mode and tile configuration. To regenerate, prepare a native model in ordinary mode and take a new copy with `get_tile_cache()`. An existing engine also rejects incompatible data in `load_tile_cache()` and keeps its current plan.
 
 ## Choose input units and placement
 
