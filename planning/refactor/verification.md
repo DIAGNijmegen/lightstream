@@ -1,8 +1,8 @@
 # Integrated refactor evidence
 
-**Handoff revision.** The [T46C correction and T48 evidence update](https://github.com/DIAGNijmegen/lightstream/issues/431) records the integrated SHA after squash. [The previous handoff at `04009ae2db`](https://github.com/DIAGNijmegen/lightstream/tree/04009ae2dbe06019c0bb546d2a28bc3c6097607b) included the [#483](https://github.com/DIAGNijmegen/lightstream/pull/483) package markers. [T49](issues/T49.md) belongs to Stephan.
+**Revision history.** [The T46C handoff](https://github.com/DIAGNijmegen/lightstream/tree/806f7fd4f5b677d9523ae9677568acd62c9bbc8d) preceded the owner’s CUDA layer report. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) records the current integrated revision after review. [T49](issues/T49.md) belongs to Stephan.
 
-**The owner’s focused checks cleared the three T47 failures.** The isolated site environment passed dependency validation. The owner’s last strict run stopped while loading the Python handler options. The reviewed source changes address both site reports. The corrected build, browser preview, three data examples and full data selection remain unverified. Historical CUDA receipts apply only to the selections and revisions listed below. Stephan retains T49.
+**Layer verification reopened.** Stephan reported 16 CUDA failures after the first handoff. The focused planner checks passed on their own historical revisions. See [the layer follow-up](#owner-cuda-layer-report-after-t46c) for the device issues and the unresolved residual. Historical CUDA smoke checks cover only their listed cases and revisions.
 
 ## Evidence by environment
 
@@ -39,6 +39,20 @@ For a recurrence use [the three original selectors](../../MANUAL_CHECKS.md#analy
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_config_cache.py::test_install_and_restore_every_supported_layer_type tests/engine/test_engine_config_cache.py::test_backward_plan_uses_dilated_effective_kernel_for_overlap tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop
 ```
 
+### Owner CUDA layer report after T46C
+
+On [the T46C checkout](https://github.com/DIAGNijmegen/lightstream/tree/806f7fd4f5b677d9523ae9677568acd62c9bbc8d), Stephan reported **16 failures** with `python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers` on Slurm. [Owner receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8124809697) supersedes the earlier candidate for layer parity. The laptop controls selected only layer metadata. The owner supplied a traceback for the residual input gradient. The cause of the eleven device errors is inferred from source pending their individual traces.
+
+| Reported cases | Correction and remaining evidence |
+| --- | --- |
+| 11 device errors across branches, tied convolutions, normalization and reducer scaling | Backward builds the stride factor on the saved metadata device. The FP64 control exercises host and CUDA cursors for aliased weights. Confirm all 11 on CUDA. |
+| Two rejected LayerScale graphs | Register the exact functional `torch.relu` target with the pointwise rule. Reject the mutating variant. Check the registry and both application gradients. |
+| One neighborhood cache failure | Reload the plan when idle. Require a second reload to fail while the same image awaits replay, then verify every gradient and restoration. |
+| One nearest resize failure | Supply a stride-two projection before doubling. Keep rejecting a fractional grid. |
+| One attention residual mismatch | Input gradient disagreed at 288 of 912 positions, maximum absolute difference 0.3397355 at (0, 2, 11, 12). Scale parity was never reached. Keep the FP32 tolerances intact. Compare the independent FP64 padded windows before attributing any difference to rounding. |
+
+See the [owner layer rerun](../../MANUAL_CHECKS.md#specialized-layers-on-cuda). Forward, input and scale comparisons on both tile shapes need owner results on the corrected source. [Stephan’s browser receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8123293094) confirms both operand definitions rendered on the earlier revision. It leaves the separate strict build exit status open.
+
 ### Inventory and pending checks
 
 The [historical inventory](test-inventory.md) contains 267 definitions from 37 files. The [coverage map](../../tests/coverage-map.md) records 241 retained, 21 replaced, one combined rollback definition and four retirements specific to the removed measurement code. The 263 live rows select 262 distinct definitions before parametrization. The [T41 inventory receipt](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8121093621) at `8a854155` records static reconciliation.
@@ -65,7 +79,7 @@ Stephan's [isolated strict retry](https://github.com/DIAGNijmegen/lightstream/is
 
 The T46C change for [#430](https://github.com/DIAGNijmegen/lightstream/issues/430) retains the checkout root under `paths` and places `allow_inspection: false` in the Python handler’s `options`. The [existing environment](../../MANUAL_CHECKS.md#reuse-the-isolated-powershell-environment) is sufficient for the retry. Expect the guard to pass once, a clean strict build and both operand classes rendered. The focused case and site rebuild remain owner-run and unverified.
 
-The separate `pip check` failure concerns Poetry 1.5.1 requiring `build>=0.10.0,<0.11.0` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior remain unverified.
+The separate `pip check` failure concerns Poetry 1.5.1 requiring `build>=0.10.0,<0.11.0` alongside installed `build==1.2.2.post1`. Record that environment result separately from API discovery. Use the isolated section 5 docs environment and verify dependency resolution before retrying. Packaging, rendered navigation, equations, generated signatures and browser behavior beyond the owner’s preview remain unverified.
 
 For the [strict site and three data examples](../../MANUAL_CHECKS.md#strict-site-and-data-examples), follow section 5 for dependencies and copy the single block from each page into the specified sibling file. Check a fresh site index and a clean build exit. All three scripts are pending. These are the only CPU examples in this report.
 

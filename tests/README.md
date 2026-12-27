@@ -148,6 +148,8 @@ python -m pytest -ra -m "cuda and cuda_integration and not natten" tests/models/
 
 The second command needs room for a 3520 × 3520 FP64 TestNet image with 960-pixel tiles and the untiled backward graph. Its private registry describes the stateless tanh branch in the diagnostic fixture. Raw saliency must match the exact reference support and values within `rtol=1e-7` and `atol=1e-9`. The analytical crop must preserve every nonzero tile contribution and match the raw map exactly. A separate control applies the historical crop to the same tile origins and identifies an unwritten 24-column strip at the first interior seam. Check that the reference gradient exceeds tolerance there and that ownership filtering independently loses reference support.
 
+For the ordinary layer selection expect 64 CUDA cases by source count. The [shifted residual comparison](layers/test_streamingmerge.py) keeps the native FP32 gradient check and a separate FP64 reference. Both need CUDA. See the [owner guide](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for the focused command and what to record. The pointwise guard uses metadata alone.
+
 Use the [specialized layer selections](../MANUAL_CHECKS.md#specialized-layers-on-cuda) for BF16, compiled execution and attention. Keep precision and compilation results separate. The [engine guide](../MANUAL_CHECKS.md#3-cuda-engine-check) lists shifted tiles, architecture parity, reducers, replay and shared gradients.
 
 ### Optional CUDA attention
