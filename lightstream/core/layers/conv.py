@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import torch
 import torch.nn as nn
 
@@ -15,21 +17,16 @@ from lightstream.core.geometry import (
 def _update_seen_indices(data_shape, data_loc, seen_indices):
     """Advance the convolution's diagnostic cursor for one replay tile.
 
-    A shifted final tile can start a new row after a stride-induced gap in the
-    projected output coordinates.  Convolution backward does not use this
-    cursor to assign gradient ownership, so accepting that gap is safe here.
-    Keep ``_new_value_indices`` strict for callers which use it to validate
-    contiguous output ownership.
+    A full step on a strided downstream grid can leave a gap between valid
+    convolution interiors. Advance only the diagnostic origin on that axis.
+    Output assembly and replay still require contiguous ownership through
+    ``_new_value_indices``. No convolution gradient is filtered by this cursor.
     """
     cursor = seen_indices
     if data_loc.x == 0 and data_loc.y > seen_indices.height:
-        cursor = Box(
-            seen_indices.y,
-            data_loc.y,
-            seen_indices.x,
-            seen_indices.width,
-            seen_indices.sides,
-        )
+        cursor = replace(seen_indices, height=data_loc.y)
+    elif data_loc.x > seen_indices.x:
+        cursor = replace(seen_indices, x=data_loc.x)
 
     _, updated = _new_value_indices(data_shape, data_loc, cursor)
     seen_indices.y = updated.y
