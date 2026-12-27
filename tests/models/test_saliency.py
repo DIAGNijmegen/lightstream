@@ -30,6 +30,28 @@ def _diagnostic_model(device, dtype):
     return model, registry
 
 
+def _assert_ownership_loss(reference, owned, cropped_counts, owned_counts, *, rtol, atol):
+    """Locate native FP64 errors at sites that lost a nonzero gradient contribution."""
+    discarded_sites = 0
+    mismatched_sites = 0
+    # Work in short row bands to avoid new image-sized masks or FP64 errors.
+    for y in range(0, reference.shape[-2], 64):
+        band = (..., slice(y, y + 64), slice(None))
+        expected, actual = reference[band], owned[band]
+        before, after = cropped_counts[band], owned_counts[band]
+        assert (after >= 0).all() and (after <= before).all(), f"invalid counts near row {y}"
+        assert torch.isfinite(actual).all(), f"nonfinite ownership gradient near row {y}"
+        discarded = after < before
+        error = (actual - expected).abs()
+        exceeds = error > atol + rtol * expected.abs()
+        assert not (exceeds & ~discarded).any(), f"unexplained ownership error near row {y}"
+        discarded_sites += int(discarded.sum())
+        mismatched_sites += int((exceeds & discarded).sum())
+
+    assert discarded_sites > 0, "ownership discarded no nonzero writes"
+    assert mismatched_sites > 0, f"all {discarded_sites} affected sites matched the native gradient"
+
+
 def _assert_testnet_crop(records, tile_size, input_size, reference_support):
     """Derive the dependency envelope from the native network in input pixels."""
     # Each valid Conv3, Conv3, Pool2 block grows the receptive field by
@@ -138,6 +160,16 @@ def test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions(tm
     scnn.backward(image, output_gradient.detach())
 
     candidates = scnn.saliency_diagnostic_maps
+    # Count maps are optional CPU int32 buffers. Pin both stages before disable
+    # releases the engine's references. These counts precede overlap summation.
+    counts = scnn.saliency_diagnostic_write_count_maps
+    for name in ("raw", "grad_lost", "ownership"):
+        assert counts[name] is not None, f"missing {name} saliency write counts"
+        assert counts[name].dtype == torch.int32 and counts[name].device.type == "cpu"
+        assert counts[name].shape == image.shape
+    cropped_counts, owned_counts = counts["grad_lost"], counts["ownership"]
+    assert torch.equal(counts["raw"], cropped_counts)
+    del counts
     records = scnn.saliency_diagnostic_records
     final_origin = input_size - tile_size
     assert any(record["input_loc"] == {"y": final_origin, "x": final_origin} for record in records)
@@ -170,10 +202,8 @@ def test_testnet_raw_saliency_candidate_characterizes_later_stage_regressions(tm
     legacy_tolerance = atol + rtol * strip.abs()
     assert (legacy_error > legacy_tolerance).any()
 
-    # Ownership selection is a separate, later diagnostic: it removes support
-    # that was still present after the side-aware grad_lost crop. Avoid locking
-    # down its current count, which can vary with supported PyTorch versions.
-    cropped_support = cropped.ne(0)
-    owned_support = owned.ne(0)
-    additional_missing_support = reference_support & cropped_support & ~owned_support
-    assert additional_missing_support.any()
+    # A previous nonzero write can keep support intact even when another
+    # tile's contribution is lost. Count writes before the overlap sum.
+    _assert_ownership_loss(
+        reference, owned, cropped_counts, owned_counts, rtol=rtol, atol=atol
+    )
