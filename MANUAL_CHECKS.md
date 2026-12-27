@@ -61,7 +61,7 @@ Use the [integration report](planning/refactor/verification.md) to compare the h
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-Expect five passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The example file checks missing gradients, name mapping and a synthetic optimizer step. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
+Expect six passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The example file checks missing gradients, name mapping and a synthetic optimizer step. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
 
 For a larger check, use section 5 for artifacts, the strict site and three data examples. Sections 3 and 4 require owner hardware. Record model parity, documentation and timing separately.
 
@@ -454,7 +454,7 @@ Expect two passes without the optional attention backend. The two constructor ca
 python -m pytest -ra -v -m cpu_safe tests/test_gradient_comparison_examples.py
 ```
 
-Expect two passes and four deselections. These use stand-in parameters and synthetic gradients. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required.
+Expect three passes and four deselections. These use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
 
 For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
 
@@ -471,7 +471,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 499 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+At the T03 integration the default selected 43 cases by source count. Expect 500 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -709,6 +709,14 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_b
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
 
 ### Comparison examples and shifted saliency on CUDA
+
+After section 3 preflight, run the CNN command from the repository root in the installed CUDA environment. This checks the same 128-pixel tiles and 368-pixel axes that exposed the stale crop call.
+
+```bash
+python -m examples.tiling.compare_analytical_cnn --device cuda --tile-size 128 --image-height 368 --image-width 368 --strict --verbose
+```
+
+Expect two final summaries, one for the single convolution and one for the small CNN. Both must reach backward and pass strict output, input and named parameter gradient comparisons. For the single convolution expect a step of 126 and starts 0, 126 and 240 on each axis. A printed forward time alone leaves parity open. Use the [comparison guide](examples/tiling/README.md) for the ResNet and other architectures.
 
 Run the section 3 preflight first. Expect four passes for the comparison runner, including streamed outputs, masked input gradients and named weight gradients. Check the first masked rows for an unexpected contribution. No optional attention backend is needed.
 

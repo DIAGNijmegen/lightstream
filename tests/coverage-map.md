@@ -602,6 +602,8 @@ A P beside the source link identifies baseline parametrization. Each expected re
 
 ### tests/test_gradient_comparison_examples.py
 
+T41A adds `test_comparison_plan_edges_shift_and_reduced_output` for asymmetric edge crops, shifted overlap, reduced heads and the verbose origin list. B266 exercises the normal report on the recorded replay grid. The four CUDA cases retain their numerical assertions.
+
 | ID | Baseline definition | Expected result or retirement reason | Disposition | Group | Current pytest node |
 | --- | --- | --- | --- | --- | --- |
 | B263 | [`test_runner_tensor_and_masked_multioutput`](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c73ecd3e6fd5712e18be5df584d9a395043/tests/test_gradient_comparison_examples.py#L43) P | Run tensor and masked multi-output comparisons. | Retained | CUDA | `tests/test_gradient_comparison_examples.py::test_runner_tensor_and_masked_multioutput` |
