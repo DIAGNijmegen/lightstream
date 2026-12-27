@@ -6,17 +6,17 @@ import pytest
 import torch
 
 from lightstream.core.scnn.utils import Box, Sides
+from lightstream.core.outputs import _flatten_output_structure
 from lightstream.core.layers import StreamingConv2d
 
 @pytest.mark.cpu_safe
 def test_flatten_output_paths_preserve_nested_order_and_names():
-    scnn = _metadata_only_scnn(nn.Identity())
     output = {
         "p_fused": torch.zeros(1),
         "loss_components": ((torch.ones(1), torch.ones(2)),),
     }
 
-    flat, _, paths = scnn._flatten_output_structure(output, include_paths=True)
+    flat, _, paths = _flatten_output_structure(output, include_paths=True)
 
     assert paths == ["loss_components[0][0]", "loss_components[0][1]", "p_fused"]
     assert [tensor.numel() for tensor in flat] == [1, 2, 1]

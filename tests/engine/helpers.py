@@ -1,5 +1,5 @@
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.state import ForwardState
 from lightstream.core.constructor import StreamingConstructor
 import torch.nn as nn
 from lightstream.core.scnn.scnn import StreamingCNN
@@ -8,7 +8,7 @@ from lightstream.core.reducers import SumReducer, MeanReducer
 def _metadata_only_scnn(module):
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)
     scnn.stream_module = module
     scnn.geometry.module_stats = {}

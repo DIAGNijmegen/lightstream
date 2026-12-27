@@ -1,12 +1,42 @@
-"""Measure receptive support and derive aligned input tile positions.
+"""Temporary geometry probes for direct construction and legacy cache generation."""
 
-A constant NCHW probe exposes unreliable borders in feature and gradient
-tiles. Measured local strides and lost borders then constrain the step
-between neighboring tile origins in full input pixels.
-"""
+import copy
+from dataclasses import dataclass
+import logging
+import math
+from types import MappingProxyType
+from typing import Callable
 
-from . import planning
-from ._shared import (B_DIM, C_DIM, H_DIM, Lost, MappingProxyType, NeighborhoodAttention2D, StreamingConv2d, StreamingMerge, StreamingUpsample2d, W_DIM, _is_spatial_preserving_pointwise_module, _triple, logger, math, np, torch)
+import numpy as np
+import torch
+
+from lightstream.core.reducers import AdditiveReducer
+from lightstream.core.outputs import _flatten_output_structure
+from lightstream.core.geometry import Lost, B_DIM, C_DIM, H_DIM, W_DIM
+from lightstream.core.layers.layer_norm import ChannelLayerNorm, StreamingChannelLayerNorm
+from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
+from lightstream.core.layers.statisticsprobe import StatisticsProbe
+from lightstream.core.layers.merge import StreamingMerge
+from lightstream.core.layers.neighborhood_attention import NeighborhoodAttention2D
+from lightstream.core.geometry import _ntuple
+
+logger = logging.getLogger(__name__)
+_triple = _ntuple(3)
+
+
+def _is_spatial_preserving_pointwise_module(module):
+    """Return True for pointwise channel modules that preserve spatial support."""
+    return isinstance(
+        module,
+        (
+            ChannelLayerNorm,
+            StreamingChannelLayerNorm,
+            LayerScale,
+            StreamingLayerScale,
+            StatisticsProbe,
+            StreamingMerge,
+        ),
+    )
 
 
 def _grid_changing_transforms(transforms):
@@ -24,15 +54,26 @@ def _grid_changing_transforms(transforms):
     return changing
 
 
-class TileGeometryMeasurementMixin:
-    """Provide the engine's setup probe and image-independent tiling geometry.
+@dataclass
+class GeometryProbe:
+    """Collect tile-sized observations while configuration owns the model snapshot.
 
-    Notes
-    -----
-    Temporary statistics hooks record layer geometry during the forward and
-    backward probes. Tiling helpers use those saved measurements after model
-    restoration and streaming-layer installation.
+    Temporary graph tables and removable handles belong to the enclosing
+    preparation transaction. No image traversal uses a measurement hook.
     """
+
+    stream_module: torch.nn.Module
+    geometry: object
+    tile_shape: tuple
+    dtype: torch.dtype
+    device: torch.device
+    eps: float
+    _saved_tensors: dict
+    _stats_per_grad_fn: dict
+    _print_verbose: Callable
+    _hooks: list
+
+
     def _add_hooks_for_statistics(self):
         """Attach the temporary forward and backward measurement hooks.
 
@@ -47,31 +88,41 @@ class TileGeometryMeasurementMixin:
             backward_hook=self._backward_gather_statistics_hook,
         )
 
-    def _compute_internal_safe_input_step(self):
-        """Return the backward-safe step in input pixels."""
-        return planning.compute_internal_safe_input_step(
-            self.tile_shape, self.geometry, self.stream_module.modules()
-        )
-
-    def _module_alignment_stats(self, module):
-        """Return upstream and local spatial stride vectors."""
-        return planning.module_alignment_stats(self.geometry, module)
-
-    def _compute_internal_alignment(self):
-        """Return the internal sampling lattice in input pixels."""
-        return planning.compute_internal_alignment(
-            self.stream_module.modules(), self._module_alignment_stats
-        )
-
-    def _compute_multi_output_input_step(
-        self, valid_output_heights, valid_output_widths, include_grad_safe=True
+    def _add_hooks(
+        self,
+        forward_hook,
+        backward_hook,
+        forward_modules=(
+            torch.nn.Conv2d,
+            torch.nn.MaxPool2d,
+            torch.nn.AvgPool2d,
+            torch.nn.Upsample,
+            NeighborhoodAttention2D,
+        ),
+        back_modules=(torch.nn.Conv2d, torch.nn.MaxPool2d, torch.nn.Upsample, NeighborhoodAttention2D),
     ):
-        """Return the joint head step in input pixels."""
-        return planning.compute_multi_output_input_step(
-            self.geometry, valid_output_heights, valid_output_widths,
-            self._compute_internal_safe_input_step, self._compute_internal_alignment,
-            include_grad_safe,
-        )
+        """Register measurement forward and backward hooks on supported spatial layers.
+
+        Parameters
+        ----------
+        forward_hook : callable
+            Callback registered for forward outputs.
+        backward_hook : callable
+            Callback registered for backward gradients.
+        forward_modules : tuple of type
+            Module types eligible for forward hooks.
+        back_modules : tuple of type
+            Module types eligible for backward hooks.
+        """
+        for mod in self.stream_module.modules():
+            register_forward = isinstance(mod, forward_modules) or _is_spatial_preserving_pointwise_module(mod)
+            register_backward = back_modules and (isinstance(mod, back_modules) or _is_spatial_preserving_pointwise_module(mod))
+            if register_forward:
+                forw_handle = mod.register_forward_hook(forward_hook)
+                self._hooks.append(forw_handle)
+                if register_backward:
+                    back_handle = mod.register_full_backward_hook(backward_hook)
+                    self._hooks.append(back_handle)
 
     def _non_max_border_amount(self, tensor):
         # Sum over the channels, useful for networks that treat certain channels
@@ -102,175 +153,6 @@ class TileGeometryMeasurementMixin:
         )
         return Lost(int(top), int(left), int(bottom), int(right))
 
-    def _compute_valid_output_sizes(self):
-        """Return valid tile extents in each output head's pixels."""
-        return planning.compute_valid_output_sizes(self.geometry)
-
-    def _compute_full_output_sizes(self, image):
-        """Return full image extents in each output head's pixels."""
-        return planning.compute_full_output_sizes(self.geometry, self.tile_shape, image)
-
-    def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
-        """Return the aligned tile step in input pixels."""
-        return planning.compute_valid_input_step(
-            self.geometry, valid_output_heights, valid_output_widths,
-            self._compute_multi_output_input_step,
-            self._compute_internal_safe_input_step, self._compute_internal_alignment,
-        )
-
-    def _compute_tile_grid(
-        self,
-        image_height,
-        image_width,
-        tile_height,
-        tile_width,
-        valid_input_height,
-        valid_input_width,
-    ):
-        """Count the grid rows and columns required to cover the image.
-
-        Parameters
-        ----------
-        image_height, image_width : int
-            Full image dimensions in input pixels.
-        tile_height, tile_width : int
-            Untrimmed tile extent in input pixels.
-        valid_input_height, valid_input_width : int
-            Step between adjacent tile starts in input pixels.
-
-        Returns
-        -------
-        tuple of int
-            Row count and column count.
-        """
-        from lightstream.core.geometry import tile_grid
-        return tile_grid(image_height, image_width, tile_height, tile_width,
-                         valid_input_height, valid_input_width)
-    def _iter_input_tiles(
-        self,
-        image,
-        n_rows,
-        n_cols,
-        valid_input_height,
-        valid_input_width,
-        tile_height,
-        tile_width,
-    ):
-        """Traverse an aligned grid of input tiles in plan order.
-
-        Parameters
-        ----------
-        image : torch.Tensor
-            Full NCHW image.
-        n_rows, n_cols : int
-            Tile grid dimensions.
-        valid_input_height, valid_input_width : int
-            Interior tile step in input pixels.
-        tile_height, tile_width : int
-            Tile extent in input pixels.
-
-        Yields
-        ------
-        int, int, Sides
-            Input tile origin (y, x) in full input pixels and flags for the
-            image boundaries touched by the tile.
-        """
-        from .image_tile_plan import ImageTilePlan
-        yield from ImageTilePlan(
-            image_height=int(image.shape[H_DIM]), image_width=int(image.shape[W_DIM]),
-            tile_height=tile_height, tile_width=tile_width,
-            valid_input_height=valid_input_height, valid_input_width=valid_input_width,
-            n_rows=n_rows, n_cols=n_cols, alignment=self._compute_internal_alignment(),
-        )
-    def _log_and_validate_tile_start(self, input_y, input_x, sides, internal_alignment):
-        """Log one tile origin and check its interior sampling phase.
-
-        Parameters
-        ----------
-        input_y, input_x : int
-            Tile origin in full input pixels.
-        sides : Sides
-            Image boundaries touched by the tile; bottom/right starts may snap.
-        internal_alignment : tuple of int
-            Height and width lattice multiples.
-
-        Raises
-        ------
-        AssertionError
-            If a start on a non-snapped axis lies off the required lattice.
-        """
-        align_h, align_w = internal_alignment
-        logger.debug(
-            "Forward tile start: y=%s, x=%s, sides=%s, internal_alignment=(%s, %s)",
-            input_y,
-            input_x,
-            sides,
-            align_h,
-            align_w,
-        )
-        if not sides.bottom:
-            assert input_y % align_h == 0, (
-                f"Non-bottom-edge tile y-start {input_y} is not a multiple of " f"internal alignment {align_h}"
-            )
-        if not sides.right:
-            assert input_x % align_w == 0, (
-                f"Non-right-edge tile x-start {input_x} is not a multiple of " f"internal alignment {align_w}"
-            )
-    def _tile_start_list(self, tile_iter):
-        """Materialize the ordered origins for tile traversal diagnostics.
-
-        Parameters
-        ----------
-        tile_iter : iterable
-            Entries of the form (input_y, input_x, sides).
-
-        Returns
-        -------
-        list of tuple of int
-            Ordered (y, x) starts in full input pixels.
-        """
-        return [(int(input_y), int(input_x)) for input_y, input_x, _ in tile_iter]
-    def _log_forward_tile_starts(self):
-        """Log the forward run's recorded input tile origins.
-
-        Notes
-        -----
-        Reads the active run's tile list and emits a DEBUG message.
-        """
-        logger.debug("forward tile starts: %s", self._tile_start_list(self._forward_state.tiles))
-    def _log_backward_tile_starts(self, tile_iter):
-        """Log the input tile origins selected for backward replay.
-
-        Parameters
-        ----------
-        tile_iter : iterable
-            Planned replay entries (input_y, input_x, sides).
-        """
-        logger.debug("backward tile starts: %s", self._tile_start_list(tile_iter))
-    def _validate_backward_tile_iter_matches_forward(self, tile_iter):
-        """Check that backward replays the original forward tile starts.
-
-        Parameters
-        ----------
-        tile_iter : iterable
-            Replay entries with origins in input pixels.
-
-        Raises
-        ------
-        AssertionError
-            In debug Python execution, if recorded forward starts exist and
-            differ in order or position from the replay starts.
-        """
-        if not __debug__ or not self._forward_state.tiles:
-            return
-
-        forward_starts = self._tile_start_list(self._forward_state.tiles)
-        backward_starts = self._tile_start_list(tile_iter)
-        assert backward_starts == forward_starts, (
-            "Backward tile starts differ from forward tile starts: "
-            f"forward={forward_starts}, backward={backward_starts}"
-        )
-
     def _gather_backward_statistics(self, tile):
         # Forward pass with grads enabled
         """Probe gradients to measure output strides and input support.
@@ -289,7 +171,7 @@ class TileGeometryMeasurementMixin:
         """
         torch.set_grad_enabled(True)
         output = self.stream_module(tile)
-        output_tensors, output_spec, output_paths = self._flatten_output_structure(
+        output_tensors, output_spec, output_paths = _flatten_output_structure(
             output, include_paths=True
         )
         self.geometry.output_spec = output_spec
@@ -364,7 +246,7 @@ class TileGeometryMeasurementMixin:
         """
         torch.set_grad_enabled(False)
         output = self.stream_module(tile)
-        output_tensors, output_spec, _ = self._flatten_output_structure(output, include_paths=True)
+        output_tensors, output_spec, _ = _flatten_output_structure(output, include_paths=True)
         self.geometry.output_spec = output_spec
         self.geometry.tile_output_lost_all = [self._non_max_border_amount(out) for out in output_tensors]
         self.geometry.tile_output_lost = self.geometry.tile_output_lost_all[0]
@@ -944,3 +826,90 @@ class TileGeometryMeasurementMixin:
             return prev_stats
         return prev_stats
 
+    def _set_reducer_passthrough(self, enabled: bool):
+        """Toggle reducer passthrough while measuring spatial support.
+
+        Parameters
+        ----------
+        enabled : bool
+            Whether to enable the temporary mode.
+        """
+        for mod in self.stream_module.modules():
+            if isinstance(mod, AdditiveReducer):
+                mod._streaming_passthrough = enabled
+
+    def _set_streaming_merge_statistics_mode(self, enabled: bool):
+        """Toggle the measurement mode of every streaming merge.
+
+        Parameters
+        ----------
+        enabled : bool
+            Whether to enable the temporary mode.
+        """
+        for mod in self.stream_module.modules():
+            if isinstance(mod, StreamingMerge):
+                mod._streaming_statistics_mode = enabled
+
+    def _set_channel_layer_norm_statistics_passthrough(self, enabled: bool):
+        """Toggle channel normalization passthrough during measurement.
+
+        Parameters
+        ----------
+        enabled : bool
+            Whether to enable the temporary mode.
+        """
+        for mod in self.stream_module.modules():
+            if isinstance(mod, ChannelLayerNorm):
+                mod._streaming_statistics_passthrough = enabled
+
+    def _reset_parameters_to_constant(self):
+        """Set temporary convolution and batch-normalization values for stable support measurement.
+        """
+        for mod in self.stream_module.modules():
+            if isinstance(mod, (torch.nn.Conv2d)):
+                # to counter floating precision errors, we assign 1 to the weights and
+                # normalize the output after the conv.
+                kernel_h, kernel_w = mod.kernel_size
+                fan_in = (mod.in_channels / mod.groups) * kernel_h * kernel_w
+                fan_out = (mod.out_channels / mod.groups) * kernel_h * kernel_w
+                scale = 1.0 / max(fan_in, fan_out)
+                # Keep positive support geometry while preventing fan-in/fan-out
+                # amplification during tile-statistics generation.
+                torch.nn.init.constant_(mod.weight, scale)
+                if mod.bias is not None:
+                    torch.nn.init.constant_(mod.bias, 0)
+
+        # Only BatchNorm has running statistics that can be frozen into a
+        # deterministic affine-like transform while gathering tile statistics.
+        # ChannelLayerNorm/LayerNorm computes per-sample channel statistics from
+        # the current tensor, and its default affine parameters are already
+        # weight=1 and bias=0; changing those parameters does not prevent
+        # constant setup tensors from producing zero LayerNorm input gradients.
+        for m in self.stream_module.modules():
+            if isinstance(m, torch.nn.BatchNorm2d):
+                if m.weight is not None:
+                    m.weight.data.fill_(1)
+                if m.bias is not None:
+                    m.bias.data.zero_()
+                if m.running_mean is not None:
+                    m.running_mean.data.zero_()
+                if m.running_var is not None:
+                    m.running_var.data.fill_(1)
+                m.eval()
+
+    def _save_parameters(self):
+        """Deep-copy model parameters and buffers before temporary measurement changes.
+        """
+        state_dict = self.stream_module.state_dict()
+        state_dict = copy.deepcopy(state_dict)
+        return state_dict
+
+    def _restore_parameters(self, state_dict):
+        """Load the saved parameter and buffer values into the current model.
+
+        Parameters
+        ----------
+        state_dict : dict
+            Saved parameter and buffer values.
+        """
+        self.stream_module.load_state_dict(state_dict)

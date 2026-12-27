@@ -2,7 +2,7 @@ from lightstream.core.scnn.utils import Box, Lost, Sides
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.layers import StreamingConv2d
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.state import ForwardState
 import copy
 import torch.nn as nn
 import pytest
@@ -117,7 +117,7 @@ def test_saliency_hook_adds_overlapping_input_gradient_contributions():
     """The hook-level fixture specifically covers additive overlap arithmetic."""
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 4, 7, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -151,7 +151,7 @@ def test_saliency_hook_adds_overlapping_input_gradient_contributions():
 def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 4, 5, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -177,7 +177,7 @@ def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
 def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.saliency_map = torch.zeros(1, 3, 12, 13, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
@@ -204,7 +204,7 @@ def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
 def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.diagnose_saliency_assembly = True
     scnn.saliency_map = torch.zeros(1, 3, 6, 6)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)

@@ -1,15 +1,11 @@
-"""Configure and run a tiled streaming model.
+"""Compose a streaming engine for a tiled model.
 
-Start at streaming_engine for the public entry point. Follow
-model_configuration and layer_conversion for measurement setup, layer
-replacement, and rollback. Read model_tile_geometry, tile_geometry_measurement,
-and tile_cache for the measured model contract and its cache.
-
-Read image_tile_plan for input-space traversal and tiled_forward_state for
-per-image state. tiled_forward and tiled_backward execute the paired
-traversals. model_outputs and output_helpers handle structured heads,
-mask domains, and stitching, while input_saliency accumulates optional
-input gradients during replay.
+StreamingEngine owns setup, public cache access, and the lifetime of an image.
+Preparation installs analytical bindings. Planning binds the actual image,
+and state and lifecycle keep the traversal and callbacks alive across replay.
+Tiled forward and backward share output assembly and optional input saliency.
+Measured geometry, layer conversion, and tile cache helpers support direct
+construction and legacy cache readers during the setup transition.
 """
 
 __all__ = ["StreamingEngine"]

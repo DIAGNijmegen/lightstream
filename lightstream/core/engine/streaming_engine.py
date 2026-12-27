@@ -2,26 +2,34 @@
 """
 
 from copy import deepcopy
+import math
+from types import MappingProxyType
 
 import torch
 
-from lightstream.core.geometry import Box
+from lightstream.core.geometry import Box, H_DIM, W_DIM
 from lightstream.core.outputs import _flatten_output_structure
 
-from ._shared import BackwardContext, _is_backward_streaming_module
-from .model_configuration import ModelConfigurationMixin
-from .tile_geometry_measurement import TileGeometryMeasurementMixin
-from .model_outputs import ModelOutputsMixin
-from .tiled_forward import TiledForwardMixin, bind_lifecycle, bind_reducers, clear_tile_references
-from .state import ForwardState, tensor_version, validate_image_shape
-from .tiled_backward import TiledBackwardMixin, map_gradients, reset_replay_layer
-from .input_saliency import InputSaliencyMixin
-from .saliency import initialize_input_saliency
-from . import tile_cache
+from . import planning, tile_cache
+from .assembly import OutputAssembly
+from .layer_conversion import convert_modules_for_streaming, reset_converted_modules
+from .lifecycle import _is_backward_streaming_module, bind_lifecycle
 from .model_tile_geometry import ModelTileGeometry
+from .saliency import (
+    backward_saliency_hook,
+    capture_input_gradient,
+    initialize_input_saliency,
+    register_input_saliency_hook,
+)
+from .state import ForwardState, tensor_version, validate_image_shape
+from .tile_geometry_measurement import GeometryProbe
+from .tiled_backward import (
+    ReplayHeads, ReplayInputs, _single_head_traversal, map_gradients, replay_heads, reset_replay_layer,
+)
+from .tiled_forward import assemble_outputs, bind_reducers, clear_tile_references
 
 
-class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, ModelOutputsMixin, TiledForwardMixin, TiledBackwardMixin, InputSaliencyMixin, torch.nn.Module):
+class StreamingEngine(torch.nn.Module):
     """Run a prepared model over an NCHW image in spatial tiles.
 
     Notes
@@ -134,7 +142,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         StreamingEngine
             Installed engine. Call restore_analytical if publication fails.
         """
-        from .analytical_setup import configure_analytical
+        from .preparation import configure_analytical
 
         # Both routes call nn.Module.__init__ in _initialize_runtime. The
         # measured constructor also owns cache loading and probe selection.
@@ -225,7 +233,15 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
     def enable(self):
         """Rebind callbacks after switching to specialized layers."""
         self._forward_state.check_available()
-        super().enable()
+        if self.analytical_plan is not None:
+            from .preparation import install_analytical
+
+            install_analytical(self)
+        else:
+            self._remove_hooks()
+            self._streaming_reducers = []
+            self.stream_module = convert_modules_for_streaming(self.stream_module, self.geometry, self._streaming_reducers)
+            self._register_input_saliency_hook()
         try:
             self._bind_lifecycle()
         except BaseException:
@@ -235,7 +251,12 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
     def disable(self):
         """Require pending replay to finish before changing registrations."""
         self._forward_state.check_available()
-        super().disable()
+        if self.analytical_plan is not None:
+            self.restore_analytical()
+            return
+        self._remove_hooks()
+        self.saliency_input_module = None
+        self.stream_module = reset_converted_modules(self.stream_module, self.geometry)
         self._bindings = None
         self._location_layers = ()
         self._replay_layers = ()
@@ -246,7 +267,27 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         self._bindings = None
         self._location_layers = ()
         self._replay_layers = ()
-        return super().restore_analytical()
+        transaction = self._analytical_installation
+        if transaction is None:
+            return self.stream_module
+        try:
+            self._remove_hooks()
+            for module, mode in self._saliency_hook_modes.items():
+                if not module._backward_hooks:
+                    module._is_full_backward_hook = mode
+            self._saliency_hook_modes.clear()
+            self.saliency_input_module = None
+        finally:
+            try:
+                transaction.restore()
+            finally:
+                self.stream_module = transaction.original
+                self._analytical_installation = None
+                self.analytical_outputs = ()
+                self._streaming_reducers = []
+                self._forward_state.reducer_head_map.clear()
+                self._forward_state.reducer_input_indices.clear()
+        return self.stream_module
 
     def get_tile_cache(self):
         """Return the cache belonging to the preparation route in use.
@@ -304,38 +345,96 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         # The legacy cache delegate calls enable(), which binds the new layers.
         return tile_cache.load_tile_cache(self, state)
 
-    def _compute_full_output_sizes(self, image):
-        """Evaluate live size rules once per call in internal payload order."""
-        if self.analytical_plan is None:
-            return super()._compute_full_output_sizes(image)
-        sizes = self.analytical_plan.output_sizes(tuple(image.shape[-2:]))
-        heights, widths = zip(*sizes)
-        return list(heights), list(widths)
+    @property
+    def output_strides(self):
+        """Return immutable spatial strides in flattened statistics-output order.
 
-    def _compute_internal_alignment(self):
-        """Return the common tile-origin period in input pixels."""
-        if self.analytical_plan is None:
-            return super()._compute_internal_alignment()
-        return self.analytical_plan.geometry.required_input_alignment
+        Returns
+        -------
+        tuple of tuple of int
+            Ordered (height, width) stride pairs in input pixels.
+        """
+        return tuple(tuple(int(value) for value in stride[-2:]) for stride in self.geometry.output_stride_per_output)
 
-    def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
-        """Use the step already aligned across all analytical payloads."""
-        if self.analytical_plan is None:
-            return super()._compute_valid_input_step(valid_output_heights, valid_output_widths)
-        return self.analytical_plan.geometry.safe_step
+    @property
+    def required_input_alignment(self):
+        """Return the spatial lattice required by internal downsampling layers.
 
-    def _resolve_reducer_head_map(self, flat_outputs):
-        """Bind ordered payload slots on each new traversal, including duplicates."""
-        if self.analytical_plan is None:
-            return super()._resolve_reducer_head_map(flat_outputs)
+        Returns
+        -------
+        tuple of int
+            Required height and width multiples in input pixels.
+        """
+        return self.geometry.required_input_alignment
+
+    @property
+    def output_metadata(self):
+        """Return immutable diagnostics for the flattened statistics outputs.
+
+        Returns
+        -------
+        tuple of mapping
+            One entry per statistics output, with its path, spatial stride, and
+            measured tile shape.
+        """
+        return self.geometry.output_metadata
+
+    @property
+    def named_output_strides(self):
+        """Associate stable output paths with their spatial strides.
+
+        Returns
+        -------
+        mapping
+            Immutable mapping from paths to (height, width) stride pairs.
+        """
+        return MappingProxyType(
+            {metadata["path"]: metadata["stride"] for metadata in self.geometry.output_metadata}
+        )
+
+
+    def validate_input_alignment(self, image):
+        """Raise early when an input is not on the required internal lattice."""
+        height, width = int(image.shape[H_DIM]), int(image.shape[W_DIM])
+        align_h, align_w = self.required_input_alignment
+        next_height = math.ceil(height / align_h) * align_h
+        next_width = math.ceil(width / align_w) * align_w
+        if (height, width) != (next_height, next_width):
+            raise ValueError(
+                "Input spatial shape is not aligned: "
+                f"received=({height}, {width}), required_alignment=({align_h}, {align_w}), "
+                f"next_valid_padded_shape=({next_height}, {next_width})"
+            )
+
+    def release_slide_state(self):
+        """End a pending image explicitly when the caller discards replay."""
         state = self._forward_state
-        if state.reducer_head_map or not self._streaming_reducers:
-            return
-        groups = self.analytical_trace.head_groups
-        for group, (_, adapter, _, _) in zip(groups, self.analytical_outputs):
-            if adapter is not None:
-                state.reducer_head_map[group[0]] = adapter
-                state.reducer_input_indices[group[0]] = group
+        if state.phase not in ("idle", "pending"):
+            raise RuntimeError("Cannot release an active forward or cleanup")
+        self._close_forward_state()
+
+    def _close_forward_state(self, error=None):
+        """Close the current owner once, preserving any earlier traversal error."""
+        try:
+            self._forward_state.close(error)
+        finally:
+            self._forward_state = ForwardState()
+            self._saved_tensors = {}
+
+    def _assembly(self):
+        """Supply geometry and a single live image to both passes."""
+        groups = ()
+        if getattr(self, "analytical_plan", None) is not None:
+            groups = self.analytical_trace.head_groups
+            groups = tuple(
+                (group, adapter)
+                for group, (_, adapter, _, _) in zip(groups, self.analytical_outputs)
+            )
+        return OutputAssembly(
+            state=self._forward_state, geometry=self.geometry,
+            device=getattr(self, "device", None), dtype=getattr(self, "dtype", None),
+            reducers=getattr(self, "_streaming_reducers", ()), groups=groups,
+        )
 
     def _evaluation_state(self):
         """Record evaluation modes and registered tensor identities and versions."""
@@ -426,7 +525,11 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             plan, state.output_heights, state.output_widths = self._plan_image(image)
             state.open_image(self._bindings, plan)
             bind_reducers(state, self._streaming_reducers)
-            output = self._assemble_image(state)
+            with state.bindings.pass_(state.plan, "forward"):
+                output = assemble_outputs(
+                    self._assembly(), state, self._evaluate_tile,
+                    debug_replay=self.debug_reducer_replay,
+                )
             # Retain exact public extents, including reducers whose output
             # channels may differ from their first input. Store only shapes.
             leaves, _ = _flatten_output_structure(output)
@@ -485,7 +588,7 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             if state.plan is None:
                 initialize_input_saliency(self, image)
             context = self._prepare_replay(state, image, grad, mask)
-            self._log_backward_tile_starts(state.tiles)
+            planning._log_backward_tile_starts(state.tiles)
             with state.bindings.pass_(state.plan, "backward"), torch.enable_grad():
                 for reducer, payload in state.reducer_states.items():
                     reducer.bind_run_state(payload)
@@ -506,8 +609,9 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
         # releasing reducer payloads, even if a sibling's reset also fails.
         for layer in self._replay_layers:
             state.cleanup.callback(reset_replay_layer, layer)
-        self._validate_reducer_lifecycle_for_backward()
-        indices = self._public_output_indices()
+        assembly = self._assembly()
+        assembly._validate_reducer_lifecycle_for_backward()
+        indices = assembly._public_output_indices()
         if state.plan is None:
             state.output_heights, state.output_widths = self._compute_full_output_sizes(image)
             shapes = {
@@ -541,8 +645,10 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
             # Standalone spatial replay historically aligns a single head on
             # the output grid, while multiple heads share the forward step.
             if len(internal_grad_tensors) == 1:
-                plan, tiles = self._single_head_traversal(
-                    image, internal_grad_tensors, *self.tile_shape[-2:]
+                plan, tiles = _single_head_traversal(
+                    self.geometry, self._compute_internal_alignment(),
+                    image, internal_grad_tensors, *self.tile_shape[-2:],
+                    debug=self.debug_backward_tile_alignment,
                 )
                 state.tiles = tiles
             else:
@@ -554,14 +660,10 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
 
         # Each head owns each query once. Autograd still sums contributions
         # through all overlapping input halos, including both residual paths.
-        self._backward_head_seen_indices = [Box(0, 0, 0, 0, None) for _ in internal_grad_tensors]
-        return BackwardContext(
+        return ReplayInputs(
             image=image,
             grad_tensors=internal_grad_tensors,
-            tile_height=state.plan.tile_height,
-            tile_width=state.plan.tile_width,
-            output_heights=state.output_heights,
-            output_widths=state.output_widths,
+            heads=ReplayHeads(assembly, self.tile_shape),
         )
 
     def _replay_tiles(self, state, context):
@@ -573,3 +675,354 @@ class StreamingEngine(ModelConfigurationMixin, TileGeometryMeasurementMixin, Mod
                     self._run_backward_tile(context, y, x, sides)
                 finally:
                     clear_tile_references(self._streaming_reducers)
+
+    def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
+        """Replay one input tile and accumulate gradients for its output heads.
+
+        Parameters
+        ----------
+        backward_ctx : ReplayInputs
+            Replay context for the current backward tile.
+        input_y : int
+            Vertical tile origin in input-image pixels.
+        input_x : int
+            Horizontal tile origin in input-image pixels.
+        sides : Sides
+            Flags identifying tile edges that touch the image boundary.
+        """
+        input_loc = Box(input_y, backward_ctx.heads.tile_shape[-2], input_x, backward_ctx.heads.tile_shape[-1], sides)
+        tile = backward_ctx.image[
+            :,
+            :,
+            input_y : input_y + backward_ctx.heads.tile_shape[-2],
+            input_x : input_x + backward_ctx.heads.tile_shape[-1],
+        ]
+
+        self._saved_tensors = {}
+
+        if not self.copy_to_gpu:
+            tile = tile.to(self.device, non_blocking=True)
+
+        for layer in self._location_layers:
+            layer.input_loc = input_loc
+
+        if self.should_normalize:
+            tile = self._normalize_on_gpu(tile)
+
+        capture = getattr(self, "_input_saliency", None)
+        with capture_input_gradient(capture, tile, input_loc, self.saliency_input_module) as tile:
+            use_cuda_autocast = (
+                self.device.type == "cuda"
+                and torch.cuda.is_available()
+                and self.dtype in (torch.float16, torch.bfloat16)
+            )
+            if use_cuda_autocast:
+                with torch.autocast(device_type="cuda", dtype=self.dtype):
+                    tile_output = self.stream_module(tile)
+            else:
+                tile_output = self.stream_module(tile)
+            replay_heads(tile_output, backward_ctx, input_y, input_x, sides)
+
+    def _plan_image(self, image):
+        """Compute the bound head sizes and aligned traversal in input pixels."""
+        return planning.bind_image(
+            image, self.tile_shape, self._compute_full_output_sizes(image),
+            self._compute_valid_input_step(*self._compute_valid_output_sizes()),
+            self._compute_internal_alignment(),
+        )
+
+    def _evaluate_tile(self, context):
+        """Transfer and normalize one NCHW view, then flatten the raw payloads."""
+        box = context.input_box
+        tile = self._forward_state.image[:, :, box.y:box.y + box.height, box.x:box.x + box.width]
+        if not self.copy_to_gpu:
+            tile = tile.to(self.device, non_blocking=True)
+        if self.should_normalize:
+            tile = self._normalize_on_gpu(tile)
+        # LayerNorm and LayerScale still consume the legacy location field.
+        for layer in self._location_layers:
+            layer.input_loc = box
+        outputs, _ = _flatten_output_structure(self.stream_module(tile))
+        return outputs
+
+    def _compute_full_output_sizes(self, image):
+        """Evaluate live size rules once per call in internal payload order."""
+        if self.analytical_plan is None:
+            return planning.compute_full_output_sizes(self.geometry, self.tile_shape, image)
+        sizes = self.analytical_plan.output_sizes(tuple(image.shape[-2:]))
+        heights, widths = zip(*sizes)
+        return list(heights), list(widths)
+
+    def _compute_internal_alignment(self):
+        """Return the common tile-origin period in input pixels."""
+        if self.analytical_plan is None:
+            return planning.compute_internal_alignment(
+                self.stream_module.modules(), self._module_alignment_stats
+            )
+        return self.analytical_plan.geometry.required_input_alignment
+
+    def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
+        """Use the step already aligned across all analytical payloads."""
+        if self.analytical_plan is None:
+            return planning.compute_valid_input_step(
+                self.geometry, valid_output_heights, valid_output_widths,
+                self._compute_multi_output_input_step,
+                self._compute_internal_safe_input_step, self._compute_internal_alignment,
+            )
+        return self.analytical_plan.geometry.safe_step
+
+    def _compute_internal_safe_input_step(self):
+        """Return the backward-safe step in input pixels."""
+        return planning.compute_internal_safe_input_step(
+            self.tile_shape, self.geometry, self.stream_module.modules()
+        )
+
+    def _module_alignment_stats(self, module):
+        """Return upstream and local spatial stride vectors."""
+        return planning.module_alignment_stats(self.geometry, module)
+
+    def _compute_multi_output_input_step(
+        self, valid_output_heights, valid_output_widths, include_grad_safe=True
+    ):
+        """Return the joint head step in input pixels."""
+        return planning.compute_multi_output_input_step(
+            self.geometry, valid_output_heights, valid_output_widths,
+            self._compute_internal_safe_input_step, self._compute_internal_alignment,
+            include_grad_safe,
+        )
+
+    def _compute_valid_output_sizes(self):
+        """Return valid tile extents in each output head's pixels."""
+        return planning.compute_valid_output_sizes(self.geometry)
+
+    def _register_input_saliency_hook(self):
+        """Install the observer belonging to the current streaming model."""
+        register_input_saliency_hook(self)
+
+    def _backward_saliency_hook(self, module, grad_in, grad_out, is_bias=False, change_grad=True):
+        """Preserve direct assembly callers and their positional hook signature."""
+        return backward_saliency_hook(self, module, grad_in, grad_out, is_bias, change_grad)
+
+    # Direct construction retains the historical calibration transaction
+    # until probe removal. Prepared engines enter through from_analytical.
+    def _geometry_probe(self):
+        """Share the measurement transaction's temporary tables with its observers."""
+        return GeometryProbe(
+            stream_module=getattr(self, "stream_module", None),
+            geometry=self.geometry, tile_shape=getattr(self, "tile_shape", None),
+            dtype=getattr(self, "dtype", None), device=getattr(self, "device", None),
+            eps=getattr(self, "eps", 1e-5),
+            _saved_tensors=getattr(self, "_saved_tensors", {}), _stats_per_grad_fn=getattr(self, "_stats_per_grad_fn", {}),
+            _print_verbose=self._print_verbose, _hooks=getattr(self, "_hooks", []),
+        )
+
+    def _forward_gather_statistics_hook(self, module, inpt, output):
+        return self._geometry_probe()._forward_gather_statistics_hook(module, inpt, output)
+
+    def _backward_gather_statistics_hook(self, module, grad_in, grad_out):
+        return self._geometry_probe()._backward_gather_statistics_hook(module, grad_in, grad_out)
+
+    def _print_verbose(self, *args: object, **kwargs: object) -> None:
+        """Print the supplied arguments only when verbose setup reporting is enabled.
+        """
+        if self.verbose:
+            print(*args, **kwargs)
+
+    def _configure(self):
+        """Measure the model and install streaming layers, rolling back if any stage fails.
+        """
+        (original_root, state_dict, original_modules, original_registrations,
+         original_gradients) = self._snapshot_configuration()
+        (
+            old_deterministic_flag,
+            old_benchmark_flag,
+        ) = self._set_cudnn_flags_to_determistic()
+        previous_grad_enabled = torch.is_grad_enabled()
+        original_device = self.device
+        try:
+            self._measure_geometry()
+            self._restore_measured_model(state_dict, original_modules, original_device)
+            self._capture_public_output_spec()
+            self._streaming_reducers = []
+            self.stream_module = convert_modules_for_streaming(
+                self.stream_module, self.geometry, self._streaming_reducers
+            )
+            self.geometry.required_input_alignment = self._compute_internal_alignment()
+            self._register_input_saliency_hook()
+
+            # Remove temporary data
+            self._saved_tensors = {}
+            del self._stats_per_grad_fn
+
+            # Zero the gradients
+            for param in self.stream_module.parameters():
+                if param.grad is not None:
+                    param.grad.data.zero_()
+
+        except BaseException:
+            self._rollback_configuration(
+                original_root, original_modules, original_registrations,
+                original_gradients, state_dict, original_device
+            )
+            raise
+        finally:
+            self._set_cudnn_flags(old_deterministic_flag, old_benchmark_flag)
+            torch.set_grad_enabled(previous_grad_enabled)
+
+    def _snapshot_configuration(self):
+        """Capture model identities and values needed to undo configuration.
+
+        Returns
+        -------
+        tuple
+            Root, state dictionary, child/mode registrations, parameter/buffer
+            registrations and original gradient objects with their values.
+        """
+        original_root = self.stream_module
+        state_dict = self._geometry_probe()._save_parameters()
+        original_modules = []
+        original_registrations = []
+        flag_names = ("_streaming_passthrough", "_streaming_statistics_passthrough",
+                      "_streaming_statistics_mode")
+        for module in self.stream_module.modules():
+            original_modules.append((module, dict(module._modules), module.training))
+            flags = {}
+            for name in flag_names:
+                flags[name] = (hasattr(module, name), getattr(module, name, None))
+            original_registrations.append((
+                module, dict(module._parameters), dict(module._buffers),
+                module._is_full_backward_hook, flags,
+            ))
+        original_gradients = []
+        for parameter in self.stream_module.parameters():
+            gradient = parameter.grad
+            value = None if gradient is None else gradient.detach().clone()
+            original_gradients.append((parameter, gradient, value))
+        return (original_root, state_dict, original_modules,
+                original_registrations, original_gradients)
+
+    def _rollback_configuration(self, original_root, original_modules,
+                                original_registrations, original_gradients,
+                                state_dict, original_device):
+        """Restore the caller's model after any configuration failure."""
+        self._geometry_probe()._set_streaming_merge_statistics_mode(False)
+        self._remove_hooks()
+        self.saliency_input_module = None
+        self._saved_tensors = {}
+        if hasattr(self, "_stats_per_grad_fn"):
+            del self._stats_per_grad_fn
+        self.stream_module = original_root
+        for module, children, training in original_modules:
+            module._modules.clear()
+            module._modules.update(children)
+            module.training = training
+        if self.statistics_on_cpu:
+            self.stream_module = self.stream_module.to(original_device)
+            self.device = original_device
+        for module, parameters, buffers, hook_marker, flags in original_registrations:
+            module._parameters.clear()
+            module._parameters.update(parameters)
+            module._buffers.clear()
+            module._buffers.update(buffers)
+            module._is_full_backward_hook = hook_marker
+            for name, (existed, value) in flags.items():
+                if existed:
+                    setattr(module, name, value)
+                elif hasattr(module, name):
+                    delattr(module, name)
+        self._geometry_probe()._restore_parameters(state_dict)
+        for parameter, gradient, value in original_gradients:
+            parameter.grad = gradient
+            if gradient is not None:
+                with torch.no_grad():
+                    gradient.copy_(value)
+
+    def _measure_geometry(self):
+        """Measure forward and backward tile geometry using temporary model state."""
+        self._reset_parameters_to_constant()
+        self._geometry_probe()._set_reducer_passthrough(True)
+        self._set_channel_layer_norm_statistics_passthrough(True)
+        self._stats_per_grad_fn = {}
+        if self.statistics_on_cpu:
+            self.stream_module = self.stream_module.cpu()
+            self.device = torch.device("cpu")
+        tile = torch.ones(self.tile_shape, dtype=self.dtype, requires_grad=True, device=self.device)
+        probe = self._geometry_probe()
+        probe._add_hooks_for_statistics()
+        probe._set_streaming_merge_statistics_mode(True)
+        try:
+            probe._gather_forward_statistics(tile)
+            self._print_verbose("")
+            probe._gather_backward_statistics(tile)
+        finally:
+            probe._set_streaming_merge_statistics_mode(False)
+
+    def _restore_measured_model(self, state_dict, original_modules, original_device):
+        """Remove measurement state before inspecting the public output."""
+        if self.statistics_on_cpu:
+            self.stream_module = self.stream_module.to(original_device)
+            self.device = original_device
+        self._remove_hooks()
+        self._geometry_probe()._set_reducer_passthrough(False)
+        self._set_channel_layer_norm_statistics_passthrough(False)
+        self._geometry_probe()._restore_parameters(state_dict)
+        for module, _, training in original_modules:
+            module.training = training
+
+    def _capture_public_output_spec(self) -> None:
+        """Capture user-facing output structure with reducers in normal (non-passthrough) mode."""
+        spec_tile = torch.ones(self.tile_shape, dtype=self.dtype, device=self.device)
+        with torch.no_grad():
+            output = self.stream_module(spec_tile)
+        _, output_spec = _flatten_output_structure(output)
+        self.geometry.output_spec = output_spec
+
+    def _set_channel_layer_norm_statistics_passthrough(self, enabled: bool):
+        return self._geometry_probe()._set_channel_layer_norm_statistics_passthrough(enabled)
+
+    def _reset_parameters_to_constant(self):
+        return self._geometry_probe()._reset_parameters_to_constant()
+
+    def _set_cudnn_flags(self, deterministic_flag, benchmark_flag):
+        """Set the process-wide cuDNN deterministic and benchmark flags.
+
+        Parameters
+        ----------
+        deterministic_flag : bool
+            cuDNN deterministic setting to restore.
+        benchmark_flag : bool
+            cuDNN benchmark setting to restore.
+        """
+        torch.backends.cudnn.deterministic = deterministic_flag
+        torch.backends.cudnn.benchmark = benchmark_flag
+
+    def _set_cudnn_flags_to_determistic(self):
+        """Save the cuDNN flags and select deterministic measurement settings.
+        """
+        deterministic_flag = torch.backends.cudnn.deterministic
+        benchmark_flag = torch.backends.cudnn.benchmark
+        self._set_cudnn_flags(True, False)
+        return deterministic_flag, benchmark_flag
+
+    def _normalize_on_gpu(self, tile):
+        """Normalize a private tile copy, preserving the source image for replay.
+
+        Parameters
+        ----------
+        tile : torch.Tensor
+            Input tile in NCHW layout.
+        """
+        tile_norm = tile.to(self.dtype, copy=True)
+        del tile
+        tile_norm.div_(255)
+        tile_norm.sub_(self.mean)
+        tile_norm.div_(self.std)
+        tile = tile_norm
+        return tile
+
+    def _remove_hooks(self):
+        """Remove every engine-owned hook and clear its handle list.
+        """
+        for hook in self._hooks:
+            hook.remove()
+        self._hooks.clear()

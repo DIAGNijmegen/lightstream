@@ -10,11 +10,19 @@ gradient-grid sizing and internal alignment. Configuration and cache
 restoration also request internal alignment. Edge origins and flags remain in
 ImageTilePlan, while the shared tile_grid supplies grid counts.
 """
+from dataclasses import dataclass
+import logging
 import math
 
 import torch
 
-from ._shared import H_DIM, W_DIM, StreamingConv2d, StreamingUpsample2d, _triple, logger
+from lightstream.core.geometry import tile_grid, Sides, H_DIM, W_DIM, clipped_placement, head_output_window
+from lightstream.core.layers.conv import StreamingConv2d
+from lightstream.core.layers.upsample import StreamingUpsample2d
+from lightstream.core.geometry import _ntuple
+
+_triple = _ntuple(3)
+logger = logging.getLogger(__name__)
 
 
 def compute_internal_safe_input_step(tile_shape, geometry, modules):
@@ -392,3 +400,161 @@ def compute_valid_input_step(
     valid_input_height = max(align_h, (valid_input_height // align_h) * align_h)
     valid_input_width = max(align_w, (valid_input_width // align_w) * align_w)
     return valid_input_height, valid_input_width
+
+
+@dataclass(frozen=True)
+class ImageTilePlan:
+    """Describe a grid of input-image tile origins.
+
+    Attributes
+    ----------
+    image_height, image_width : int
+        Full image dimensions in pixels.
+    tile_height, tile_width : int
+        Input tile dimensions in pixels.
+    valid_input_height, valid_input_width : int
+        Nominal vertical and horizontal steps between tiles.
+    n_rows, n_cols : int
+        Number of rows and columns in the traversal.
+    alignment : tuple of int
+        Required vertical and horizontal origin alignment in input pixels.
+    """
+    image_height: int
+    image_width: int
+    tile_height: int
+    tile_width: int
+    valid_input_height: int
+    valid_input_width: int
+    n_rows: int
+    n_cols: int
+    alignment: tuple[int, int]
+
+    @staticmethod
+    def clipped_placement(y: int, x: int, source_height: int, source_width: int,
+                          output_height: int, output_width: int):
+        """Return source and destination crop slices for a dense head."""
+        return clipped_placement(y, x, source_height, source_width, output_height, output_width)
+
+    @staticmethod
+    def head_output_window(tile_y: int, tile_x: int, stride, tile_shape, sides: Sides, output_shape):
+        """Locate a head's tile in its global output domain."""
+        return head_output_window(tile_y, tile_x, stride, tile_shape, sides, output_shape)
+
+    def __iter__(self):
+        """Yield the planned input tile locations and boundary flags.
+
+        Yields
+        ------
+        y, x : int
+            Tile origin in full input-image pixels.
+        sides : Sides
+            Flags for tile edges touching the image boundary.
+        """
+        align_h, align_w = self.alignment
+        for row in range(self.n_rows):
+            for col in range(self.n_cols):
+                y, x = row * self.valid_input_height, col * self.valid_input_width
+                sides = Sides(col == 0, row == 0, x + self.tile_width >= self.image_width,
+                              y + self.tile_height >= self.image_height)
+                if sides.bottom:
+                    edge = max(self.image_height - self.tile_height, 0)
+                    y = min(math.ceil(edge / align_h) * align_h, max(self.image_height - 1, 0))
+                if sides.right:
+                    edge = max(self.image_width - self.tile_width, 0)
+                    x = min(math.ceil(edge / align_w) * align_w, max(self.image_width - 1, 0))
+                yield int(0 if sides.top else y), int(0 if sides.left else x), sides
+
+
+def bind_image(image, tile_shape, output_sizes, input_step, alignment):
+    """Compute the bound head sizes and aligned traversal in input pixels."""
+    tile_height = tile_shape[H_DIM]
+    tile_width = tile_shape[W_DIM]
+
+    output_heights, output_widths = output_sizes
+    valid_input_height, valid_input_width = input_step
+    n_rows, n_cols = tile_grid(
+        image_height=image.shape[H_DIM],
+        image_width=image.shape[W_DIM],
+        tile_height=tile_height,
+        tile_width=tile_width,
+        valid_input_height=valid_input_height,
+        valid_input_width=valid_input_width,
+    )
+    internal_alignment = alignment
+    plan = ImageTilePlan(
+        image_height=int(image.shape[H_DIM]), image_width=int(image.shape[W_DIM]),
+        tile_height=tile_height, tile_width=tile_width,
+        valid_input_height=valid_input_height, valid_input_width=valid_input_width,
+        n_rows=n_rows, n_cols=n_cols, alignment=internal_alignment,
+    )
+    return plan, output_heights, output_widths
+
+
+def _log_and_validate_tile_start(input_y, input_x, sides, internal_alignment):
+    """Log one tile origin and check its interior sampling phase.
+
+    Parameters
+    ----------
+    input_y, input_x : int
+        Tile origin in full input pixels.
+    sides : Sides
+        Image boundaries touched by the tile; bottom/right starts may snap.
+    internal_alignment : tuple of int
+        Height and width lattice multiples.
+
+    Raises
+    ------
+    AssertionError
+        If a start on a non-snapped axis lies off the required lattice.
+    """
+    align_h, align_w = internal_alignment
+    logger.debug(
+        "Forward tile start: y=%s, x=%s, sides=%s, internal_alignment=(%s, %s)",
+        input_y,
+        input_x,
+        sides,
+        align_h,
+        align_w,
+    )
+    if not sides.bottom:
+        assert input_y % align_h == 0, (
+            f"Non-bottom-edge tile y-start {input_y} is not a multiple of " f"internal alignment {align_h}"
+        )
+    if not sides.right:
+        assert input_x % align_w == 0, (
+            f"Non-right-edge tile x-start {input_x} is not a multiple of " f"internal alignment {align_w}"
+        )
+
+def _tile_start_list(tile_iter):
+    """Materialize the ordered origins for tile traversal diagnostics.
+
+    Parameters
+    ----------
+    tile_iter : iterable
+        Entries of the form (input_y, input_x, sides).
+
+    Returns
+    -------
+    list of tuple of int
+        Ordered (y, x) starts in full input pixels.
+    """
+    return [(int(input_y), int(input_x)) for input_y, input_x, _ in tile_iter]
+
+def _log_forward_tile_starts(tile_iter):
+    """Log the forward run's recorded input tile origins.
+
+    Notes
+    -----
+    Reads the active run's tile list and emits a DEBUG message.
+    """
+    logger.debug("forward tile starts: %s", _tile_start_list(tile_iter))
+
+def _log_backward_tile_starts(tile_iter):
+    """Log the input tile origins selected for backward replay.
+
+    Parameters
+    ----------
+    tile_iter : iterable
+        Planned replay entries (input_y, input_x, sides).
+    """
+    logger.debug("backward tile starts: %s", _tile_start_list(tile_iter))

@@ -7,7 +7,7 @@ from torch import nn
 from torch.fx import Graph, GraphModule
 
 from lightstream.core.analytical_geometry.graph import GeometryTrace
-from lightstream.core.engine import output_helpers
+from lightstream.core.engine import streaming_engine, tiled_forward
 from lightstream.core.outputs import (
     _count_tensors_in_spec,
     _flatten_output_structure,
@@ -31,9 +31,9 @@ def test_nested_output_round_trip_and_compatibility_aliases():
     assert list(rebuilt) == ["a", "z"]
     assert isinstance(rebuilt["a"], list) and isinstance(rebuilt["a"][1], tuple)
     assert rebuilt["a"][1][1]["name"] is tensors[2]
-    assert output_helpers._flatten_output_structure is _flatten_output_structure
-    assert output_helpers._unflatten_output_structure is _unflatten_output_structure
-    assert output_helpers._count_tensors_in_spec is _count_tensors_in_spec
+    assert streaming_engine._flatten_output_structure is _flatten_output_structure
+    assert tiled_forward._unflatten_output_structure is _unflatten_output_structure
+    assert tiled_forward._count_tensors_in_spec is _count_tensors_in_spec
 
 
 def test_root_tensor_path_and_round_trip():

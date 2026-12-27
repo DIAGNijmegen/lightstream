@@ -5,9 +5,14 @@ the wrapper-specific traversal rules. Per-layer geometry follows the
 module instance that will be used at the next stage.
 """
 
-from ._shared import (ChannelLayerNorm, LayerScale, Lost, NeighborhoodAttention2D,
-                      StreamingChannelLayerNorm, StreamingConv2d, StreamingLayerScale,
-                      StreamingNeighborhoodAttention2D, StreamingUpsample2d, torch)
+import torch
+
+from lightstream.core.geometry import Lost
+from lightstream.core.layers.conv import StreamingConv2d
+from lightstream.core.layers.upsample import StreamingUpsample2d
+from lightstream.core.layers.layer_norm import ChannelLayerNorm, StreamingChannelLayerNorm
+from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
+from lightstream.core.layers.neighborhood_attention import NeighborhoodAttention2D, StreamingNeighborhoodAttention2D
 from lightstream.core.reducers import AdditiveReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
 

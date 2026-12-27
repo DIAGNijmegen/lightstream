@@ -161,10 +161,11 @@ def test_public_structure_and_repeated_masked_payloads():
     assert [entry["path"] for entry in engine.output_metadata] == ["dense", "pooled[0]", "pooled[1]"]
     assert engine.analytical_outputs[1][1] is model.pool
     repeated = object()
-    engine._resolve_reducer_head_map([repeated] * 3)
+    assembly = engine._assembly()
+    assembly._resolve_reducer_head_map([repeated] * 3)
     assert engine._forward_state.reducer_head_map == {1: model.pool}
     assert engine._forward_state.reducer_input_indices == {1: (1, 2)}
-    assert engine._public_output_indices() == [0, 1]
+    assert assembly._public_output_indices() == [0, 1]
     engine.restore_analytical()
     assert model.pool is reference
 

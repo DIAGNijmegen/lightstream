@@ -48,7 +48,7 @@ def spatial_grid(engine, image):
         rows.update((y, y + tile_h))
         cols.update((x, x + tile_w))
         if not state.reducer_head_map:
-            crop = engine._get_tile_lost_for_sides(sides, engine.geometry.tile_output_lost_all[0])
+            crop = engine._assembly()._get_tile_lost_for_sides(sides, engine.geometry.tile_output_lost_all[0])
             rows.update((y + int(crop.top), y + tile_h - int(crop.bottom)))
             cols.update((x + int(crop.left), x + tile_w - int(crop.right)))
 

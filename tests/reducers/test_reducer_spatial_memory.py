@@ -6,8 +6,8 @@ import torch
 import pytest
 from torch import nn
 
-from lightstream.core.engine.assembly import ModelOutputsMixin
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.assembly import OutputAssembly
+from lightstream.core.engine.state import ForwardState
 from lightstream.core.reducers import MeanReducer, SumReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.scnn.utils import Box
@@ -44,20 +44,19 @@ def test_rectangle_ownership_matches_dense_first_claim_with_tissue_mask():
 
 @pytest.mark.cpu_safe
 def test_prepared_masks_are_shared_by_equivalent_heads():
-    scnn = ModelOutputsMixin()
-    scnn._forward_state = TiledForwardState()
+    scnn = OutputAssembly(state=ForwardState())
     first, second = (SimpleNamespace(mask_resize=True, mask_resize_mode="nearest") for _ in range(2))
-    scnn._forward_state.reducer_head_map = {0: first, 1: second}
-    scnn._forward_state.output_heights = [5, 5]
-    scnn._forward_state.output_widths = [7, 7]
+    scnn.state.reducer_head_map = {0: first, 1: second}
+    scnn.state.output_heights = [5, 5]
+    scnn.state.output_widths = [7, 7]
     scnn.device = torch.device("cpu")
-    scnn._forward_state.active_reducer_mask_image = torch.empty((1, 3, 10, 14))
-    scnn._forward_state.active_reducer_mask = torch.ones((1, 1, 10, 14), dtype=torch.bool)
-    scnn._forward_state.normalized_reducer_mask = None
-    scnn._forward_state.prepared_reducer_domain_masks = {}
+    scnn.state.active_reducer_mask_image = torch.empty((1, 3, 10, 14))
+    scnn.state.active_reducer_mask = torch.ones((1, 1, 10, 14), dtype=torch.bool)
+    scnn.state.normalized_reducer_mask = None
+    scnn.state.prepared_reducer_domain_masks = {}
 
     assert scnn._get_prepared_reducer_domain_mask(0) is scnn._get_prepared_reducer_domain_mask(1)
-    assert len(scnn._forward_state.prepared_reducer_domain_masks) == 1
+    assert len(scnn.state.prepared_reducer_domain_masks) == 1
 
 
 @pytest.mark.cuda

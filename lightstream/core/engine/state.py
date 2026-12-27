@@ -8,7 +8,7 @@ import torch
 from lightstream.core.geometry import Box
 
 from .lifecycle import LifecycleBindings, TileContext
-from .tiled_forward_state import TiledForwardState
+from .planning import ImageTilePlan
 
 
 def validate_image_shape(shape, expected_channels=None):
@@ -27,7 +27,7 @@ def tensor_version(tensor):
 
 
 @dataclass
-class ForwardState(TiledForwardState):
+class ForwardState:
     """Own a single image scope until release or the end of replay.
 
     Tile origins use input pixels. The plan describes the grid, while tiles
@@ -35,6 +35,22 @@ class ForwardState(TiledForwardState):
     contexts never hold the source, masks, outputs or reducer statistics.
     """
 
+    image: torch.Tensor | None = None
+    plan: ImageTilePlan | None = None
+    output_heights: list | None = None
+    output_widths: list | None = None
+    result_device: torch.device | None = None
+    tiles: list = field(default_factory=list)
+    reducer_states: dict = field(default_factory=dict)
+    dense_claimed_boxes: dict = field(default_factory=dict)
+    active_reducer_mask: torch.Tensor | None = None
+    active_reducer_mask_image: torch.Tensor | None = None
+    active_source_image: torch.Tensor | None = None
+    active_source_image_version: int | None = None
+    normalized_reducer_mask: torch.Tensor | None = None
+    prepared_reducer_domain_masks: dict = field(default_factory=dict)
+    reducer_head_map: dict = field(default_factory=dict)
+    reducer_input_indices: dict = field(default_factory=dict)
     phase: str = "idle"
     source_shape: tuple | None = None
     mask_version: int | None = None

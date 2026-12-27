@@ -1,6 +1,6 @@
 from lightstream.core.engine.model_tile_geometry import ModelTileGeometry
 from lightstream.core.engine.layer_conversion import convert_modules_for_streaming, reset_converted_modules
-from lightstream.core.engine.tiled_forward_state import TiledForwardState
+from lightstream.core.engine.state import ForwardState
 import sys
 import types
 
@@ -64,7 +64,7 @@ def test_scnn_toggles_channel_layer_norm_statistics_passthrough(monkeypatch):
     model = torch.nn.Sequential(norm)
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
@@ -153,7 +153,7 @@ def test_constant_statistics_setup_does_not_reinitialize_channel_layer_norm(monk
 
     scnn.geometry = ModelTileGeometry()
 
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     torch.nn.Module.__init__(scnn)
     scnn.stream_module = model
 
@@ -304,7 +304,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_transfers_stats():
     }
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.geometry.module_stats = {norm: stats}
     scnn._streaming_reducers = []
 
@@ -330,7 +330,7 @@ def test_scnn_resets_streaming_channel_layer_norm_and_preserves_stats():
     }
     scnn = StreamingCNN.__new__(StreamingCNN)
     scnn.geometry = ModelTileGeometry()
-    scnn._forward_state = TiledForwardState()
+    scnn._forward_state = ForwardState()
     scnn.geometry.module_stats = {streaming_norm: stats}
 
     restored = reset_converted_modules(model, scnn.geometry)
