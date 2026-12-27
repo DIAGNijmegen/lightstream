@@ -96,7 +96,7 @@ y_c=\sum_{i\in V}a_i\,values_{ci}.
 \]
 
 For `AttentionGeMReducer`, write \(u_{ci}=\max(x_{ci},\epsilon)\) and
-\(\alpha=\texttt{uniform_attention_eps}\). It computes
+\(\alpha=\texttt{uniform\_attention\_eps}\). It computes
 
 \[
 b_i=(1-\alpha)a_i+\frac{\alpha}{n},\qquad

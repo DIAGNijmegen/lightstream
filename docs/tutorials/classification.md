@@ -61,4 +61,4 @@ The repository's `examples/camelyon.py` illustrates a whole-slide dataset. Check
 
 ## TestNet reference
 
-::: lightstream.models.testnet.factories.streaming_testnet
+See the [TestNet factories](../api/models.md#testnet) for feature and segmentation outputs.

@@ -83,6 +83,4 @@ See [tile geometry](../tiling_systems.md) for boundary assumptions and [classifi
 
 ## Factory reference
 
-::: lightstream.models.nat.factories.streaming_nat_pico
-
-::: lightstream.models.nat.factories.streaming_nat_tiny
+See the [NAT factory signatures](../api/models.md#nat) for Pico, Tiny and the other variants.

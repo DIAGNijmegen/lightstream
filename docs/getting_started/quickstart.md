@@ -67,3 +67,5 @@ Keep the image, mask, weights and execution modes fixed between passes. Use `tor
 | Prediction differs in scale | Check the [input range](../tutorials/dataloading.md) and apply normalization exactly once. |
 
 For a diagram of ownership, see the [worked CNN](../concepts/cnn_walkthrough.md). Continue with [classification](../tutorials/classification.md), [dense maps and masks](../tutorials/segmentation.md) or [model preparation and caching](../modules/preparation.md).
+
+To check the last tile without running the network again, follow [the planning checks](../testing.md#check-the-grid-without-running-a-model).

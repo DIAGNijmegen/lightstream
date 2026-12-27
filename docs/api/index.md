@@ -32,3 +32,4 @@ The package resolves these names lazily. Requesting the PyTorch factory alone do
 - For a model that fails FX tracing, identify the call target in the [preparation diagnostics](../modules/preparation.md#diagnose-a-preparation-error), then follow the [private registry recipe](../developer_guide/extensions.md).
 - For a shape mismatch at a seam, start with the [input alignment and output stride](../modules/scnn.md#input-alignment-is-not-output-stride) and the [tile walkthrough](../concepts/cnn_walkthrough.md).
 - For a delayed backward or an error in a tile callback, follow the [cleanup order](../architecture/index.md#callback-order-and-cleanup).
+- For a reproducible check, follow the [device selections and FP64 comparison](../testing.md).
