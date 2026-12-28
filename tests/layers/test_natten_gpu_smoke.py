@@ -66,20 +66,42 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
         )
 
         upstream = torch.randn_like(full_output)
-        full_output.backward(upstream)
-        # Opt in to observing each replay's contribution to the input gradient.
-        # The reference gradient is for all queries, not a per-tile oracle.
+        diagnostic = os.environ.get("LIGHTSTREAM_NATTEN_GRAD_DIAGNOSTIC") == "1"
+        full_output.backward(upstream, retain_graph=diagnostic)
+        # Record the output queries owned by each replay and its accumulated
+        # input-gradient increment. This fixture has one contiguous spatial head.
         contributions = []
-        if os.environ.get("LIGHTSTREAM_NATTEN_GRAD_DIAGNOSTIC") == "1":
+        if diagnostic:
             run_tile = engine._run_backward_tile
 
             def record_tile(context, y, x, sides):
                 before = (torch.zeros_like(streamed_image) if streamed_image.grad is None
                           else streamed_image.grad.detach().clone())
-                run_tile(context, y, x, sides)
+                build_pair = context.heads._build_head_backward_pair
+                query_boxes = []
+
+                def record_pair(*args, **kwargs):
+                    output, gradient = build_pair(*args, **kwargs)
+                    # The paired gradient must be a view into the original
+                    # upstream tensor; otherwise its location cannot be inferred.
+                    assert gradient.untyped_storage().data_ptr() == upstream.untyped_storage().data_ptr()
+                    assert gradient.stride() == upstream.stride()
+                    offset = gradient.storage_offset() - upstream.storage_offset()
+                    query_y, query_x = divmod(offset, upstream.stride(-2))
+                    assert 0 <= query_y < upstream.shape[-2]
+                    assert 0 <= query_x < upstream.shape[-1]
+                    query_boxes.append((query_y, query_x, *gradient.shape[-2:]))
+                    return output, gradient
+
+                context.heads._build_head_backward_pair = record_pair
+                try:
+                    run_tile(context, y, x, sides)
+                finally:
+                    context.heads._build_head_backward_pair = build_pair
                 after = (torch.zeros_like(streamed_image) if streamed_image.grad is None
                          else streamed_image.grad.detach())
-                contributions.append(((y, x), (after - before).clone()))
+                assert len(query_boxes) == 1
+                contributions.append(((y, x), query_boxes[0], (after - before).clone()))
 
             engine._run_backward_tile = record_tile
         backward(streamed_image, upstream)
@@ -93,9 +115,29 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
                   f"streamed={streamed_image.grad[location].item():.9g}, "
                   f"reference={image.grad[location].item():.9g}, "
                   f"abs={difference[location].item():.9g}")
-            for origin, contribution in contributions:
-                print(f"  tile {origin}: contribution at max={contribution[location].item():.9g}, "
-                      f"tile max abs={contribution.abs().max().item():.9g}")
+            coverage = torch.zeros_like(upstream, dtype=torch.int32)
+            for origin, (query_y, query_x, height, width), contribution in contributions:
+                selection = (..., slice(query_y, query_y + height),
+                             slice(query_x, query_x + width))
+                coverage[selection] += 1
+                masked_upstream = torch.zeros_like(upstream)
+                masked_upstream[selection] = upstream[selection]
+                reference_contribution, = torch.autograd.grad(
+                    full_output, image, masked_upstream, retain_graph=True
+                )
+                tile_difference = (contribution - reference_contribution).abs()
+                tile_flat_index = tile_difference.flatten().argmax().item()
+                tile_location = tuple(int(index) for index in torch.unravel_index(
+                    torch.tensor(tile_flat_index), tile_difference.shape
+                ))
+                print(f"  tile {origin}, queries {(query_y, query_x, height, width)}: "
+                      f"max difference at {tile_location}: "
+                      f"streamed={contribution[tile_location].item():.9g}, "
+                      f"reference={reference_contribution[tile_location].item():.9g}, "
+                      f"abs={tile_difference[tile_location].item():.9g}; "
+                      f"at global max: streamed={contribution[location].item():.9g}, "
+                      f"reference={reference_contribution[location].item():.9g}")
+            assert torch.all(coverage == 1), "replay queries must cover the output exactly once"
         _assert_spatial_regions_match(
             streamed_image.grad, image.grad, (9, 9), 1, "CUDA input gradient"
         )
