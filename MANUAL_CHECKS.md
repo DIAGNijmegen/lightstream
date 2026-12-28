@@ -99,7 +99,7 @@ $checksPython = '..\lightstream-checks-venv\Scripts\python.exe'
 & $checksPython -m pip check
 ```
 
-In this terminal replace the initial `python` on each command with `& $checksPython`. For example, `& $checksPython -m pytest -ra -m cpu_safe tests/extensions/test_registry.py` should report six passes. Complete device setup first if you will use CUDA.
+In this terminal replace the initial `python` on each command with `& $checksPython`. For example, `& $checksPython -m pytest -ra -m cpu_safe tests/extensions/test_extension_registry.py` should report six passes. Complete device setup first if you will use CUDA.
 
 **Linux / Bash**
 
@@ -263,7 +263,7 @@ Expect 13 passes from object inspection. A training wrapper can contain an evalu
 ### Registry isolation
 
 ```sh
-python -m pytest -ra -v -m cpu_safe tests/extensions/test_registry.py
+python -m pytest -ra -v -m cpu_safe tests/extensions/test_extension_registry.py
 ```
 
 Expect six passes with no skips. Two fresh interpreters check both import orders. Registering a replacement must leave other registries alone. A three-channel scale should reshape to (1, 3, 1, 1), and an unresolved size keyword must raise an error. This selector uses FX proxies without actual tensor inference. The listener omits the extension file.
