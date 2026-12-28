@@ -147,7 +147,8 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
     cold = trace_calls(deepcopy(original), default_registry())
     _, calls = plan_resolved_trace(cold, (8, 10), 3)
     cache = encode_analytical_cache(cold, calls, (8, 10), 3)
-    fresh = trace_calls(live, default_registry())    bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
+    fresh = trace_calls(live, default_registry())
+    bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
     assert bound.output_sizes((11, 13)) == ((11, 13),)
     assert fresh.graph.get_submodule("identity") is live.identity
     assert all(not hasattr(candidate, target) for candidate in (model, original, live))
