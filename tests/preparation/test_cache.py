@@ -48,8 +48,22 @@ class _BufferedScale(nn.Module):
         return result
 
 
-def test_lifted_buffer_preserves_model_and_strict_cache_identity():
-    """A fresh trace and a copied oracle must resolve the same constant target."""
+def _vary_fx_names(monkeypatch):
+    """Force distinct reservations even when each trace starts with a clean root."""
+    reserve = torch.fx.Tracer.get_fresh_qualname
+    names = []
+
+    def reserve_distinct(tracer, prefix):
+        name = reserve(tracer, f"{prefix}capture_{len(names)}_")
+        names.append(name)
+        return name
+
+    monkeypatch.setattr(torch.fx.Tracer, "get_fresh_qualname", reserve_distinct)
+    return names
+
+
+def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
+    """Strict reuse ignores FX reservations while preserving named tensor identity."""
     from copy import deepcopy
 
     from lightstream.core.analytical_geometry.binding import bind_calls
@@ -61,6 +75,7 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity():
     original_names = set(vars(model))
     weights = model.fusion_weights
     sentinel = model._tensor_constant0
+    reservations = _vary_fx_names(monkeypatch)
     trace = trace_calls(model, default_registry())
     assert set(vars(model)) == original_names
     assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
@@ -77,13 +92,34 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity():
         assert bound.output_sizes((11, 13)) == ((11, 13),)
         assert not hasattr(candidate, target)
 
-    # Stable generated names must still carry the original dtype check.
+    assert len(set(reservations)) >= 3
+
+    # Reuse the cold reservation so dtype alone invalidates the cache.
+    reservations.clear()
     changed = trace_calls(model.double(), default_registry())
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, changed, bind_calls(changed), (8, 10), 3)
 
+    # A model-owned name still identifies a specific input, even when it
+    # resembles an FX constant and the other buffer has identical metadata.
+    class NamedScale(_BufferedScale):
+        def forward(self, image):
+            return getattr(self, self.scale_name) * self.identity(image)
 
-def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
+    named = NamedScale()
+    named.register_buffer("_tensor_constant1", torch.empty_like(named._tensor_constant0))
+    named.scale_name = "_tensor_constant0"
+    first = trace_calls(named, default_registry())
+    _, named_calls = plan_resolved_trace(first, (8, 10), 3)
+    named_cache = encode_analytical_cache(first, named_calls, (8, 10), 3)
+    reservations.clear()
+    named.scale_name = "_tensor_constant1"
+    second = trace_calls(named, default_registry())
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(named_cache, second, bind_calls(second), (8, 10), 3)
+
+
+def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypatch):
     """Inspect an indexed fusion weight before copying the oracle and live model."""
     from copy import deepcopy
 
@@ -97,6 +133,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
     sentinel = model._tensor_constant0
     weights = model.fusion_weights
     original_names = set(vars(model))
+    reservations = _vary_fx_names(monkeypatch)
     inspection = trace_geometry(model)
     (target,) = (node.target for node in inspection.graph.graph.nodes if node.op == "get_attr")
     assert getattr(inspection.graph, target).shape == ()
@@ -113,6 +150,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
     _, calls = plan_resolved_trace(cold, (8, 10), 3)
     cache = encode_analytical_cache(cold, calls, (8, 10), 3)
     fresh = trace_calls(live, default_registry())
+    assert len(set(reservations)) >= 3
     bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
     assert bound.output_sizes((11, 13)) == ((11, 13),)
     assert fresh.graph.get_submodule("identity") is live.identity
