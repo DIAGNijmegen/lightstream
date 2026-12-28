@@ -182,6 +182,8 @@ The bounded checks in `tests/layers/test_natten_differential_diagnostics.py` val
 
 The controlled `tests/layers/test_natten_weighted_value_diagnostic.py` check feeds identical weights and values to NATTEN and explicit FP32/FP64 weighted sums. It reports softmax and projection separately, compares shared full-image and tile queries, and tests NATTEN TF32 off and on when supported. The original NATTEN TF32 setting is restored afterward. Diagnostic reports do not replace the original parity assertions.
 
+For the real-NATTEN parity cases in `tests/layers/test_streamingneighborhoodattention.py`, set `LIGHTSTREAM_NATTEN_DISABLE_TF32=1` to disable NATTEN GEMM TF32 per test and restore the previous setting even after a failure. Combine it with `LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1` to scope both NATTEN and PyTorch precision policies. Run with `-s` to record the active NATTEN setting. Neither option changes parity tolerances.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
