@@ -1,4 +1,5 @@
 import copy
+import math
 import os
 from dataclasses import replace
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from lightstream.core.analytical_geometry.errors import (
     InvalidTileError, UnsupportedGeometryError, UnsupportedTileError,
@@ -504,6 +506,161 @@ def _manual_halo_tiles(module, image, query_shape):
     return torch.cat(rows, dim=-2)
 
 
+def _trace_tile_interval(start, end, extent, layers, axis):
+    """Bound the input dependencies of an owned interval through all layers."""
+    lower, upper = start, end
+    alignment = 1
+    minimum_extent = 1
+    for layer in reversed(layers):
+        kernel = layer.kernel_size[axis]
+        dilation = layer.dilation[axis]
+        alignment = math.lcm(alignment, dilation)
+        minimum_extent = max(minimum_extent, kernel * dilation)
+        keys = []
+        for query in range(lower, upper):
+            residue = query % dilation
+            count = 1 + (extent - 1 - residue) // dilation
+            first = min(max(query // dilation - kernel // 2, 0), count - kernel)
+            if first < 0:
+                raise ValueError("image cannot accommodate a diagnostic attention window")
+            keys.extend((residue + dilation * first,
+                         residue + dilation * (first + kernel - 1)))
+        lower, upper = min(keys), max(keys) + 1
+    lower -= lower % alignment
+    if upper - lower < minimum_extent:
+        upper = min(extent, lower + minimum_extent)
+        if upper - lower < minimum_extent:
+            lower = max(0, upper - minimum_extent)
+            lower -= lower % alignment
+    if upper - lower < minimum_extent:
+        raise ValueError("diagnostic tile cannot satisfy NATTEN minimum extent")
+    return lower, upper
+
+
+@pytest.mark.cpu_safe
+def test_trace_tile_interval_includes_composed_boundary_dependencies():
+    layer = SimpleNamespace(kernel_size=(3, 3), dilation=(1, 1))
+    assert _trace_tile_interval(15, 16, 16, [layer, layer], 0) == (12, 16)
+    dilated = SimpleNamespace(kernel_size=(3, 3), dilation=(2, 2))
+    lower, upper = _trace_tile_interval(15, 17, 18, [layer, dilated], 0)
+    assert lower % 2 == 0
+    assert lower <= 10 and upper == 18
+
+
+class _ExplicitFP64Attention(nn.Module):
+    """Independent dense FP64 reference for undilated neighborhood attention."""
+
+    def __init__(self, module):
+        super().__init__()
+        if module.dilation != (1, 1) or module.kernel_size[0] != module.kernel_size[1]:
+            raise ValueError("the explicit FP64 reference requires an undilated square kernel")
+        self.attention = copy.deepcopy(module.attention).double()
+        self.kernel_size = module.kernel_size
+        self.dilation = module.dilation
+        self.directional_spatial_support = module.directional_spatial_support
+
+    def forward(self, image):
+        value = image.permute(0, 2, 3, 1)
+        batch, height, width, channels = value.shape
+        kernel = self.kernel_size[0]
+        heads = self.attention.num_heads
+        head_dim = channels // heads
+        projected = F.linear(value, self.attention.qkv.weight, self.attention.qkv.bias)
+        query, key, values = projected.reshape(
+            batch, height, width, 3, heads, head_dim
+        ).unbind(dim=3)
+        y = torch.arange(height, device=image.device)
+        x = torch.arange(width, device=image.device)
+        offsets = torch.arange(kernel, device=image.device)
+        ky = (y - kernel // 2).clamp(0, height - kernel)[:, None] + offsets
+        kx = (x - kernel // 2).clamp(0, width - kernel)[:, None] + offsets
+        window_keys = key[:, ky[:, None, :, None], kx[None, :, None, :]]
+        window_values = values[:, ky[:, None, :, None], kx[None, :, None, :]]
+        scores = torch.einsum("byxhd,byxijhd->byxhij", query, window_keys)
+        scores = scores * (head_dim ** -0.5)
+        bias_y = ky - y[:, None] + kernel - 1
+        bias_x = kx - x[:, None] + kernel - 1
+        bias = self.attention.rpb[
+            :, bias_y[:, None, :, None], bias_x[None, :, None, :]
+        ].permute(1, 2, 0, 3, 4)
+        probabilities = (scores + bias).flatten(-2).softmax(dim=-1).reshape_as(scores)
+        result = torch.einsum("byxhij,byxijhd->byxhd", probabilities, window_values)
+        result = F.linear(
+            result.reshape(batch, height, width, channels),
+            self.attention.proj.weight, self.attention.proj.bias,
+        )
+        return result.permute(0, 3, 1, 2).contiguous()
+
+
+@pytest.mark.cuda
+def test_explicit_fp64_attention_uses_shifted_boundary_windows():
+    attention = nn.Module()
+    attention.num_heads = 1
+    attention.qkv = nn.Linear(1, 3, bias=False)
+    attention.proj = nn.Linear(1, 1, bias=False)
+    attention.rpb = nn.Parameter(torch.zeros(1, 5, 5))
+    with torch.no_grad():
+        attention.qkv.weight.copy_(torch.tensor([[0.0], [0.0], [1.0]]))
+        attention.proj.weight.fill_(1.0)
+    module = NeighborhoodAttention2D(attention=attention)
+    reference = _ExplicitFP64Attention(module)
+    image = torch.arange(12, dtype=torch.float64).reshape(1, 1, 3, 4).requires_grad_(True)
+    output = reference(image)
+    expected = torch.tensor([[[[5.0, 5.0, 6.0, 6.0]]]], dtype=torch.float64).expand_as(output)
+    torch.testing.assert_close(output, expected, rtol=0, atol=1e-12)
+    gradient, = torch.autograd.grad(output.sum(), image)
+    expected_gradient = torch.tensor([[[[2, 4, 4, 2]]]], dtype=torch.float64).expand_as(image) / 3
+    torch.testing.assert_close(gradient, expected_gradient, rtol=0, atol=1e-12)
+
+
+def _trace_fp64_reference(module, image, upstream, query_shape):
+    """Compare full and tiled NATTEN with independent full and tiled FP64 math."""
+    models = {
+        "natten_full": copy.deepcopy(module),
+        "natten_tile": copy.deepcopy(module),
+        "fp64_full": _ExplicitFP64Attention(module),
+        "fp64_tile": _ExplicitFP64Attention(module),
+    }
+    results = {}
+    for name, model in models.items():
+        use_fp64 = name.startswith("fp64")
+        value = image.detach().to(dtype=torch.float64 if use_fp64 else torch.float32).clone()
+        value.requires_grad_(True)
+        output = (_manual_halo_tiles(model, value, query_shape)
+                  if name.endswith("tile") else model(value))
+        parameters = dict(model.named_parameters())
+        gradients = torch.autograd.grad(
+            output, (value, *parameters.values()), upstream.to(dtype=value.dtype)
+        )
+        results[name] = {"output": output.detach(), "input": gradients[0].detach()}
+        results[name].update({
+            f"parameter.{key}": gradient.detach()
+            for key, gradient in zip(parameters, gradients[1:])
+        })
+
+    for actual_name, expected_name in (
+        ("fp64_tile", "fp64_full"),
+        ("natten_full", "fp64_full"),
+        ("natten_tile", "fp64_tile"),
+    ):
+        for quantity, actual in results[actual_name].items():
+            expected = results[expected_name][quantity]
+            actual = actual.double()
+            difference = (actual - expected).abs()
+            mismatched = (~torch.isclose(actual, expected, rtol=2e-4, atol=2e-5)).sum().item()
+            flat_index = int(difference.argmax().item())
+            index = []
+            for size in reversed(difference.shape):
+                index.append(flat_index % size)
+                flat_index //= size
+            print(
+                f"NATTEN_FP64 {actual_name} vs {expected_name} {quantity}: "
+                f"mismatched={mismatched}/{actual.numel()}, "
+                f"max_abs={difference.max().item():.9g}, "
+                f"max_index={tuple(reversed(index))}"
+            )
+
+
 def _trace_attention_tile_divergence(
     model, image, upstream, query_shape, streaming_tile_shape=None, registry=None
 ):
@@ -517,11 +674,6 @@ def _trace_attention_tile_divergence(
     tile_model = copy.deepcopy(model)
     full_layers = list(full_model) if isinstance(full_model, nn.Sequential) else [full_model]
     tile_layers = list(tile_model) if isinstance(tile_model, nn.Sequential) else [tile_model]
-    radii = [layer.directional_spatial_support.top for layer in full_layers]
-    radius = sum(radii)
-    minimum_extent = max(
-        layer.kernel_size[0] * layer.dilation[0] for layer in full_layers
-    )
     full_records = {}
     tile_records = {}
     handles = []
@@ -567,17 +719,6 @@ def _trace_attention_tile_divergence(
             summary["max_tile"] = tile_origin
             summary["max_index"] = index
 
-    def interval(start, end, extent):
-        lower = max(0, start - radius)
-        upper = min(extent, end + radius)
-        missing = max(0, minimum_extent - (upper - lower))
-        grow_right = min(missing, extent - upper)
-        upper += grow_right
-        lower -= missing - grow_right
-        if lower < 0 or upper - lower < minimum_extent:
-            raise ValueError("diagnostic tile cannot satisfy NATTEN minimum extent")
-        return lower, upper
-
     try:
         install_hooks(full_layers, full_records)
         install_hooks(tile_layers, tile_records)
@@ -591,10 +732,10 @@ def _trace_attention_tile_divergence(
         height, width = image.shape[-2:]
         for y in range(0, height, query_shape[0]):
             bottom = min(y + query_shape[0], height)
-            y0, y1 = interval(y, bottom, height)
+            y0, y1 = _trace_tile_interval(y, bottom, height, full_layers, 0)
             for x in range(0, width, query_shape[1]):
                 right = min(x + query_shape[1], width)
-                x0, x1 = interval(x, right, width)
+                x0, x1 = _trace_tile_interval(x, right, width, full_layers, 1)
                 origin = (y, x)
                 tile_input = image[:, :, y0:y1, x0:x1].detach().clone().requires_grad_(True)
                 tile_records.clear()
@@ -1116,6 +1257,10 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
             streaming_tile_shape=(batch, channels, *tile_hw),
             registry=_parity_registry() if dilation == 2 else None,
         )
+    if os.environ.get("LIGHTSTREAM_NATTEN_FP64_REFERENCE") == "1":
+        if dilation != 1:
+            pytest.fail("the explicit FP64 diagnostic currently supports dilation=1 only")
+        _trace_fp64_reference(base, shared_input, upstream, query_shape)
 
     full_output = full_module(full_input)
     manual_output = _manual_halo_tiles(manual_module, manual_input, query_shape)

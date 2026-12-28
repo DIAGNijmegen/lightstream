@@ -176,6 +176,8 @@ For diagnosing real-NATTEN parity failures in `tests/layers/test_streamingneighb
 
 For a bounded first-divergence trace, also set `LIGHTSTREAM_NATTEN_TRACE=1` and run the selected manual or two-layer parity cases with `-s`. The trace uses independent model copies, reports owned-query QKV, attention projection input, projection output and layer output in execution order, and compares each tile's input and parameter VJP against a full-frame VJP restricted to the same queries. It also compares sums and the actual streaming backward with the full-frame and manual results. `first` is the first mismatching owned-query origin; `max_index` is local to the compared tensor. The trace is observational and the original assertions remain active.
 
+For the undilated single-layer case, `LIGHTSTREAM_NATTEN_FP64_REFERENCE=1` reports `NATTEN_FP64` comparisons against an explicit PyTorch FP64 neighborhood implementation, including shifted boundary windows and relative-position bias. It compares both full and manual-tile values and gradients, and checks the FP64 full and tiled paths against each other. This reference supports only dilation 1. Run its boundary-window control first; the trace reports discrepancies but does not replace the original assertions.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
