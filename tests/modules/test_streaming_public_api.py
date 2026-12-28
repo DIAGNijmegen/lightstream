@@ -185,7 +185,7 @@ def test_invalid_supplied_cache_regenerates_analytically(forbid_probes):
     snapshot = copy.deepcopy(legacy)
     options = dict(tile_size=8, tile_cache=legacy, mean=(0, 0, 0), std=(1, 1, 1),
                    verbose=False, before_streaming_init_callbacks=[lambda model: generated.append(True)])
-    with pytest.raises(ValueError, match="schema"):
+    with pytest.raises(ValueError, match="Retired measured cache in cache-only mode"):
         prepare_streaming(_tiny_model(), cache_only=True, **options)
     assert generated == []
     engine = prepare_streaming(_tiny_model(), **options)
