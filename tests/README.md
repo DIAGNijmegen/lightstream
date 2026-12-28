@@ -174,6 +174,8 @@ Each of the two synthetic variants checks NHWC/NCHW configuration, rejection of 
 
 For diagnosing real-NATTEN parity failures in `tests/layers/test_streamingneighborhoodattention.py`, compare the same selected cases with the default precision policy and with `LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1`. The opt-in temporarily selects IEEE FP32 matmul and cuDNN convolution for each NATTEN test and restores the previous settings. It does not change tolerances or establish that a remaining error is numerical. Failure messages include mismatch counts, the maximum-error location and values, and the active precision settings. Preserve both logs for comparison.
 
+For a bounded first-divergence trace, also set `LIGHTSTREAM_NATTEN_TRACE=1` and run the selected manual or two-layer parity cases with `-s`. The trace uses independent model copies, reports owned-query QKV, attention projection input, projection output and layer output in execution order, and compares each tile's input and parameter VJP against a full-frame VJP restricted to the same queries. It also compares sums and the actual streaming backward with the full-frame and manual results. `first` is the first mismatching owned-query origin; `max_index` is local to the compared tensor. The trace is observational and the original assertions remain active.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
