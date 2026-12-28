@@ -180,6 +180,8 @@ For the undilated single-layer case, `LIGHTSTREAM_NATTEN_FP64_REFERENCE=1` repor
 
 The bounded checks in `tests/layers/test_natten_differential_diagnostics.py` validate asymmetric relative-position bias and compare QKV, logits, softmax and weighted values with explicit FP64 math. They report the NATTEN backend route and its separate TF32 setting. The two-layer diagnostic compares each actual replay with ordinary autograd on the same tile and owned gradient, then compares summed parameter gradients. Per-tile accumulated-gradient increments can include FP32 subtraction rounding. These are observational checks; retain the original parity tests and tolerances.
 
+The controlled `tests/layers/test_natten_weighted_value_diagnostic.py` check feeds identical weights and values to NATTEN and explicit FP32/FP64 weighted sums. It reports softmax and projection separately, compares shared full-image and tile queries, and tests NATTEN TF32 off and on when supported. The original NATTEN TF32 setting is restored afterward. Diagnostic reports do not replace the original parity assertions.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
