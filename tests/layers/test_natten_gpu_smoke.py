@@ -67,7 +67,35 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
 
         upstream = torch.randn_like(full_output)
         full_output.backward(upstream)
+        # Opt in to observing each replay's contribution to the input gradient.
+        # The reference gradient is for all queries, not a per-tile oracle.
+        contributions = []
+        if os.environ.get("LIGHTSTREAM_NATTEN_GRAD_DIAGNOSTIC") == "1":
+            run_tile = engine._run_backward_tile
+
+            def record_tile(context, y, x, sides):
+                before = (torch.zeros_like(streamed_image) if streamed_image.grad is None
+                          else streamed_image.grad.detach().clone())
+                run_tile(context, y, x, sides)
+                after = (torch.zeros_like(streamed_image) if streamed_image.grad is None
+                         else streamed_image.grad.detach())
+                contributions.append(((y, x), (after - before).clone()))
+
+            engine._run_backward_tile = record_tile
         backward(streamed_image, upstream)
+        if contributions:
+            difference = (streamed_image.grad - image.grad).abs()
+            flat_index = difference.flatten().argmax().item()
+            location = tuple(int(index) for index in torch.unravel_index(
+                torch.tensor(flat_index), difference.shape
+            ))
+            print(f"NATTEN gradient diagnostic: max difference at {location}: "
+                  f"streamed={streamed_image.grad[location].item():.9g}, "
+                  f"reference={image.grad[location].item():.9g}, "
+                  f"abs={difference[location].item():.9g}")
+            for origin, contribution in contributions:
+                print(f"  tile {origin}: contribution at max={contribution[location].item():.9g}, "
+                      f"tile max abs={contribution.abs().max().item():.9g}")
         _assert_spatial_regions_match(
             streamed_image.grad, image.grad, (9, 9), 1, "CUDA input gradient"
         )
@@ -83,3 +111,4 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
         torch.cuda.synchronize()
     finally:
         handle.remove()
+
