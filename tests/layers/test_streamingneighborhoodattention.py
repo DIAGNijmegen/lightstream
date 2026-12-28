@@ -504,6 +504,165 @@ def _manual_halo_tiles(module, image, query_shape):
     return torch.cat(rows, dim=-2)
 
 
+def _trace_attention_tile_divergence(
+    model, image, upstream, query_shape, streaming_tile_shape=None, registry=None
+):
+    """Report bounded full-frame versus independently differentiated tile traces.
+
+    Intermediate values are compared only at owned queries, in image coordinates.
+    Each full-frame VJP uses upstream gradients restricted to the same queries as
+    its tile. This distinguishes local differences from gradient summation.
+    """
+    full_model = copy.deepcopy(model)
+    tile_model = copy.deepcopy(model)
+    full_layers = list(full_model) if isinstance(full_model, nn.Sequential) else [full_model]
+    tile_layers = list(tile_model) if isinstance(tile_model, nn.Sequential) else [tile_model]
+    radii = [layer.directional_spatial_support.top for layer in full_layers]
+    radius = sum(radii)
+    minimum_extent = max(
+        layer.kernel_size[0] * layer.dilation[0] for layer in full_layers
+    )
+    full_records = {}
+    tile_records = {}
+    handles = []
+
+    def install_hooks(layers, records):
+        for layer_index, layer in enumerate(layers):
+            def capture_proj_input(_module, inputs, key=(layer_index, "proj_input")):
+                records[key] = inputs[0].detach()
+            handles.append(layer.attention.proj.register_forward_pre_hook(capture_proj_input))
+            for name, module in (
+                ("qkv", layer.attention.qkv),
+                ("proj", layer.attention.proj),
+                ("output", layer),
+            ):
+                def capture(_module, _inputs, output, key=(layer_index, name)):
+                    records[key] = output.detach()
+                handles.append(module.register_forward_hook(capture))
+
+    # Each entry summarizes all tiles, including the first tile that fails.
+    summaries = {}
+
+    def compare(label, actual, expected, tile_origin):
+        difference = (actual.detach() - expected.detach()).abs()
+        mismatch = ~torch.isclose(actual.detach(), expected.detach(), rtol=2e-4, atol=2e-5)
+        count = int(mismatch.sum().item())
+        flat = int(difference.argmax().item())
+        index = []
+        for size in reversed(difference.shape):
+            index.append(flat % size)
+            flat //= size
+        index = tuple(reversed(index))
+        maximum = float(difference.max().item())
+        summary = summaries.setdefault(label, {
+            "comparisons": 0, "mismatched": 0, "first": None, "maximum": -1.0,
+            "max_tile": None, "max_index": None,
+        })
+        summary["comparisons"] += 1
+        summary["mismatched"] += count
+        if count and summary["first"] is None:
+            summary["first"] = tile_origin
+        if maximum > summary["maximum"]:
+            summary["maximum"] = maximum
+            summary["max_tile"] = tile_origin
+            summary["max_index"] = index
+
+    def interval(start, end, extent):
+        lower = max(0, start - radius)
+        upper = min(extent, end + radius)
+        missing = max(0, minimum_extent - (upper - lower))
+        grow_right = min(missing, extent - upper)
+        upper += grow_right
+        lower -= missing - grow_right
+        if lower < 0 or upper - lower < minimum_extent:
+            raise ValueError("diagnostic tile cannot satisfy NATTEN minimum extent")
+        return lower, upper
+
+    try:
+        install_hooks(full_layers, full_records)
+        install_hooks(tile_layers, tile_records)
+        full_input = image.detach().clone().requires_grad_(True)
+        full_output = full_model(full_input)
+        full_parameters = dict(full_model.named_parameters())
+        tile_parameters = dict(tile_model.named_parameters())
+        assert full_parameters.keys() == tile_parameters.keys()
+        accumulated = {name: torch.zeros_like(value) for name, value in full_parameters.items()}
+        accumulated_input = torch.zeros_like(full_input)
+        height, width = image.shape[-2:]
+        for y in range(0, height, query_shape[0]):
+            bottom = min(y + query_shape[0], height)
+            y0, y1 = interval(y, bottom, height)
+            for x in range(0, width, query_shape[1]):
+                right = min(x + query_shape[1], width)
+                x0, x1 = interval(x, right, width)
+                origin = (y, x)
+                tile_input = image[:, :, y0:y1, x0:x1].detach().clone().requires_grad_(True)
+                tile_records.clear()
+                tile_output = tile_model(tile_input)
+                for layer_index in range(len(full_layers)):
+                    for name in ("qkv", "proj_input", "proj", "output"):
+                        full_value = full_records[(layer_index, name)]
+                        tile_value = tile_records[(layer_index, name)]
+                        if name == "output":
+                            full_region = full_value[:, :, y:bottom, x:right]
+                            tile_region = tile_value[:, :, y-y0:bottom-y0, x-x0:right-x0]
+                        else:
+                            full_region = full_value[:, y:bottom, x:right, :]
+                            tile_region = tile_value[:, y-y0:bottom-y0, x-x0:right-x0, :]
+                        compare(f"layer{layer_index}.{name}", tile_region, full_region, origin)
+
+                restricted = torch.zeros_like(full_output)
+                restricted[:, :, y:bottom, x:right] = upstream[:, :, y:bottom, x:right]
+                full_gradients = torch.autograd.grad(
+                    full_output, (full_input, *full_parameters.values()),
+                    restricted, retain_graph=True,
+                )
+                tile_gradients = torch.autograd.grad(
+                    tile_output[:, :, y-y0:bottom-y0, x-x0:right-x0],
+                    (tile_input, *tile_parameters.values()),
+                    upstream[:, :, y:bottom, x:right],
+                )
+                compare("input.vjp", tile_gradients[0], full_gradients[0][:, :, y0:y1, x0:x1], origin)
+                accumulated_input[:, :, y0:y1, x0:x1] += tile_gradients[0]
+                outside = full_gradients[0].clone()
+                outside[:, :, y0:y1, x0:x1] = 0
+                compare("input.outside_halo", outside, torch.zeros_like(outside), origin)
+                for (name, _), full_gradient, tile_gradient in zip(
+                    full_parameters.items(), full_gradients[1:], tile_gradients[1:]
+                ):
+                    compare(f"parameter.{name}.vjp", tile_gradient, full_gradient, origin)
+                    accumulated[name] += tile_gradient
+
+        dense_gradients = torch.autograd.grad(
+            full_output, (full_input, *full_parameters.values()), upstream
+        )
+        compare("input.sum", accumulated_input, dense_gradients[0], "all")
+        for (name, _), dense_gradient in zip(full_parameters.items(), dense_gradients[1:]):
+            compare(f"parameter.{name}.sum", accumulated[name], dense_gradient, "all")
+        if streaming_tile_shape is not None:
+            streaming = StreamingCNN(
+                copy.deepcopy(model), tile_shape=streaming_tile_shape,
+                registry=registry, copy_to_gpu=True, statistics_on_cpu=False,
+            )
+            streaming_input = image.detach().clone().requires_grad_(True)
+            streaming_output = streaming(streaming_input)
+            compare("streaming.output", streaming_output, full_output.detach(), "all")
+            streaming.backward(streaming_input, upstream)
+            compare("streaming.input", streaming_input.grad, dense_gradients[0], "all")
+            compare("streaming.input_vs_manual", streaming_input.grad, accumulated_input, "all")
+            streaming_parameters = dict(streaming.stream_module.named_parameters())
+            assert streaming_parameters.keys() == full_parameters.keys()
+            for (name, _), dense_gradient in zip(full_parameters.items(), dense_gradients[1:]):
+                compare(f"streaming.parameter.{name}", streaming_parameters[name].grad, dense_gradient, "all")
+                compare(f"streaming_vs_manual.parameter.{name}", streaming_parameters[name].grad, accumulated[name], "all")
+        print("NATTEN_TRACE: index is local to the compared tensor; tile is the owned query origin")
+        for label, summary in summaries.items():
+            print(f"NATTEN_TRACE {label}: {summary}")
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
 def _assert_named_parameter_state_matches(actual, expected, attribute=None):
     actual_parameters = dict(actual.named_parameters())
     expected_parameters = dict(expected.named_parameters())
@@ -951,6 +1110,13 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
         copy_to_gpu=True, statistics_on_cpu=False,
     )
 
+    if os.environ.get("LIGHTSTREAM_NATTEN_TRACE") == "1":
+        _trace_attention_tile_divergence(
+            base, shared_input, upstream, query_shape,
+            streaming_tile_shape=(batch, channels, *tile_hw),
+            registry=_parity_registry() if dilation == 2 else None,
+        )
+
     full_output = full_module(full_input)
     manual_output = _manual_halo_tiles(manual_module, manual_input, query_shape)
     streaming_output = streaming(streaming_input)
@@ -1088,6 +1254,13 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
         )
         streaming_input = full_input.detach().clone().requires_grad_(True)
         upstream = torch.randn_like(full_input)
+
+        if cycle == 0 and os.environ.get("LIGHTSTREAM_NATTEN_TRACE") == "1":
+            _trace_attention_tile_divergence(
+                base, full_input, upstream, query_shape,
+                streaming_tile_shape=(batch, channels, *tile_hw),
+                registry=_parity_registry() if second[1] == 2 else None,
+            )
 
         full_output = full_module(full_input)
         streaming_output = streaming(streaming_input)
