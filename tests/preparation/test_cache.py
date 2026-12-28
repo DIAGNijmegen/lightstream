@@ -38,6 +38,7 @@ class _BufferedScale(nn.Module):
         super().__init__()
         self.register_buffer("fusion_weights", torch.empty(1, device="meta"))
         self.register_buffer("_tensor_constant0", torch.empty((), device="meta"))
+        self.register_buffer("_lightstream_fx_constant0", torch.empty((), device="meta"))
         self.identity = nn.Identity()
         self.fail = False
 
@@ -49,17 +50,16 @@ class _BufferedScale(nn.Module):
 
 
 def _vary_fx_names(monkeypatch):
-    """Force distinct reservations even when each trace starts with a clean root."""
+    """Make reliance on the default FX allocator observable on a warm trace."""
+    from itertools import count
+
     reserve = torch.fx.Tracer.get_fresh_qualname
-    names = []
+    indices = count()
 
     def reserve_distinct(tracer, prefix):
-        name = reserve(tracer, f"{prefix}capture_{len(names)}_")
-        names.append(name)
-        return name
+        return reserve(tracer, f"{prefix}capture_{next(indices)}_")
 
     monkeypatch.setattr(torch.fx.Tracer, "get_fresh_qualname", reserve_distinct)
-    return names
 
 
 def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
@@ -75,13 +75,14 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
     original_names = set(vars(model))
     weights = model.fusion_weights
     sentinel = model._tensor_constant0
-    reservations = _vary_fx_names(monkeypatch)
+    _vary_fx_names(monkeypatch)
     trace = trace_calls(model, default_registry())
     assert set(vars(model)) == original_names
     assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
     assert trace.graph.get_submodule("identity") is model.identity
     (target,) = (node.target for node in trace.graph.graph.nodes if node.op == "get_attr")
-    assert target != "_tensor_constant0" and not hasattr(model, target)
+    assert target not in ("_tensor_constant0", "_lightstream_fx_constant0")
+    assert not hasattr(model, target)
     assert getattr(trace.graph, target).shape == ()
 
     _, calls = plan_resolved_trace(trace, (8, 10), 3)
@@ -91,11 +92,9 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
         bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
         assert bound.output_sizes((11, 13)) == ((11, 13),)
         assert not hasattr(candidate, target)
+        assert [node.target for node in fresh.graph.graph.nodes if node.op == "get_attr"] == [target]
 
-    assert len(set(reservations)) >= 3
-
-    # Reuse the cold reservation so dtype alone invalidates the cache.
-    reservations.clear()
+    # A stable graph-local name must still carry the dtype check.
     changed = trace_calls(model.double(), default_registry())
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, changed, bind_calls(changed), (8, 10), 3)
@@ -112,7 +111,6 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
     first = trace_calls(named, default_registry())
     _, named_calls = plan_resolved_trace(first, (8, 10), 3)
     named_cache = encode_analytical_cache(first, named_calls, (8, 10), 3)
-    reservations.clear()
     named.scale_name = "_tensor_constant1"
     second = trace_calls(named, default_registry())
     with pytest.raises(ValueError, match="fingerprint"):
@@ -133,7 +131,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
     sentinel = model._tensor_constant0
     weights = model.fusion_weights
     original_names = set(vars(model))
-    reservations = _vary_fx_names(monkeypatch)
+    _vary_fx_names(monkeypatch)
     inspection = trace_geometry(model)
     (target,) = (node.target for node in inspection.graph.graph.nodes if node.op == "get_attr")
     assert getattr(inspection.graph, target).shape == ()
@@ -149,9 +147,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
     cold = trace_calls(deepcopy(original), default_registry())
     _, calls = plan_resolved_trace(cold, (8, 10), 3)
     cache = encode_analytical_cache(cold, calls, (8, 10), 3)
-    fresh = trace_calls(live, default_registry())
-    assert len(set(reservations)) >= 3
-    bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
+    fresh = trace_calls(live, default_registry())    bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
     assert bound.output_sizes((11, 13)) == ((11, 13),)
     assert fresh.graph.get_submodule("identity") is live.identity
     assert all(not hasattr(candidate, target) for candidate in (model, original, live))
