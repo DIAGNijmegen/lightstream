@@ -11,7 +11,7 @@ from torch import nn
 @pytest.mark.cuda
 @pytest.mark.natten
 @pytest.mark.cuda_integration
-def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
+def test_direct_engine_real_natten_cuda_forward_backward(tmp_path, monkeypatch):
     required = os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1"
     if required:
         import natten
@@ -27,6 +27,10 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path):
         _make_natten,
     )
 
+    # Full-image and tile-wise backward use different TF32 operation shapes.
+    # Check FP32 parity without TF32 rounding; monkeypatch restores both flags.
+    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", False)
+    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
     assert natten.__version__ == SUPPORTED_NATTEN_VERSION
     torch.manual_seed(101)
     reference = nn.Sequential(
