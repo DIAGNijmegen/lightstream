@@ -88,7 +88,7 @@ T28 adds `tests/layers/test_attention_layer_contract.py` for projection aliases 
 
 T27 adds `tests/layers/test_normalization_contract.py` for hook types, normalization children, aliases and placement. Existing assertions remain in place.
 
-T09 adds `tests/extensions/test_registry.py` for external registration, isolated defaults and constant operand binding. Existing assertions remain in place.
+T09 adds `tests/extensions/test_extension_registry.py` for external registration, isolated defaults and constant operand binding. Existing assertions remain in place.
 
 T25 adds `tests/layers/test_convolution_installation.py` for tied weight bindings, reduced precision and replay position. Existing assertions remain in place.
 
