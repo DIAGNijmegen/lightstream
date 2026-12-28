@@ -38,6 +38,7 @@ class _BufferedScale(nn.Module):
         super().__init__()
         self.register_buffer("fusion_weights", torch.empty(1, device="meta"))
         self.register_buffer("_tensor_constant0", torch.empty((), device="meta"))
+        self.register_buffer("_lightstream_fx_constant0", torch.empty((), device="meta"))
         self.identity = nn.Identity()
         self.fail = False
 
@@ -48,8 +49,21 @@ class _BufferedScale(nn.Module):
         return result
 
 
-def test_lifted_buffer_preserves_model_and_strict_cache_identity():
-    """A fresh trace and a copied oracle must resolve the same constant target."""
+def _vary_fx_names(monkeypatch):
+    """Make reliance on the default FX allocator observable on a warm trace."""
+    from itertools import count
+
+    reserve = torch.fx.Tracer.get_fresh_qualname
+    indices = count()
+
+    def reserve_distinct(tracer, prefix):
+        return reserve(tracer, f"{prefix}capture_{next(indices)}_")
+
+    monkeypatch.setattr(torch.fx.Tracer, "get_fresh_qualname", reserve_distinct)
+
+
+def test_lifted_buffer_preserves_model_and_strict_cache_identity(monkeypatch):
+    """Strict reuse ignores FX reservations while preserving named tensor identity."""
     from copy import deepcopy
 
     from lightstream.core.analytical_geometry.binding import bind_calls
@@ -61,12 +75,14 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity():
     original_names = set(vars(model))
     weights = model.fusion_weights
     sentinel = model._tensor_constant0
+    _vary_fx_names(monkeypatch)
     trace = trace_calls(model, default_registry())
     assert set(vars(model)) == original_names
     assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
     assert trace.graph.get_submodule("identity") is model.identity
     (target,) = (node.target for node in trace.graph.graph.nodes if node.op == "get_attr")
-    assert target != "_tensor_constant0" and not hasattr(model, target)
+    assert target not in ("_tensor_constant0", "_lightstream_fx_constant0")
+    assert not hasattr(model, target)
     assert getattr(trace.graph, target).shape == ()
 
     _, calls = plan_resolved_trace(trace, (8, 10), 3)
@@ -76,14 +92,32 @@ def test_lifted_buffer_preserves_model_and_strict_cache_identity():
         bound = decode_analytical_cache(cache, fresh, bind_calls(fresh), (8, 10), 3)
         assert bound.output_sizes((11, 13)) == ((11, 13),)
         assert not hasattr(candidate, target)
+        assert [node.target for node in fresh.graph.graph.nodes if node.op == "get_attr"] == [target]
 
-    # Stable generated names must still carry the original dtype check.
+    # A stable graph-local name must still carry the dtype check.
     changed = trace_calls(model.double(), default_registry())
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, changed, bind_calls(changed), (8, 10), 3)
 
+    # A model-owned name still identifies a specific input, even when it
+    # resembles an FX constant and the other buffer has identical metadata.
+    class NamedScale(_BufferedScale):
+        def forward(self, image):
+            return getattr(self, self.scale_name) * self.identity(image)
 
-def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
+    named = NamedScale()
+    named.register_buffer("_tensor_constant1", torch.empty_like(named._tensor_constant0))
+    named.scale_name = "_tensor_constant0"
+    first = trace_calls(named, default_registry())
+    _, named_calls = plan_resolved_trace(first, (8, 10), 3)
+    named_cache = encode_analytical_cache(first, named_calls, (8, 10), 3)
+    named.scale_name = "_tensor_constant1"
+    second = trace_calls(named, default_registry())
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(named_cache, second, bind_calls(second), (8, 10), 3)
+
+
+def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypatch):
     """Inspect an indexed fusion weight before copying the oracle and live model."""
     from copy import deepcopy
 
@@ -97,6 +131,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies():
     sentinel = model._tensor_constant0
     weights = model.fusion_weights
     original_names = set(vars(model))
+    _vary_fx_names(monkeypatch)
     inspection = trace_geometry(model)
     (target,) = (node.target for node in inspection.graph.graph.nodes if node.op == "get_attr")
     assert getattr(inspection.graph, target).shape == ()

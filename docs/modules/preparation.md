@@ -92,6 +92,8 @@ Use `engine.get_tile_cache()` for a defensive copy. Feed it to a new `prepare_st
 
 A current cache contains `schema`, `fingerprint`, `plan` and `digest`. The fingerprint includes graph wiring and operand order, registrations and versions, operator configuration, tile size, modes and output structure. New ordinary weight values with the same geometry can reuse the plan. A changed stride, graph edge or provider version can force regeneration. The file holds primitive data. Operators, images, autograd state and gradients stay out of it.
 
+When a trace lifts a tensor such as `weights[0]`, Lightstream gives it a temporary name in capture order. The graph keeps the tensor after tracing releases the temporary attribute on the model. Named buffers retain their original paths. A fresh copy can reuse the same plan when the graph and metadata match. Changing an attribute path, shape or dtype still invalidates strict reuse.
+
 ### Migrate a measured cache
 
 Preserve the old file if you still need the old revision. Choose a fresh `tile_cache_path` and prepare the native model once in ordinary mode. Persist the new plan and repeat with `cache_only=True`. A retired measured dictionary can also be supplied in ordinary mode for regeneration. Retrieve the new analytical dictionary from the returned engine. Strict mode rejects the old schema. Never rename legacy fields or copy their border values into a new plan.

@@ -56,12 +56,19 @@ class _ConstantCleanupTracer(Tracer):
     def __init__(self):
         super().__init__()
         self._fresh_attributes = []
+        self._next_constant = 0
 
     def get_fresh_qualname(self, prefix):
-        """Track names FX reserves for constants it lifts onto the root."""
-        name = super().get_fresh_qualname(prefix)
-        self._fresh_attributes.append(name)
-        return name
+        """Reserve a trace-local attribute before FX names the node and its uses."""
+        # FX can choose different suffixes across captures. The generated name
+        # also becomes a binding ID in dependent operands. Allocate it once at
+        # the source, without rewriting genuine model paths in the fingerprint.
+        while True:
+            name = f"_lightstream_fx_constant{self._next_constant}"
+            self._next_constant += 1
+            if not hasattr(self.root, name):
+                self._fresh_attributes.append(name)
+                return name
 
     def trace_module(self, model):
         """Let the graph capture lifted constants before releasing them on the model."""
