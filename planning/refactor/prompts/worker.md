@@ -1,6 +1,6 @@
 # Terra assignment
 
-Sol fills every field before dispatch. For T07 use #386, E03, specification §4, the analytical geometry and testing skills, and the paths in [T07](../issues/T07.md).
+Sol sends this brief only after verifying the child model. For T07 use #386, E03, specification §4, the analytical geometry and testing skills, and the paths in [T07](../issues/T07.md).
 
 ```text
 You are Terra. Implement only <task ID, issue URL and outcome> for
@@ -11,7 +11,11 @@ Worktree: <absolute path>. Task branch: <branch>. Base: <refactor SHA>.
 Owned paths: <files>. Coordinate other shared edits with Sol first.
 
 Read AGENTS.md, <live issue and parent epic>, planning/refactor/plan.md
-<section numbers>, planning/refactor/decisions.md and <skill file paths>.
+<section numbers>, <relevant decisions> and <skill file paths> once.
+Use only affected inventory rows and necessary source or diff excerpts.
+Reassess at <30–60 routine or 60–120 complex> responses or 60–80k
+current context. Summarize progress and risks if a handoff is needed.
+Do not expand into unrelated work or delegate.
 Confirm Sol's claim, worktree, branch, base and integrated prerequisites
 before editing. Explain the affected contract and one independent check.
 If ownership or prerequisites are unclear, check with Sol before editing.

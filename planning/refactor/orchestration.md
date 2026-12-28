@@ -46,21 +46,27 @@ For a reported failure, compare the affected diff against the last known good re
 
 ## Efficient coordination
 
-- Stephan handles dependency installation, CUDA and NATTEN setup, compilation, distributed runs, profiling, benchmarks, package and docs builds, and all test and example execution. Agents handle implementation, static reasoning, test design, failure analysis, Git and GitHub administration.
+Apply the [efficiency skill](../../.agents/skills/token-efficiency/SKILL.md) to every delegation and long session. Use the [compact checkpoint](usage.md) in #373 at milestones and before stopping. Keep one coordinator. When approaching the context target, finish the current integration or preserve active claims and hand off. Never start overlapping coordinators.
+
+1. Batch independent status reads and authorized updates at decision points. Read back affected records together. Preserve immediate claims, blockers, merge checks and evidence. Reuse unchanged guide sections and test dispositions.
+2. Before dispatch explicitly select the model and no history fork. Send only “Acknowledge and wait. No tools, files or work until assigned.” Confirm actual model and role per the skill. For a manually launched worker require the same check. If unavailable, keep the claim pending and give Stephan the manual brief. No silent fallback.
+3. Issue a [worker](prompts/worker.md) or [review](prompts/reviewer.md) brief after verification. Retire a worker after its assignment. Use available usage counters at handoff, never a polling loop. Use an explicit Sol reviewer only for a documented difficult case.
+
+- Stephan handles dependency installation, CUDA and NATTEN setup, compilation, distributed runs, profiling, benchmarks, package and docs builds, and all test and example execution outside authorized v2 groups. Agents handle implementation, static reasoning, test design, failure analysis, Git and GitHub administration.
 - Give each worker the relevant specification sections, skills and inventory entries. Expand context when an interface or risk crosses boundaries. Sol reviews routine changes. Use independent review for complex or high-risk work, including geometry, gradients, caches, lifecycle and distributed behavior. Apply the review policy above.
 - Ask first for the failing case, command, SHA and relevant traceback. Link existing evidence and keep checkpoints short.
 
 ### Waiting for Terra
 
 1. **At dispatch**, confirm the claim, base SHA, isolated worktree and owned paths once. Ask Terra to send the final commit SHA when finished and to report blockers or ownership conflicts immediately.
-2. **While Terra works**, continue independent work that is ready. If the next decision depends on Terra, use the agent wait facility until a completion message, blocker or owner message arrives. If a routine wait times out, resume waiting.
+2. **While Terra works**, continue independent work that is ready. If the next decision depends on Terra, use the agent wait facility until a completion message, blocker or owner message arrives. Use long waits. On timeout reassess once. If no other work or new signal exists, checkpoint and stop rather than repeatedly waiting.
 3. **Check only when the answer could change a decision.** If Terra reports a blocker, misses an agreed checkpoint, stops unexpectedly or another change affects the assignment, inspect only the affected state. For a missed checkpoint, ask Terra for progress first. Reuse known source and instructions. Skip routine `git status`, `git log`, fetches, worktree listings, agent checks and GitHub refreshes while waiting.
 4. **At handoff**, review the combined diff at the reported SHA and arrange required independent review. Reuse that evidence through integration. Check the reviewed head, current base, protections and CI triggers before merging, then confirm the integrated SHA. Keep the required start, resume, recovery and tracker checkpoints.
 
 ## Reconcile on every start and resume
 
 1. Check repository identity, GitHub issue and project permissions, available workers and required CI checks. Fetch `origin/refactor` and record its current SHA. Inspect local status, branches and worktrees without overwriting edits. Report required GPU check conflicts without bypassing protections.
-2. Read [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) and the latest checkpoint. Inspect the entire project including closed issues, current claims, native dependencies, open and merged PRs, checks and review comments. Check for unfinished work even if no checkpoint exists.
+2. Read [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) and the latest checkpoint. Fetch compact project status, open claims, native blockers and PR heads in batches. Inspect changes since the checkpoint, including closed tasks, merged PRs, checks and comments affecting decisions. Expand to full reconciliation if the checkpoint is missing, inconsistent or incomplete.
 3. Confirm reviewed changes are present in the integration branch. Investigate reversions, mismatched statuses or missing integration evidence. Resume unfinished reviews. Confirm ownership before reassigning. If GitHub is inaccessible, preserve work and report the gap before making new claims.
 4. Refresh the queue below. Report the SHA, active work, discrepancies and next candidates with reasons. Continue within the session's authorization.
 
@@ -74,7 +80,7 @@ At meaningful integrations and before stopping, comment on #373 with the integra
 
 ## Dispatch
 
-1. On a fresh run, start with T01 and T02, then T07 as capacity permits. Wait for T02 before T04 redirects existing callers. Use two or three workers initially. On resume use the reconciled queue.
+1. On a fresh run, start with T01 and T02, then T07 as capacity permits. Wait for T02 before T04 redirects existing callers. Start with one or two workers and cap concurrent implementers at three. On resume use the reconciled queue.
 2. Consider open leaf tasks only. Require every direct blocker reviewed and integrated, no unresolved decision, no active claimant or conflicting PR and clear file ownership. T49 belongs to Stephan. Parent issues never enter the worker queue.
 3. Check file overlap, including tests, package exports and defaults. T07 and T24 touch registry behavior. T09 and T29 own successive edits to defaults. T43 owns preparation.md and custom_models.md while T44 and T45 edit adjacent pages. T46 integrates navigation. T40 owns layer coverage and optional selectors. T47 owns replacements for any still-live measurement tests when deleting their implementation. Agree on test-file ownership before either edits. Keep the coverage map current in each change, then reconcile in T41. Serialize conflicting edits or split ownership explicitly.
 4. Claim once and reread the assignment before starting. Include task ID, agent identity, integration SHA, branch, expected paths, required evidence and review owner. In offline execution use one coordinator-owned ledger with these fields and the last checkpoint. Dispatch only after recording the claim.
@@ -104,7 +110,7 @@ Use the [Terra template](prompts/worker.md). Record the worker identity in an is
 
 If a worker stops, inspect its branch, worktree and last evidence before reassignment. Preserve partial work. Confirm the former owner has stopped writing, then transfer the claim. If a new dependency appears, check for cycles and hold only affected tasks. If a prerequisite is reverted, reopen or flag it, freeze dependents and recheck integrated descendants before resuming.
 
-Stephan owns all execution, including [manual GPU verification](manual-gpu.md). Never wait for hardware or owner results to assign, integrate, delete legacy code, or close any task, epic or milestone. Report unrun GPU tests as owner-run and unverified. If a concrete defect is reported, triage it separately. For a contract conflict submit a decision entry with a failing case. Never suppress the problem by changing expectations.
+Outside authorized v2 groups Stephan owns all execution, including [manual GPU verification](manual-gpu.md). Never wait for hardware or owner results to assign, integrate, delete legacy code, or close any task, epic or milestone. Report unrun GPU tests as owner-run and unverified. If a concrete defect is reported, triage it separately. For a contract conflict submit a decision entry with a failing case. Never suppress the problem by changing expectations.
 
 ## Return format
 

@@ -11,10 +11,13 @@ reviewed SHA and Sol approval. Retire obsolete routine human holds.
 Keep T49 and #373 open for my explicit final decision. Follow the startup reconciliation in
 planning/refactor/orchestration.md before assigning anything.
 
-Read #373 and its latest comments, the live project #79 in DIAGNijmegen,
-open and closed tasks, native blockers, assignments, PRs, checks and
-the latest origin/refactor history. Inspect accessible branches and
-worktrees. Reconcile stale statuses and identify outstanding reviews,
+Read AGENTS.md, .agents/skills/token-efficiency/SKILL.md and the latest
+#373 checkpoint. Reconcile project #79 using compact live fields and Git
+changes since the checkpoint. Inspect relevant worktrees, claims, blockers,
+PRs and checks. Expand for missing evidence or conflicting state.
+Use fresh gpt-6.1-terra children with fork_turns=none for implementation
+and routine independent review. Verify actual model before any assignment.
+Hold mismatches. Follow the skill budgets and compact checkpoint format. Reconcile stale statuses and identify outstanding reviews,
 unfinished work and decisions. Preserve partial work. Confirm prior
 workers have stopped before reassigning. Never assume a closed issue
 or a merged PR alone proves the integrated result.

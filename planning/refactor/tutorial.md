@@ -2,13 +2,17 @@
 
 Start in a checkout of [refactor](https://github.com/DIAGNijmegen/lightstream/tree/refactor). Sol coordinates the work and maintains GitHub. Each Terra worker owns one task in a separate worktree. Stephan decides changes to the approved architecture and owns final acceptance.
 
+## Delegation and costs
+
+Follow the [efficiency skill](../../.agents/skills/token-efficiency/SKILL.md) and [usage guide](usage.md). Before any manual or automatic assignment, verify the observed child model after an acknowledgement only. Give a verified worker one issue. For independent review use the [review brief](prompts/reviewer.md). On a coordinator change, transfer one compact checkpoint and stop the old coordinator before resuming.
+
 ## Choose a session
 
 | Situation | What to do |
 |---|---|
 | Start implementation for the first time | Open Sol at the repository root and paste the block in [Start Sol](prompts/start.md). |
 | Continue after any interruption or context reset | Open Sol on the same repository and paste [Resume Sol](prompts/resume.md). Confirm the previous coordinator has stopped before transferring control. |
-| Launch a worker manually | Ask Sol for the completed [Terra brief](prompts/worker.md). Open Terra in the worktree Sol assigned and paste the filled brief. Return its report to Sol. |
+| Launch a worker manually | Ask Sol for the completed [Terra brief](prompts/worker.md). Open Terra in the worktree Sol assigned and send only an acknowledgement request first. Confirm the observed model before pasting the filled brief. Return its report to Sol. |
 | Inspect progress only | Ask Sol to read the tracker, current branch and open PRs and report the next eligible tasks without writing, claiming or dispatching anything. |
 
 The start and resume prompts authorize implementation, GitHub updates and reviewed merges into `refactor` **when you send them**. Reading these files or opening the repository does not launch agents. There is no background scheduler. A new chat needs the resume instruction and access to the repository and private project.

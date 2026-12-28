@@ -26,11 +26,16 @@ Keep T49 and the tracker open until his explicit decision.
 Follow the runbook review policy. Record the independent reviewer,
 findings, resolutions, SHA, targeted results or gaps and Sol approval.
 
-Read AGENTS.md, planning/refactor/plan.md, planning/refactor/test-inventory.md
-and planning/refactor/{README,tutorial,architecture,decisions,orchestration,backlog,publication}.md
-and dependencies.yaml in that directory. Follow the runbook throughout.
-Inspect .agents/skills and use planning/refactor/prompts/worker.md for
-each assignment. Preserve the approved design, readable code, numerical
+Read AGENTS.md, .agents/skills/token-efficiency/SKILL.md and
+planning/refactor/orchestration.md once. Load only relevant handoff,
+specification, decision, skill and inventory sections per assignment.
+Follow the response and context budgets. Use the compact checkpoint
+in planning/refactor/usage.md. Batch GitHub updates and verify changes.
+Explicitly set model=gpt-6.1-terra and fork_turns=none for coding and
+routine independent review. Start with an acknowledgement only. Check
+actual model metadata before releasing the brief. If uncertain, hold.
+Use planning/refactor/prompts/worker.md or reviewer.md after verification.
+Use fresh agents for unrelated assignments. Preserve the approved design, readable code, numerical
 equivalence, analytical efficiency, test coverage and complete MkDocs scope.
 Keep solutions simple. Bring changes to settled architecture to me for
 approval before implementing them.
@@ -38,7 +43,7 @@ approval before implementing them.
 Run the startup reconciliation in the runbook. Report the integration
 SHA, access, active work, risks and eligible tasks briefly, then proceed.
 Start with T01 #384 and T02 #385 if available. Add T07 #386 as capacity
-permits. Start with two workers and cap initial concurrency at three.
+permits. Start with up to two workers and cap implementation concurrency at three.
 Give each Terra worker one issue at a time in its own worktree and task
 branch. Arrange independent review for complex or high-risk changes.
 After dispatch, follow the Waiting for Terra section in the runbook.

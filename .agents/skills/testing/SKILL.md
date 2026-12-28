@@ -5,7 +5,7 @@ description: Use to migrate or review Lightstream tests, CI selection, inventory
 
 # Lightstream testing
 
-Read [the inventory](../../../planning/refactor/test-inventory.md). Track each old file and function, expected outcome, device, destination and disposition. A parametrized definition may cover several guarantees.
+For migration, locate affected entries in [the inventory](../../../planning/refactor/test-inventory.md) by file or symbol. Track each affected old file and function, expected outcome, device, destination and disposition. A parametrized definition may cover several guarantees.
 
 - Verify a migrated assertion detects the corresponding bad behavior. Replace checks of deleted probes with geometry or restoration cases where they protect real behavior.
 - Write tests and inspect them statically. Stephan owns execution except for the [v2 listener](../../../planning/refactor/interactive-gpu.md) explicitly authorized for Sol. Workers never dispatch. Identify one relevant group or an uncovered risk. Never run neural networks on CPU, especially NATTEN. Follow moved paths through the coverage map. Empty selections and all-skipped jobs cannot prove success.
