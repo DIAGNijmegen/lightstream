@@ -104,10 +104,25 @@ def _assert_close_with_diagnostics(
     coordinate_space=None,
 ):
     """Assert closeness and report useful CUDA parity diagnostics on failure."""
+    try:
+        torch.testing.assert_close(actual, expected, rtol=rtol, atol=atol)
+        return
+    except AssertionError as error:
+        original_error = str(error)
+    if not isinstance(actual, torch.Tensor) or not isinstance(expected, torch.Tensor):
+        raise AssertionError(f"{quantity}: {original_error}")
+    if (actual.shape != expected.shape or actual.dtype != expected.dtype
+            or actual.device != expected.device or actual.layout != expected.layout
+            or actual.numel() == 0):
+        raise AssertionError(f"{quantity}: {original_error}")
+
     actual_detached = actual.detach()
     expected_detached = expected.detach()
     absolute_difference = (actual_detached - expected_detached).abs()
     maximum_absolute_difference = absolute_difference.max().item()
+    mismatch_count = (
+        ~torch.isclose(actual_detached, expected_detached, rtol=rtol, atol=atol)
+    ).sum().item()
     maximum_magnitude = torch.maximum(
         actual_detached.abs().max(), expected_detached.abs().max()
     ).item()
@@ -130,18 +145,18 @@ def _assert_close_with_diagnostics(
         context.append(f"parameter={parameter_name!r}")
     if cycle is not None:
         context.append(f"cycle={cycle}")
-    if actual_detached.ndim >= 4:
-        flat_index = int(absolute_difference.argmax().item())
-        maximum_index = []
-        for size in reversed(absolute_difference.shape):
-            maximum_index.append(flat_index % size)
-            flat_index //= size
-        maximum_index.reverse()
-        context.append(
-            "max_diff_index="
-            f"(channel={maximum_index[-3]}, y={maximum_index[-2]}, "
-            f"x={maximum_index[-1]})"
-        )
+    flat_index = int(absolute_difference.argmax().item())
+    maximum_index = []
+    for size in reversed(absolute_difference.shape):
+        maximum_index.append(flat_index % size)
+        flat_index //= size
+    maximum_index.reverse()
+    index = tuple(maximum_index)
+    context.append(f"max_diff_index={index}")
+    context.append(
+        f"actual_at_max={actual_detached[index].item():.9g}, "
+        f"expected_at_max={expected_detached[index].item():.9g}"
+    )
     if streaming is not None and coordinate_space not in {"input", "output"}:
         raise ValueError(
             "coordinate_space must be 'input' or 'output' when streaming "
@@ -196,12 +211,27 @@ def _assert_close_with_diagnostics(
             f"(y={boundary_kind(y, y_boundaries, rows, step_y)}, "
             f"x={boundary_kind(x, x_boundaries, columns, step_x)})"
         )
+    convolution = getattr(torch.backends.cudnn, "conv", None)
+    if hasattr(convolution, "fp32_precision"):
+        precision = (
+            f"matmul_fp32={torch.backends.cuda.matmul.fp32_precision}, "
+            f"cudnn_conv_fp32={convolution.fp32_precision}"
+        )
+    else:
+        precision = (
+            f"float32_matmul_precision={torch.get_float32_matmul_precision()}, "
+            f"cudnn_allow_tf32={torch.backends.cudnn.allow_tf32}"
+        )
     message = (
         f"{', '.join(context)}; max_abs_diff={maximum_absolute_difference:.9g}; "
         f"max_rel_diff_away_from_zero={maximum_relative_difference:.9g}; "
-        f"max_tensor_magnitude={maximum_magnitude:.9g}"
+        f"max_tensor_magnitude={maximum_magnitude:.9g}; "
+        f"mismatched={mismatch_count}/{actual_detached.numel()}; "
+        f"dtype={actual_detached.dtype}; "
+        f"{precision}; "
+        f"{original_error}"
     )
-    torch.testing.assert_close(actual, expected, rtol=rtol, atol=atol, msg=message)
+    raise AssertionError(message)
 
 
 @pytest.mark.cpu_safe
@@ -223,6 +253,9 @@ def test_close_diagnostics_identify_parameter_cycle_and_error_scales():
     assert "max_abs_diff=1" in message
     assert "max_rel_diff_away_from_zero=0.5" in message
     assert "max_tensor_magnitude=2" in message
+    assert "mismatched=1/2" in message
+    assert "max_diff_index=(1,)" in message
+    assert "actual_at_max=2, expected_at_max=1" in message
 
 
 @pytest.mark.cpu_safe
@@ -298,6 +331,30 @@ def natten_backend():
         f"found NATTEN {backend.__version__!r}"
     )
     return backend
+
+
+@pytest.fixture(autouse=True)
+def _natten_diagnostic_ieee_fp32(request, monkeypatch):
+    """Optionally compare real-NATTEN paths under a restored IEEE FP32 policy."""
+    if (request.node.get_closest_marker("natten") is None
+            or os.environ.get("LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE") != "1"):
+        yield
+        return
+
+    convolution = getattr(torch.backends.cudnn, "conv", None)
+    with monkeypatch.context() as policy:
+        if hasattr(convolution, "fp32_precision"):
+            policy.setattr(convolution, "fp32_precision", "ieee")
+            policy.setattr(torch.backends.cuda.matmul, "fp32_precision", "ieee")
+            yield
+        else:
+            precision = torch.get_float32_matmul_precision()
+            policy.setattr(torch.backends.cudnn, "allow_tf32", False)
+            try:
+                torch.set_float32_matmul_precision("highest")
+                yield
+            finally:
+                torch.set_float32_matmul_precision(precision)
 
 
 class _LocalNHWCBackend(nn.Module):
@@ -457,12 +514,12 @@ def _assert_named_parameter_state_matches(actual, expected, attribute=None):
         if attribute is not None:
             actual_value = getattr(actual_value, attribute)
             expected_value = getattr(expected_value, attribute)
-        torch.testing.assert_close(
+        _assert_close_with_diagnostics(
             actual_value,
             expected_value,
             rtol=2e-4,
             atol=2e-5,
-            msg=f"named parameter {name!r} {attribute or 'value'} differs",
+            quantity=f"named parameter {name!r} {attribute or 'value'} differs",
         )
 
 
@@ -489,19 +546,19 @@ def _region_masks(height, width, query_shape, radius):
 
 
 def _assert_spatial_regions_match(actual, expected, query_shape, radius, quantity):
-    torch.testing.assert_close(
-        actual, expected, rtol=2e-4, atol=2e-5, msg=f"complete {quantity}"
+    _assert_close_with_diagnostics(
+        actual, expected, rtol=2e-4, atol=2e-5, quantity=f"complete {quantity}"
     )
     for region, mask in _region_masks(
         *expected.shape[-2:], query_shape, radius
     ).items():
         assert mask.any(), f"test geometry did not create {region}"
-        torch.testing.assert_close(
+        _assert_close_with_diagnostics(
             actual[..., mask],
             expected[..., mask],
             rtol=2e-4,
             atol=2e-5,
-            msg=f"{quantity} differs at {region}",
+            quantity=f"{quantity} differs at {region}",
         )
 
 
@@ -1146,12 +1203,12 @@ def test_shifted_final_tiles_sparse_query_gradients_match_full_frame(
     full_output.backward(upstream)
     streaming.backward(streaming_input, upstream)
 
-    torch.testing.assert_close(
+    _assert_close_with_diagnostics(
         streaming_input.grad,
         full_input.grad,
         rtol=2e-4,
         atol=2e-5,
-        msg=f"input gradient differs for sparse queries at {region}",
+        quantity=f"input gradient differs for sparse queries at {region}",
     )
     full_parameters = dict(full_module.named_parameters())
     streaming_parameters = dict(streaming.stream_module.named_parameters())
@@ -1166,12 +1223,12 @@ def test_shifted_final_tiles_sparse_query_gradients_match_full_frame(
             f"full-frame gradient missing for {name!r}"
         )
         assert streamed_gradient is not None, f"streamed gradient missing for {name!r}"
-        torch.testing.assert_close(
+        _assert_close_with_diagnostics(
             streamed_gradient,
             full_parameter.grad,
             rtol=2e-4,
             atol=2e-5,
-            msg=f"attention parameter gradient {name!r} differs at {region}",
+            quantity=f"attention parameter gradient {name!r} differs at {region}",
         )
 
 

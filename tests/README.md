@@ -172,6 +172,8 @@ python -m pytest -ra -m "cuda and natten and cuda_integration" tests/models/test
 
 Each of the two synthetic variants checks NHWC/NCHW configuration, rejection of unavailable pretrained weights and strict checkpoint restoration. Identical 224 × 224 inputs must give identical CUDA predictions. A mismatch points to configuration, key transfer or backend behavior. The [real backend smoke and parity checks](../MANUAL_CHECKS.md) exercise hooks and gradients separately.
 
+For diagnosing real-NATTEN parity failures in `tests/layers/test_streamingneighborhoodattention.py`, compare the same selected cases with the default precision policy and with `LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1`. The opt-in temporarily selects IEEE FP32 matmul and cuDNN convolution for each NATTEN test and restores the previous settings. It does not change tolerances or establish that a remaining error is numerical. Failure messages include mismatch counts, the maximum-error location and values, and the active precision settings. Preserve both logs for comparison.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
