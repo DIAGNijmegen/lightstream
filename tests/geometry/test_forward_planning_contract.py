@@ -86,13 +86,28 @@ def test_grouped_heads_keep_paths_and_validate_payload_alignment():
     provider = RectangularScale()
     calls = (call("first", "image", (2, 3), provider),
              call("second", "image", (2, 3), provider))
-    plan = build(calls, ("first", "second"), ("out[0]", "out[1]"), ((0, 1),))
+
+    def grouped(payloads):
+        return build(payloads, ("first", "second"), ("out[0]", "out[1]"), ((0, 1),))
+
+    plan = grouped(calls)
     assert plan.reducer_groups == ((0, 1),)
     assert plan.output_paths == ("out[0]", "out[1]")
     assert bind_forward_plan(plan, calls).output_sizes((9, 7)) == ((18, 21), (18, 21))
+
     mismatch = (calls[0], call("second", "image", (1, 3), provider))
-    with pytest.raises(ValueError, match="aligned"):
-        build(mismatch, ("first", "second"), ("out[0]", "out[1]"), ((0, 1),))
+    with pytest.raises(ValueError, match="^reducer payloads require matching extents$"):
+        grouped(mismatch)
+
+    class ShiftedScale(RectangularScale):
+        def forward(self, context):
+            result = super().forward(context)
+            # Equal extents still disagree when the sampling sites differ by half a pixel.
+            return replace(result, output=replace(result.output, origin=(1, 0)))
+
+    shifted = (calls[0], call("second", "image", (2, 3), ShiftedScale()))
+    with pytest.raises(ValueError, match="^reducer payloads require aligned NCHW grids$"):
+        grouped(shifted)
 
 
 def test_keyword_reference_and_unknown_dimensions_are_checked():
