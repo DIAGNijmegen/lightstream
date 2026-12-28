@@ -1,6 +1,7 @@
 import copy
 import math
 import os
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -357,6 +358,59 @@ def _natten_diagnostic_ieee_fp32(request, monkeypatch):
                 yield
             finally:
                 torch.set_float32_matmul_precision(precision)
+
+
+@contextmanager
+def _temporarily_disable_natten_tf32(backend):
+    """Disable NATTEN GEMM TF32 and restore its previous setting on exit."""
+    previous = backend.is_tf32_in_gemm_na_enabled()
+    try:
+        backend.use_tf32_in_gemm_na(False)
+        if backend.is_tf32_in_gemm_na_enabled():
+            raise AssertionError("NATTEN GEMM TF32 remained enabled")
+        yield
+    finally:
+        backend.use_tf32_in_gemm_na(previous)
+
+
+@pytest.fixture(autouse=True)
+def _natten_diagnostic_disable_tf32(request):
+    """Optionally scope NATTEN GEMM TF32 off to a real-backend parity test."""
+    if (request.node.get_closest_marker("natten") is None
+            or os.environ.get("LIGHTSTREAM_NATTEN_DISABLE_TF32") != "1"):
+        yield
+        return
+
+    backend = request.getfixturevalue("natten_backend")
+    previous = backend.is_tf32_in_gemm_na_enabled()
+    with _temporarily_disable_natten_tf32(backend):
+        print(f"NATTEN_TF32_DIAGNOSTIC: enabled=False, previous={previous}")
+        yield
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("initial", [False, True])
+def test_natten_tf32_diagnostic_restores_previous_setting(initial):
+    class FakeBackend:
+        def __init__(self, value):
+            self.enabled = value
+
+        def is_tf32_in_gemm_na_enabled(self):
+            return self.enabled
+
+        def use_tf32_in_gemm_na(self, value):
+            self.enabled = value
+
+    backend = FakeBackend(initial)
+    with _temporarily_disable_natten_tf32(backend):
+        assert backend.enabled is False
+    assert backend.enabled is initial
+
+    with pytest.raises(RuntimeError, match="diagnostic failure"):
+        with _temporarily_disable_natten_tf32(backend):
+            assert backend.enabled is False
+            raise RuntimeError("diagnostic failure")
+    assert backend.enabled is initial
 
 
 class _LocalNHWCBackend(nn.Module):
