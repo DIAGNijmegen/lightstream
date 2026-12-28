@@ -178,6 +178,8 @@ For a bounded first-divergence trace, also set `LIGHTSTREAM_NATTEN_TRACE=1` and 
 
 For the undilated single-layer case, `LIGHTSTREAM_NATTEN_FP64_REFERENCE=1` reports `NATTEN_FP64` comparisons against an explicit PyTorch FP64 neighborhood implementation, including shifted boundary windows and relative-position bias. It compares both full and manual-tile values and gradients, and checks the FP64 full and tiled paths against each other. This reference supports only dilation 1. Run its boundary-window control first; the trace reports discrepancies but does not replace the original assertions.
 
+The bounded checks in `tests/layers/test_natten_differential_diagnostics.py` validate asymmetric relative-position bias and compare QKV, logits, softmax and weighted values with explicit FP64 math. They report the NATTEN backend route and its separate TF32 setting. The two-layer diagnostic compares each actual replay with ordinary autograd on the same tile and owned gradient, then compares summed parameter gradients. Per-tile accumulated-gradient increments can include FP32 subtraction rounding. These are observational checks; retain the original parity tests and tolerances.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.
