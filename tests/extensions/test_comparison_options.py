@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from examples.tiling._options import COMPARISONS, add_comparison_arguments, comparison_options, validate_options
+from examples.tiling._options import COMPARISONS, add_comparison_arguments, comparison_options, validate_options, select_device
 
 
 pytestmark = pytest.mark.cpu_safe
@@ -20,7 +20,7 @@ def test_only_analytical_against_untiled():
     add_comparison_arguments(parser)
     assert COMPARISONS == {"analytical-vs-untiled": ("analytical", "untiled")}
     defaults = parser.parse_args([])
-    assert defaults.device == "cuda"
+    assert defaults.device == "auto"
     expected = comparison_options(parser, defaults)
     assert expected["comparisons"] == ("analytical-vs-untiled",)
     assert (expected["atol"], expected["rtol"]) == (1e-11, 1e-10)
@@ -64,8 +64,7 @@ def test_entry_point_preflight(name, monkeypatch, capsys):
 
     for arguments, message in (
         (["--compare", "legacy-vs-untiled"], "old revision"),
-        (["--device", "cpu"], "invalid choice"),
-        ([], "requires an available CUDA device"),
+        (["--device", "cuda"], "CUDA was requested but is unavailable"),
     ):
         monkeypatch.setattr(sys, "argv", [name, *arguments])
         with pytest.raises(SystemExit) as error:
@@ -83,3 +82,49 @@ def test_invalid_tolerance_fails_before_cuda(arguments, capsys):
         comparison_options(parser, parser.parse_args(arguments))
     assert error.value.code == 2
     assert "finite and nonnegative" in capsys.readouterr().err
+
+
+def test_device_selection_rejects_unsupported_fallbacks():
+    """Device selection is shared by manual comparisons without executing a model."""
+    assert select_device("auto", False) == "cpu"
+    assert select_device("auto", True) == "cuda"
+    assert select_device("cpu", True) == "cpu"
+    with pytest.raises(ValueError, match="requires CUDA"):
+        select_device("auto", False, attention=True)
+    with pytest.raises(ValueError, match="requires CUDA"):
+        select_device("cpu", True, attention=True)
+    with pytest.raises(ValueError, match="unavailable"):
+        select_device("cuda", False)
+    with pytest.raises(ValueError, match="float16 CPU"):
+        select_device("cpu", True, dtype="float16")
+
+
+@pytest.mark.parametrize(("arguments", "message"), [
+    (["--tile-size", "128", "--image-height", "130", "--image-width", "142",
+      "--device", "cuda"], "CUDA was requested but is unavailable"),
+    (["--tile-size", "128", "--image-height", "128", "--image-width", "128"],
+     "at least one image dimension must exceed the tile size"),
+])
+def test_cnn_near_and_exact_tile_preflight(arguments, message, monkeypatch, capsys):
+    """Check dimension parsing without constructing a model."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False)))
+    script = import_module("examples.tiling.compare_analytical_cnn")
+    monkeypatch.setattr(sys, "argv", ["cnn", *arguments])
+    with pytest.raises(SystemExit) as error:
+        script.main()
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("device", ["auto", "cpu"])
+def test_nat_rejects_cpu_before_model_import(device, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False)))
+    monkeypatch.setitem(sys.modules, "lightstream", None)
+    script = import_module("examples.tiling.compare_analytical_nat")
+    monkeypatch.setattr(sys, "argv", ["nat", "--device", device, "--dtype", "float32"])
+    with pytest.raises(SystemExit) as error:
+        script.main()
+    assert error.value.code == 2
+    assert "neighborhood attention requires CUDA" in capsys.readouterr().err

@@ -3,9 +3,9 @@
 import argparse
 
 if __package__:
-    from ._options import add_comparison_arguments, comparison_options, require_cuda
+    from ._options import add_comparison_arguments, comparison_options, resolve_device
 else:
-    from _options import add_comparison_arguments, comparison_options, require_cuda
+    from _options import add_comparison_arguments, comparison_options, resolve_device
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
     if args.mask and args.outputs != "reduced":
         parser.error("--mask requires --outputs reduced")
     options = comparison_options(parser, args)
-    require_cuda(parser)
+    resolve_device(parser, args)
 
     import torch
 

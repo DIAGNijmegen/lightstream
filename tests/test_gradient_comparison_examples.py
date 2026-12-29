@@ -37,6 +37,10 @@ class Model(torch.nn.Module):
 class Engine:
     def __init__(self, multiple):
         self.stream_module = Model(multiple)
+        self.replay_origins = ((0, 0, None),)
+
+    def inspect_image(self, image_shape):
+        return SimpleNamespace(plan=SimpleNamespace(n_rows=1, n_cols=1), step=(1, 1))
 
     def __call__(self, image, **kwargs):
         with torch.no_grad():
@@ -72,40 +76,33 @@ def test_runner_tensor_and_masked_multioutput(multiple, capsys, gpu):
 @pytest.mark.cpu_safe
 def test_comparison_plan_edges_shift_and_reduced_output(capsys):
     """A shifted last row overlaps valid windows while the final column lands exactly."""
-    from lightstream.core.engine.assembly import OutputAssembly
     from lightstream.core.engine.planning import bind_image
-    from lightstream.core.geometry import Lost
 
     image = SimpleNamespace(shape=(1, 3, 13, 22))
     plan, _, _ = bind_image(image, (1, 3, 8, 10), ([13], [22]), (6, 6), (1, 1))
-    state = SimpleNamespace(plan=plan, tiles=list(plan), reducer_head_map={})
-    geometry = SimpleNamespace(
-        output_stride_per_output=[(1, 1)],
-        tile_output_shapes=[(1, 2, 8, 10)],
-        tile_output_lost_all=[Lost(1, 2, 1, 2)],
-    )
-    assemblies = []
-
-    def assembly():
-        owner = OutputAssembly(state=state, geometry=geometry)
-        assemblies.append(owner)
-        return owner
-
-    engine = SimpleNamespace(_forward_state=state, _assembly=assembly)
-    dense = _get_tile_plan(engine, torch.empty(1, 2, 13, 22, device="meta"))
-    assert dense.grid == (2, 3)
-    assert dense.step == (6, 6)
-    assert dense.windows == (
+    origins = tuple(plan)
+    expected = (
         (0, 0, 7, 8, 1, 1), (0, 8, 7, 14, 1, 1), (0, 14, 7, 22, 1, 1),
         (6, 0, 13, 8, 1, 1), (6, 8, 13, 14, 1, 1), (6, 14, 13, 22, 1, 1),
     )
-    state.reducer_head_map = {0: object()}
-    reduced = _get_tile_plan(engine, torch.empty(1, 2, 1, 1, device="meta"))
+    by_origin = {(y, x): window[:4] for (y, x, _), window in zip(origins, expected)}
+    view = SimpleNamespace(
+        plan=plan, step=(6, 6), output_sizes=((13, 22),), strides=((1, 1),),
+        windows=lambda y, x, sides: (by_origin[(y, x)],),
+    )
+    engine = SimpleNamespace(inspect_image=lambda shape: view, replay_origins=origins)
+    dense_output = torch.empty(1, 2, 13, 22, device="meta")
+    dense = _get_tile_plan(engine, image, dense_output, None)
+    assert dense.grid == (2, 3)
+    assert dense.step == (6, 6)
+    assert dense.windows == expected
+    reduced = _get_tile_plan(engine, image, torch.empty(1, 2, 1, 1, device="meta"), None)
     assert reduced.windows is None
+    masked = _get_tile_plan(engine, image, dense_output, object())
+    assert masked.windows is None
     assert reduced.origins == dense.origins
-    assert len(assemblies) == 1
 
-    _report_tile_plan(state, verbose=True)
+    _report_tile_plan(engine, image, verbose=True)
     assert capsys.readouterr().out.splitlines() == [
         "Safe tile step=(6, 6), shifted boundary axes=(True, False)",
         "Tile starts: [(0, 0), (0, 6), (0, 12), (5, 0), (5, 6), (5, 12)]",
@@ -120,7 +117,7 @@ def test_report_missing_and_verbose(capsys):
         value.requires_grad_()
     model = SimpleNamespace(named_parameters=values.items, parameters=values.values)
     grads = {name: torch.ones_like(p) for name, p in model.named_parameters()}
-    report_gradients(model, grads, {"weight": grads["weight"]}, verbose=True)
+    assert not report_gradients(model, grads, {"weight": grads["weight"]}, verbose=True)
     text = capsys.readouterr().out
     assert "bias: MISSING gradient (normal)" in text
     assert "weight:" in text
@@ -154,9 +151,11 @@ def test_real_streaming_tensor_gradients(monkeypatch, gpu):
     def capture_gradients(model, stream, normal, **kwargs):
         observed["stream"] = stream
         observed["normal"] = normal
+        return True
 
     def capture_tensor(label, left, right):
         observed[label] = (left.detach().clone(), right.detach().clone())
+        return True
 
     monkeypatch.setattr(comparison, "report_gradients", capture_gradients)
     monkeypatch.setattr(comparison, "report_tensor", capture_tensor)
@@ -214,9 +213,11 @@ def test_real_masked_multioutput_gradients(monkeypatch, capsys, gpu):
 
     def capture_gradients(model, stream, normal, **kwargs):
         observed["stream"], observed["normal"] = stream, normal
+        return True
 
     def capture_tensor(label, left, right):
         observed[label] = (left.detach().clone(), right.detach().clone())
+        return True
 
     monkeypatch.setattr(comparison, "report_gradients", capture_gradients)
     monkeypatch.setattr(comparison, "report_tensor", capture_tensor)
@@ -297,3 +298,44 @@ def test_nat_mapping_strict_gradients_and_optimizer_deltas(capsys):
     adapted = _linear_shape(matrix[:, :, None, None], matrix)
     assert adapted.shape == (2, 3)
     torch.testing.assert_close(adapted, matrix)
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("dtype", [None, torch.float32, torch.float64])
+def test_sshr_reducer_accumulator_option(dtype, monkeypatch):
+    """The constructor forwards its accumulator setting to every reducer."""
+    from lightstream.models.sshr import model as sshr_model
+
+    received = []
+
+    def make_reducer(**kwargs):
+        received.append(kwargs)
+        return torch.nn.Identity()
+
+    monkeypatch.setattr(sshr_model, "MeanReducer", make_reducer)
+    instance = sshr_model.SSHR.__new__(sshr_model.SSHR)
+    torch.nn.Module.__init__(instance)
+    instance.loss_weights = (1, 1, 1, 1, 1)
+    instance._init_reducers(dtype)
+    assert len(received) == 5
+    assert all(item == {"mask_resize": True, "accumulator_dtype": dtype} for item in received)
+
+
+@pytest.mark.cpu_safe
+def test_gradient_report_distinguishes_disconnected_and_one_sided(capsys):
+    """Only explicitly disconnected parameters may be absent on both paths."""
+    value = torch.zeros(1, requires_grad=True)
+    model = SimpleNamespace(named_parameters=lambda: [("gate", value)], parameters=lambda: [value])
+    assert report_gradients(model, {}, {}, expected_disconnected=lambda name: name == "gate")
+    assert "intentionally disconnected" in capsys.readouterr().out
+    assert not report_gradients(model, {"gate": torch.ones(1)}, {},
+                                expected_disconnected=lambda name: name == "gate")
+    assert "MISSING gradient (normal)" in capsys.readouterr().out
+
+
+@pytest.mark.cpu_safe
+def test_testnet_gate_uses_default_tanh_registration():
+    """The shipped gate needs no fixture-local pointwise registration."""
+    from lightstream.core.defaults import production_registry
+
+    assert production_registry().resolve_module(torch.nn.Tanh) is not None

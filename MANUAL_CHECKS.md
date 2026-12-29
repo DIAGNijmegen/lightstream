@@ -380,7 +380,7 @@ Expect 48 passes without skips. A valid warm hit should skip geometry propagatio
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/engine/test_constructor_failure_restore.py tests/preparation/test_analytical_cache_api.py tests/modules/test_prepare_streaming.py tests/modules/test_streaming_public_api.py tests/extensions/test_comparison_options.py
 ```
 
-Expect 73 passes and no skips. Reject live provider metadata before installing a fresh plan and reject a malformed saved record even if its digest was recomputed. With unchanged bindings a new plan should trace, bind, fingerprint and derive requirements once, without decoding itself. A strict hit must capture the current graph and validate the supplied plan. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
+Expect the selected cases to pass without skips. Reject live provider metadata before installing a fresh plan and reject a malformed saved record even if its digest was recomputed. With unchanged bindings a new plan should trace, bind, fingerprint and derive requirements once, without decoding itself. A strict hit must capture the current graph and validate the supplied plan. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
 
 ### Frozen BatchNorm through preparation and replay
 
@@ -495,13 +495,21 @@ python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.
 
 Expect two passes without the optional attention backend. The two constructor cases inspect shapes on the meta device and reject any neural call. An eager dependency import is a regression. See [analytical preparation on CUDA](#analytical-only-preparation-on-cuda) for the model checks.
 
+### Comparison argument checks
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/extensions/test_comparison_options.py
+```
+
+Check the near-tile CNN argument pair first. Reject an exact single tile and accept valid dimensions as far as the explicit device check. The six entry points should reject an unavailable CUDA request before importing model dependencies. Check that `auto` rejects a CPU fallback for neighborhood attention. Retired comparisons and invalid tolerances must stop before allocation. These checks use a stand-in backend and command arguments.
+
 ### Example gradient diagnostics
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/test_gradient_comparison_examples.py
 ```
 
-Expect three passes and four deselections. These use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
+Expect the metadata cases to pass with four model cases deselected. Confirm that the SSHR constructor passes the requested precision to all five reducers. The default now forwards `None` to the reducer. Specify `torch.float64` for the previous fixed double accumulation. A parameter disconnected on one path must fail even when both paths were allowed to omit it. These checks use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
 
 For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
 
@@ -785,6 +793,12 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_b
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
 
+### Full manual example inventory
+
+Stephan runs and judges the [example command matrix](examples/tiling/README.md#owner-command-matrix). Record the integrated SHA, input shape, tile, seed, dtype, device and library versions for each entry. Start with the small CNN case below and compare the final irregular tile with the aligned controls in the matrix. Repeat the CUDA preflight before model work. Check all dense heads and masked reductions, then input and named trainable parameter gradients. Record missing gradients and the first mismatching coordinate with its tile origin. Keep the original thresholds and seed for any focused repeat.
+
+Neighborhood attention requires an explicit CUDA device and a compatible backend. The Linux memory script requires readable process memory counters and permission to reset the process high-water mark. Camelyon training requires local pyramid TIFFs with page 4, a CSV containing `image` and `type`, a populated `test_` split, libvips and its Python bindings. Check the pretrained weight cache first. Record training startup separately from parity. Each example is manual and outside the pytest evidence.
+
 ### Comparison examples and shifted saliency on CUDA
 
 After section 3 preflight, run the CNN command from the repository root in the installed CUDA environment. This checks the same 128-pixel tiles and 368-pixel axes that exposed the stale crop call.
@@ -801,7 +815,7 @@ Run the section 3 preflight first. Expect four passes for the comparison runner,
 python -m pytest -ra -v -m "cuda and not cuda_integration and not natten" tests/test_gradient_comparison_examples.py
 ```
 
-After section 3 preflight use a high-memory CUDA allocation for the 3520 × 3520 FP64 TestNet diagnostic. The private rule covers the fixture’s Tanh gate. Expect one pass. Check raw support and gradients first. Each 960 × 960 tile reports four unused positions at bottom and right, with zero at top and left. The diagnostic applies the crop only away from true image edges. Cropping must preserve every nonzero contribution and equal the raw map. The historical control must expose the gap in columns 930 through 953 and the ownership control must discard nonzero tile contributions and differ from the untiled FP64 gradient beyond tolerance at a discarded contribution. Another tile can keep the final value nonzero. On failure, send the first differing tile or the ownership count and gradient details. A memory error leaves this check open.
+After section 3 preflight use a high-memory CUDA allocation for the 3520 × 3520 FP64 TestNet diagnostic. The default registry includes the Tanh gate. Expect one pass. Check raw support and gradients first. Each 960 × 960 tile reports four unused positions at bottom and right, with zero at top and left. The diagnostic applies the crop only away from true image edges. Cropping must preserve every nonzero contribution and equal the raw map. The historical control must expose the gap in columns 930 through 953 and the ownership control must discard nonzero tile contributions and differ from the untiled FP64 gradient beyond tolerance at a discarded contribution. Another tile can keep the final value nonzero. On failure, send the first differing tile or the ownership count and gradient details. A memory error leaves this check open.
 
 ```sh
 python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/models/test_saliency.py -p no:cacheprovider --tb=short

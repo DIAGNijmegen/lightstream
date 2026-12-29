@@ -1,4 +1,4 @@
-"""Run FP64 analytical versus untiled checks with shared inputs, weights, and upstream data."""
+"""Run analytical versus untiled checks with shared inputs, weights, and upstream data."""
 
 import copy
 from contextlib import contextmanager, nullcontext
@@ -35,30 +35,25 @@ def _measure_execution(label, device):
             torch.cuda.synchronize(device)
 
 
-def _get_tile_plan(engine, output):
-    state = engine._forward_state
-    plan = state.plan
-    origins = tuple(state.tiles)
+def _get_tile_plan(engine, image, output, mask):
+    """Snapshot pending replay and valid, unowned head windows."""
+    view = engine.inspect_image(tuple(image.shape))
+    plan = view.plan
+    origins = tuple(engine.replay_origins)
     outputs, _ = _flatten_output_structure(output)
     windows = None
-    if not state.reducer_head_map and all(value.ndim == 4 for value in outputs):
-        assembly = engine._assembly()
-        geometry = assembly.geometry
-        windows = []
-        for y, x, sides in origins:
-            for value, stride, shape, lost in zip(
-                outputs, geometry.output_stride_per_output, geometry.tile_output_shapes,
-                geometry.tile_output_lost_all,
-            ):
-                row, col = plan.head_output_window(y, x, stride, shape, sides, value.shape)
-                crop = assembly._get_tile_lost_for_sides(sides, lost)
-                windows.append((row + int(crop.top), col + int(crop.left),
-                                row + int(shape[-2]) - int(crop.bottom),
-                                col + int(shape[-1]) - int(crop.right), *map(int, stride[-2:])))
+    if (mask is None and len(outputs) == len(view.output_sizes)
+            and all(value.ndim == 4 and tuple(value.shape[-2:]) == tuple(size)
+                    for value, size in zip(outputs, view.output_sizes))):
+        windows = tuple(
+            (*window, *stride)
+            for y, x, sides in origins
+            for window, stride in zip(view.windows(y, x, sides), view.strides)
+        )
     return TilePlan(
-        step=(plan.valid_input_height, plan.valid_input_width),
-        grid=(plan.n_rows, plan.n_cols), tile_height=plan.tile_height, tile_width=plan.tile_width,
-        origins=origins, windows=tuple(windows) if windows is not None else None, replayed=False,
+        step=view.step, grid=(plan.n_rows, plan.n_cols),
+        tile_height=plan.tile_height, tile_width=plan.tile_width,
+        origins=origins, windows=windows, replayed=False,
     )
 
 
@@ -103,7 +98,7 @@ def _run_untiled(model, image, make_upstream, probe, mask=None):
     model.zero_grad(set_to_none=True)
     input_tensor = image.detach().clone().requires_grad_()
     capture = capture_weight_gradient(model, probe) if probe else nullcontext()
-    with capture as trace, _measure_execution("Untiled FP64 forward and backward", image.device):
+    with capture as trace, _measure_execution("Untiled forward and backward", image.device):
         output = model(input_tensor) if mask is None else model(input_tensor, mask=mask)
         upstream = _create_upstream(output, make_upstream)
         torch.autograd.backward(_flatten_output_structure(output)[0], _flatten_output_structure(upstream)[0])
@@ -117,9 +112,9 @@ def _run_tiled(label, engine, image, upstream, probe, mask=None):
     engine.device = image.device
     engine.zero_grad(set_to_none=True)
     input_tensor = image.detach().clone().requires_grad_()
-    with _measure_execution(f"{label} tiled FP64 forward", image.device):
+    with _measure_execution(f"{label} tiled forward", image.device):
         output = engine(input_tensor, mask=mask)
-    plan = _get_tile_plan(engine, output)
+    plan = _get_tile_plan(engine, image, output, mask)
     trace = None
     issues = []
     if len({(y, x) for y, x, _ in plan.origins}) < 2:
@@ -130,7 +125,7 @@ def _run_tiled(label, engine, image, upstream, probe, mask=None):
         issues.append("backward skipped because output structure or shapes differ from shared upstream gradients")
     else:
         capture = capture_weight_gradient(engine.stream_module, probe, tiled=True) if probe else nullcontext()
-        with capture as trace, _measure_execution(f"{label} tiled FP64 backward", image.device):
+        with capture as trace, _measure_execution(f"{label} tiled backward", image.device):
             engine.backward(input_tensor, upstream, mask=mask)
         plan = replace(plan, replayed=True)
     result = _snapshot(output, input_tensor, engine.stream_module, plan, ". ".join(issues) or None)
@@ -169,10 +164,10 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         Model or case label for the report.
     model : torch.nn.Module
         Model returning tensors or nested tuples, lists, and dictionaries of
-        tensors. Copies run in FP64 eval mode. Configure
+        tensors. Copies run in the image dtype and eval mode. Configure
         parameter freezing on this model before calling.
     image : torch.Tensor
-        FP64 RGB NCHW input on CUDA.
+        FP32 or FP64 RGB NCHW input on the selected device.
     tile_size : int
         Square tile size in input pixels.
     comparisons : iterable of str, optional
@@ -201,10 +196,10 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
     """
     comparisons = tuple(dict.fromkeys(comparisons))
     validate_options(comparisons, atol, rtol)
-    if not image.is_cuda or not torch.cuda.is_available():
-        raise ValueError("the comparison requires an FP64 image on CUDA")
-    if image.ndim != 4 or image.shape[1] != 3 or image.dtype != torch.float64:
-        raise ValueError("image must be an FP64 RGB NCHW tensor")
+    if image.is_cuda and not torch.cuda.is_available():
+        raise ValueError("CUDA is unavailable")
+    if image.ndim != 4 or image.shape[1] != 3 or image.dtype not in (torch.float32, torch.float64):
+        raise ValueError("image must be an FP32 or FP64 RGB NCHW tensor")
     auto_trace = weight_probe == "auto"
     explicit_probe = None if auto_trace else weight_probe
     if weight_probe:
@@ -224,13 +219,15 @@ def run_comparisons(name, model, image, tile_size, *, comparisons=tuple(COMPARIS
         upstream_description = "custom callable"
     print(f"\nConfiguration | {name}")
     height, width = image.shape[-2:]
-    print(f"  Evaluation: {image.device} FP64 | image {height}×{width} | tile {tile_size}")
+    print(f"  Evaluation: {image.device} {image.dtype} | image {height}×{width} | tile {tile_size}")
     print("  Checks: " + ", ".join(comparisons))
     print(f"  Upstream: {upstream_description}")
     print("\nExecution")
 
     # Conversion can replace modules in place. Keep the PyTorch oracle independent.
-    base_model = copy.deepcopy(model).cpu().eval().double()
+    base_model = copy.deepcopy(model).cpu().eval().to(dtype=image.dtype)
+    from lightstream.core.normalization import freeze_normalization_layers
+    freeze_normalization_layers(base_model, (torch.nn.modules.batchnorm._BatchNorm,))
     results, traces = {}, {}
     results["untiled"], upstream, traces["untiled"] = _run_untiled(
         base_model, image, make_upstream, explicit_probe, mask

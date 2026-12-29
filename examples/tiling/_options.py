@@ -25,9 +25,9 @@ def _comparison_name(name):
 
 
 def add_comparison_arguments(parser, *, trace_weight=False):
-    """Register CUDA evaluation and FP64 parity options without loading a model."""
-    parser.add_argument("--device", choices=("cuda",), default="cuda",
-                        help="FP64 evaluation requires CUDA (default: %(default)s)")
+    """Register device selection and parity options without loading a model."""
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
+                        help="evaluation device (default: %(default)s)")
     parser.add_argument("--compare", action="append", type=_comparison_name, choices=COMPARISONS,
                         help="compare analytical tiling against untiled PyTorch (default)")
     parser.add_argument("--atol", type=float, default=BASELINE_ATOL,
@@ -70,9 +70,24 @@ def comparison_options(parser, args):
                 verbose=args.verbose, per_layer=args.per_layer)
 
 
-def require_cuda(parser):
-    """Fail before importing a model factory or constructing any model."""
+def select_device(requested, cuda_available, *, dtype="float64", attention=False):
+    """Select a device or reject unsupported manual-example combinations."""
+    device = ("cuda" if cuda_available else "cpu") if requested == "auto" else requested
+    if device == "cuda" and not cuda_available:
+        raise ValueError("CUDA was requested but is unavailable")
+    if attention and device != "cuda":
+        raise ValueError("neighborhood attention requires CUDA; auto cannot fall back to CPU")
+    if device == "cpu" and dtype == "float16":
+        raise ValueError("float16 CPU comparisons are unsupported; select float32 or float64")
+    return device
+
+
+def resolve_device(parser, args, *, attention=False):
+    """Resolve the manual example device before constructing a model."""
     import torch
 
-    if not torch.cuda.is_available():
-        parser.error("FP64 evaluation requires an available CUDA device")
+    try:
+        args.device = select_device(args.device, torch.cuda.is_available(), attention=attention)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args.device

@@ -5,8 +5,8 @@ from __future__ import annotations
 from time import perf_counter
 import torch
 from saliency_diagnostics import compare_saliency_candidates
+from tiling._options import select_device
 
-from lightstream.core.engine.planning import _tile_start_list
 
 
 def add_common_args(
@@ -31,14 +31,15 @@ def add_common_args(
         parser.add_argument("--verbose-saliency-coordinates", action="store_true")
 
 
-def setup(args):
+def setup(args, *, require_attention=False):
     """Seed and resolve the selected device and dtype."""
     torch.manual_seed(args.seed)
-    device = torch.device(
-        "cuda"
-        if args.device == "auto" and torch.cuda.is_available()
-        else "cpu" if args.device == "auto" else args.device
-    )
+    try:
+        selected = select_device(args.device, torch.cuda.is_available(), dtype=args.dtype,
+                                 attention=require_attention)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    device = torch.device(selected)
     dtype = getattr(torch, args.dtype)
     print(
         f"device={device}, dtype={dtype}, tile_size={args.tile_size}, input_size={args.input_size}"
@@ -129,17 +130,18 @@ def report_tensor(label, left, right):
         raise ValueError(
             f"{label}: shape mismatch {tuple(left.shape)} vs {tuple(right.shape)}"
         )
-    print(
-        f"{label}: finite={bool(torch.isfinite(left).all() and torch.isfinite(right).all())}"
-    )
+    finite = bool(torch.isfinite(left).all() and torch.isfinite(right).all())
+    print(f"{label}: finite={finite}")
     diff = (left.detach() - right.detach()).abs()
     print(
         f"{label}: mean abs diff={diff.mean().item():.6e}, max abs diff={diff.max().item():.6e}, sum abs diff={diff.sum().item():.6e}"
     )
+    return finite
 
 
 def report_gradients(
-    module, stream, normal, *, verbose=False, name_filter=None, kernel_filter=None
+    module, stream, normal, *, verbose=False, name_filter=None, kernel_filter=None,
+    expected_disconnected=None
 ):
     """Report missing gradients and the largest absolute errors."""
     names = [
@@ -150,20 +152,26 @@ def report_gradients(
     frozen = sum(not p.requires_grad for p in module.parameters())
     print(f"Frozen parameters excluded: {frozen}")
     rows = []
+    complete = True
     for name in names:
         missing = [
             side
             for side, grads in (("streaming", stream), ("normal", normal))
             if name not in grads
         ]
+        if len(missing) == 2 and expected_disconnected and expected_disconnected(name):
+            print(f"{name}: intentionally disconnected on both paths")
+            continue
         if missing:
             print(f"{name}: MISSING gradient ({', '.join(missing)})")
+            complete = False
             continue
         a, b = stream[name], normal[name]
         if a.shape != b.shape or not (
             torch.isfinite(a).all() and torch.isfinite(b).all()
         ):
             print(f"{name}: INVALID gradient (shape mismatch or nonfinite)")
+            complete = False
             continue
         diff = (a - b).abs()
         rows.append(
@@ -195,6 +203,8 @@ def report_gradients(
                 f"Spatial kernel gradients: {len(kernel_rows)} compared; max abs diff={max(row[0] for row in kernel_rows):.6e}"
             )
 
+    return complete
+
 
 def dummy_mask(size, device):
     """Build the spatial mask used by the masked model examples."""
@@ -206,18 +216,20 @@ def dummy_mask(size, device):
     return ((yy - size // 2).abs() + (xx - size // 2).abs()) <= max(8, size // 3)
 
 
-def _report_tile_plan(state, *, verbose):
-    """Compare the recorded final origin with the nominal input grid on each axis."""
-    plan = state.plan
-    step = (plan.valid_input_height, plan.valid_input_width)
-    last_y, last_x, _ = state.tiles[-1]
-    shifted = (
-        last_y != (plan.n_rows - 1) * step[0],
-        last_x != (plan.n_cols - 1) * step[1],
-    )
-    print(f"Safe tile step={step}, shifted boundary axes={shifted}")
+def _report_tile_plan(engine, image, *, verbose):
+    """Report the pending replay origins and nominal input-pixel step."""
+    view = engine.inspect_image(tuple(image.shape))
+    origins = engine.replay_origins
+    if not origins:
+        print("No pending replay origins")
+        return
+    plan = view.plan
+    last_y, last_x, _ = origins[-1]
+    shifted = (last_y != (plan.n_rows - 1) * view.step[0],
+               last_x != (plan.n_cols - 1) * view.step[1])
+    print(f"Safe tile step={view.step}, shifted boundary axes={shifted}")
     if verbose:
-        print(f"Tile starts: {_tile_start_list(state.tiles)}")
+        print(f"Tile starts: {[(y, x) for y, x, _ in origins]}")
 
 
 def run_comparison(
@@ -230,15 +242,14 @@ def run_comparison(
     name_filter=None,
     kernel_filter=None,
     coverage=None,
+    expected_disconnected=None,
 ):
     """Compare streaming replay with an ordinary independently differentiated pass."""
     kwargs = {} if mask is None else {"mask": mask}
     model = engine.stream_module
     model.zero_grad(set_to_none=True)
     output, sf = measure(image.device, lambda: engine(image, **kwargs))
-    state = getattr(engine, "_forward_state", None)
-    if state is not None and state.plan is not None:
-        _report_tile_plan(state, verbose=args.verbose)
+    _report_tile_plan(engine, image, verbose=args.verbose)
     outputs = (output,) if isinstance(output, torch.Tensor) else tuple(output)
     leaves = tuple(x.detach().requires_grad_() for x in outputs)
     upstream = torch.autograd.grad(loss_fn(leaves), leaves)
@@ -246,6 +257,7 @@ def run_comparison(
     _, sb = measure(image.device, lambda: engine.backward(image, replay_grad, **kwargs))
     stream_grads = snapshot(model)
     engine.disable()
+    freeze_batchnorm(model)
     model.zero_grad(set_to_none=True)
     normal_image = image.detach().clone().requires_grad_(args.input_grad)
     normal_output, nf = measure(image.device, lambda: model(normal_image, **kwargs))
@@ -256,8 +268,9 @@ def run_comparison(
     )
     if len(outputs) != len(normal_outputs):
         raise RuntimeError("Streaming and normal output counts differ")
+    ok = True
     for index, (a, b) in enumerate(zip(outputs, normal_outputs)):
-        report_tensor(f"Output {index}", a, b)
+        ok = report_tensor(f"Output {index}", a, b) and ok
     normal_loss = loss_fn(normal_outputs)
     normal_upstream = torch.autograd.grad(
         normal_loss, normal_outputs, retain_graph=True
@@ -269,6 +282,7 @@ def run_comparison(
     if args.input_grad:
         saliency = getattr(engine, "saliency_map", None)
         if normal_image.grad is None or saliency is None:
+            ok = False
             print(
                 "Input gradient: MISSING "
                 + ("normal" if normal_image.grad is None else "streaming")
@@ -280,16 +294,16 @@ def run_comparison(
                 and saliency[0].shape == normal_image.grad.shape
             ):
                 saliency = saliency[0]
-            report_tensor("Input gradient", saliency, normal_image.grad)
+            ok = report_tensor("Input gradient", saliency, normal_image.grad) and ok
             if coverage and args.diagnose_saliency_assembly:
-                coverage(
+                ok = coverage(
                     saliency,
                     normal_image.grad,
                     engine.saliency_coverage_map.to(image.device),
                     engine.saliency_nonzero_coverage_map.to(image.device),
                     rtol=args.input_grad_rtol,
                     atol=args.input_grad_atol,
-                )
+                ) and ok
             if (
                 args.verbose
                 or args.verbose_saliency_coordinates
@@ -303,14 +317,17 @@ def run_comparison(
                     verbose=args.verbose_saliency_coordinates,
                     diagnose_assembly=args.diagnose_saliency_assembly,
                 )
-    report_gradients(
+    ok = report_gradients(
         model,
         stream_grads,
         normal_grads,
         verbose=args.verbose,
         name_filter=name_filter,
         kernel_filter=kernel_filter,
-    )
+        expected_disconnected=expected_disconnected,
+    ) and ok
     print(
         f"Backbone timings (seconds; loss derivative excluded): streaming forward={sf:.3f}, backward={sb:.3f}; normal forward={nf:.3f}, backward={nb:.3f}"
     )
+    if not ok:
+        raise SystemExit("Comparison failed: missing, invalid, or outside-tolerance diagnostics")

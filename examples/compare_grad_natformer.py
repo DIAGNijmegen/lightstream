@@ -113,7 +113,7 @@ def _models(args, device, dtype):
     stream = getattr(streaming_models, "streaming_" + args.variant)(
         tile_size=args.tile_size, pretrained=False, model_kwargs=options,
         tile_cache_path=args.tile_cache, verbose=args.verbose, saliency=args.input_grad,
-        statistics_on_cpu=False, normalize_on_gpu=False, mean=[0, 0, 0], std=[1, 1, 1])
+        normalize_on_gpu=False, mean=[0, 0, 0], std=[1, 1, 1])
     stream.stream_module.load_state_dict(full.state_dict(), strict=True)
     full_hash = _fingerprint(sorted(full.state_dict().items()))
     stream_hash = _fingerprint(sorted(stream.stream_module.state_dict().items()))
@@ -221,8 +221,8 @@ def _run(args, device, dtype, full, stream, reference):
         start = begin_measure(device)
         outputs.append(call())
         timings[name] = [end_measure(start, device)]
-    starts = stream._tile_start_list(stream._forward_state.tiles)
-    step = stream._compute_valid_input_step(*stream._compute_valid_output_sizes())
+    starts = [(y, x) for y, x, _ in stream.replay_origins]
+    step = stream.inspect_image(tuple(images[1].shape)).step
     print(f"Traversal: rows={len({y for y, _ in starts})}, columns={len({x for _, x in starts})}, tiles={len(starts)}, step={step}")
     if args.verbose:
         print(f"  tile starts: {starts}")
@@ -279,13 +279,13 @@ def _report(args, full, stream, reference, mapping, images, outputs):
 
 def main():
     args = _parser()
+    device, dtype = setup(args, require_attention=True)
     if args.fresh_tile_statistics:
         if args.tile_cache is None:
             args.tile_cache = Path.cwd() / f"{args.variant}_tile_cache_1_3_{args.tile_size}_{args.tile_size}"
         if args.tile_cache.exists():
             args.tile_cache.unlink()
             print(f"Removed tile cache for fresh statistics: {args.tile_cache}")
-    device, dtype = setup(args)
     print(f"variant={args.variant}, attention_backend={args.attention_backend}, attention_compile={args.attention_compile}")
     full, stream, reference, mapping = _models(args, device, dtype)
     images, outputs = _run(args, device, dtype, full, stream, reference)

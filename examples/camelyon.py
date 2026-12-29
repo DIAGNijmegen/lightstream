@@ -1,3 +1,4 @@
+import argparse
 import pyvips
 import torch
 import torch.nn as nn
@@ -59,20 +60,36 @@ def configure_model(encoder="resnet18", tile_size=2560):
     )
 
 
-if __name__ == "__main__":
-    encoder = "resnet18"
-    tile_size = 2560
-    label_csv_path = Path.cwd() / Path("reference.csv")
-    image_dir = "/data/temporary/archives/breast/camelyon/camelyon16_packed_0.5mpp/packed"
+def main():
+    """Train on local Camelyon slides supplied by the owner."""
+    from tiling._options import select_device
 
-    model = configure_model(encoder, tile_size)
-
-    # Since this is just an example, just validate on the test set.
-    train_dataset = CamelyonDataset(image_dir, label_csv_path, mode="train")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image-dir", type=Path, required=True,
+                        help="Directory containing the TIFF filenames from the CSV")
+    parser.add_argument("--label-csv", type=Path,
+                        default=Path(__file__).with_name("reference.csv"))
+    parser.add_argument("--encoder", choices=("resnet18", "resnet34", "resnet50"),
+                        default="resnet18")
+    parser.add_argument("--tile-size", type=int, default=2560)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    args = parser.parse_args()
+    if not args.image_dir.is_dir() or not args.label_csv.is_file():
+        parser.error("--image-dir must be a directory and --label-csv an existing CSV")
+    if args.tile_size <= 0:
+        parser.error("--tile-size must be positive")
+    try:
+        device = select_device(args.device, torch.cuda.is_available())
+    except ValueError as exc:
+        parser.error(str(exc))
+    model = configure_model(args.encoder, args.tile_size)
+    train_dataset = CamelyonDataset(args.image_dir, args.label_csv, mode="train")
+    test_dataset = CamelyonDataset(args.image_dir, args.label_csv, mode="test")
     train_dataloader = DataLoader(train_dataset, batch_size=1, shuffle=True)
-    test_dataset = CamelyonDataset(image_dir, label_csv_path, mode="test")
     test_dataloader = DataLoader(test_dataset, batch_size=1, shuffle=True)
-
-    trainer = Trainer(devices=1, accelerator='gpu')
+    trainer = Trainer(devices=1, accelerator="gpu" if device == "cuda" else "cpu")
     trainer.fit(model, train_dataloader, test_dataloader)
 
+
+if __name__ == "__main__":
+    main()

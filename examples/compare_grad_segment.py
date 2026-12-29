@@ -48,23 +48,7 @@ def main():
         loss,
         args,
         mask=dummy_mask(args.input_size, device),
-        name_filter=lambda name, p: name.startswith(
-            (
-                "decoder1.",
-                "decoder2.",
-                "decoder3.",
-                "att_1.",
-                "att_2.",
-                "att_3.",
-                "tau",
-                "temperature",
-                "reducer",
-                "red",
-            )
-        )
-        or (name.startswith("backbone.") and name.endswith("weight") and p.ndim == 4)
-        or name == "r"
-        or name.endswith(".r"),
+        expected_disconnected=lambda name: name.startswith(("backbone.m.layer4.", "backbone.m.fc.")),
     )
 
 

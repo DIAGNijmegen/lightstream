@@ -229,11 +229,11 @@ class SSHR(SSHRSpatial):
         super().__init__(encoder, weights)
         self._init_reducers(reducer_accumulator_dtype)
 
-    def _init_reducers(self, reducer: str = "ngwp"):
+    def _init_reducers(self, accumulator_dtype: torch.dtype | None = None):
         self.reducers = nn.ModuleList()
 
         for i in range(len(self.loss_weights)):
-            block = MeanReducer(mask_resize=True, accumulator_dtype=torch.float64)
+            block = MeanReducer(mask_resize=True, accumulator_dtype=accumulator_dtype)
             self.reducers.append(block)
 
     def forward(self, x, mask=None):

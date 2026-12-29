@@ -228,7 +228,7 @@ def _report_tensor(field):
 
 def report_parity(comparisons, results, *, atol, rtol, verbose, per_layer=False):
     """Print the applied tolerance and errors under each directed comparison."""
-    print(f"\nFP64 parity (atol={atol:g}, rtol={rtol:g})")
+    print(f"\nParity (atol={atol:g}, rtol={rtol:g})")
     for item in comparisons:
         print(f"  {item.actual} vs {item.reference}")
         if results[item.actual].plan and results[item.reference].plan:

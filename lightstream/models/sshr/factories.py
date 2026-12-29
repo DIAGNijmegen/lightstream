@@ -27,7 +27,7 @@ def streaming_sshr(
     weights : str, optional
         Use None for random initialization or "default" for torchvision weights.
     reducer_accumulator_dtype : torch.dtype, optional
-        Forwarded to the model. Its five reducers currently use FP64.
+        Accumulator dtype for all five means. None selects the reducer default.
     **options : Any
         Normalization, registry and cache options for ``prepare_streaming``.
 
