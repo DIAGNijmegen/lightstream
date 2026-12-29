@@ -16,7 +16,7 @@ from .rules import Spatial
 
 # Analytical plans contain only primitive immutable data. The digest detects
 # accidental corruption; it does not authenticate a cache from an adversary.
-ANALYTICAL_SCHEMA = 2
+ANALYTICAL_SCHEMA = 3
 
 
 def _check_data(value, active=None):
@@ -49,7 +49,7 @@ def _digest(value):
 def _grid_data(grid):
     return (grid.height, grid.width, grid.channels, grid.stride, grid.origin,
             (grid.lost.top, grid.lost.left, grid.lost.bottom, grid.lost.right),
-            grid.layout, grid.resampled)
+            grid.layout, grid.resampled, grid.phase)
 
 
 def _plan_data(plan):
@@ -68,21 +68,23 @@ def _pair(value, name):
 
 
 def _decode_grid(data):
-    if type(data) is not tuple or len(data) != 8:
+    if type(data) is not tuple or len(data) != 9:
         raise ValueError("invalid grid record")
-    height, width, channels, stride, origin, lost, layout, resampled = data
+    height, width, channels, stride, origin, lost, layout, resampled, phase = data
     if any(type(x) is not int or x <= 0 for x in (height, width, channels)):
         raise ValueError("invalid grid dimensions")
     _pair(stride, "stride")
     if type(origin) is not tuple or len(origin) != 2 or any(type(x) is not int for x in origin):
         raise ValueError("invalid grid origin")
+    if type(phase) is not tuple or len(phase) != 2 or any(type(x) is not int for x in phase):
+        raise ValueError("invalid grid phase")
     if type(lost) is not tuple or len(lost) != 4 or any(type(x) is not int or x < 0 for x in lost):
         raise ValueError("invalid grid borders")
     if lost[0] + lost[2] >= height or lost[1] + lost[3] >= width:
         raise ValueError("empty grid interior")
     if type(layout) is not str or len(layout) != 4 or set(layout) != set("NCHW") or type(resampled) is not bool:
         raise ValueError("invalid grid layout or resampling flag")
-    return Spatial(height, width, channels, stride, origin, Lost(*lost), layout, resampled)
+    return Spatial(height, width, channels, stride, origin, Lost(*lost), layout, resampled, phase)
 
 
 def _decode_plan(payload, trace, calls, tile_size, channels):
@@ -103,7 +105,7 @@ def _decode_plan(payload, trace, calls, tile_size, channels):
         raise ValueError("analytical plan output structure mismatch")
     if (input_grid.stride != (1, 1) or input_grid.origin != (0, 0) or
             input_grid.lost != Lost(0, 0, 0, 0) or input_grid.layout != "NCHW" or
-            input_grid.resampled):
+            input_grid.resampled or input_grid.phase != (0, 0)):
         raise ValueError("invalid initial grid")
     _pair(alignment, "alignment")
     _pair(minimum, "minimum")

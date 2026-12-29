@@ -5,15 +5,15 @@ module only handles grids and data-only size instructions; it never runs the
 model. Terminal reducers are represented by their grouped payload head IDs.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import lcm
 
 from lightstream.core.geometry import Lost
-from .errors import InvalidTileError
+from .errors import InvalidTileError, UnsupportedGeometryError
 from .model_geometry import CallGeometry, ModelGeometry, _require_data, _snapshot_grid
 from .operators.base import Operand, OperatorContext, SpatialOperand
 from .requirements import TileRequirements
-from .rules import Spatial
+from .rules import Spatial, _OMITTED_PHASE
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,9 @@ def _valid_grid(grid, call_id):
     if (type(grid.layout) is not str or len(grid.layout) != 4
             or set(grid.layout) != set("NCHW")):
         raise ValueError(f"{call_id}: invalid grid layout")
+    if (type(grid.phase) is not tuple or len(grid.phase) != 2 or
+            any(type(value) is not int for value in grid.phase)):
+        raise TypeError(f"{call_id}: phase must be a signed integer pair")
     if type(grid.resampled) is not bool:
         raise TypeError(f"{call_id}: resampled must be a boolean")
     if (grid.channels <= 0 or grid.lost.top < 0 or grid.lost.bottom < 0
@@ -118,7 +121,8 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
         raise ValueError("reducer groups must partition heads in public output order")
     if any(not group for group in groups):
         raise ValueError("reducer groups cannot be empty")
-    initial = Spatial(*tile_size, channels, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    initial = Spatial(*tile_size, channels, (1, 1), (0, 0), Lost(0, 0, 0, 0),
+                      phase=(0, 0))
     values = {image_id: initial}
     records, instructions = [], []
     alignment = (1, 1)
@@ -136,6 +140,21 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
                                   tuple(SpatialOperand(name, _snapshot_grid(values[name])) for name in references),
                                   call.configuration)
         result = call.registration.geometry.forward(context)
+        output = result.output
+        if type(output) is Spatial and output.phase is _OMITTED_PHASE:
+            # Validate the other fields before computing the legacy displacement.
+            _valid_grid(replace(output, phase=(0, 0)), call.call_id)
+            if (len(references) != 1 or output.stride != values[references[0]].stride
+                    or output.resampled != values[references[0]].resampled):
+                raise UnsupportedGeometryError(
+                    call.target, call.call_id, "omitted phase for an ambiguous spatial transform",
+                    "return Spatial with an explicit phase for resampling or multiple inputs",
+                )
+            source = values[references[0]]
+            output = replace(output, phase=tuple(
+                source.phase[i] + output.origin[i] - source.origin[i] for i in range(2)
+            ))
+            result = replace(result, output=output)
         _valid_grid(result.output, call.call_id)
         _require_data(result.size_metadata)
         local_alignment = _pair(result.alignment, f"{call.call_id} alignment")
@@ -155,7 +174,7 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
             raise ValueError("output heads require NCHW layout")
         for index in group[1:]:
             other = outputs[index]
-            if (other.layout != "NCHW" or other.stride != source.stride or
+            if (other.layout != "NCHW" or other.stride != source.stride or other.phase != source.phase or
                     (other.origin != source.origin and not (other.resampled or source.resampled))):
                 raise ValueError("reducer payloads require aligned NCHW grids")
             if (other.height, other.width) != (source.height, source.width):

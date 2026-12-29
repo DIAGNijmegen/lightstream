@@ -136,7 +136,7 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py test
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py::test_data_round_trip_rebinds_sizes_and_rejects_stale_identity -p no:cacheprovider
 ```
 
-Expect 12 passes across the two files. Five cover planning. The static boundary pins analytical schema 2. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients. The separate cache case should pass once. It checks that a new plan rebinds and that the decoder rejects a version 1 header. A stale saved plan needs regeneration before strict reuse. Disabling the pytest cache lets you run this group on a read-only checkout.
+Expect 12 passes across the two files. Five cover planning. The static boundary pins analytical schema 3. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients. The separate cache case should pass once. It checks that a new plan rebinds and that the decoder rejects a version 2 header. A stale saved plan needs regeneration before strict reuse. Disabling the pytest cache lets you run this group on a read-only checkout.
 
 For the T35 image-binding regression first run the focused selection below. It uses shape metadata and rejects any attention execution.
 
@@ -186,7 +186,7 @@ Expect 3 passes and no skips. A shared scaling rule should report (20, 42) and (
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_window_contract.py
 ```
 
-Expect three passes with metadata alone. Three padded convolutions should reduce the valid width from 32 to 30, 28 and 26. Replay should recover a border of zero on the input. A shifted origin or a one-position error on just one side indicates an alignment or rounding regression.
+Expect five passes with metadata alone. Two even windows with opposing half-cell offsets must cancel. Three padded convolutions should reduce the valid width from 32 to 30, 28 and 26. Replay should recover a border of zero on the input. A shifted origin or a one-position error on just one side indicates an alignment or rounding regression.
 
 ### Pointwise geometry
 
@@ -218,7 +218,7 @@ Expect six passes with metadata only. A 3 by 5 neighborhood on a 12 by 16 grid k
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_structural_contract.py
 ```
 
-Expect six passes with metadata. Branch losses (1, 2, 3, 1) and (3, 1, 2, 4) should combine to (3, 2, 3, 4). Repeated inputs get a single dependency. A trailing four-channel normalization works after a layout change. Accepting a spatial-axis normalization points to an axis error. Use this file separately from the fixed geometry group.
+Expect seven passes with metadata. Check the even-pool decoder skip in both operand orders. Branch losses (1, 2, 3, 1) and (3, 1, 2, 4) should combine to (3, 2, 3, 4). Repeated inputs get a single dependency. A trailing four-channel normalization works after a layout change. Accepting a spatial-axis normalization points to an axis error. Use this file separately from the fixed geometry group.
 
 ### Convolution windows
 
@@ -290,7 +290,7 @@ Expect seven metadata passes. A conflicting scale or missing reverse binding sho
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_forward_planning_contract.py tests/geometry/test_forward_binding_contract.py -p no:cacheprovider
 ```
 
-Expect 19 passes and zero skips. Grouped heads must retain both output paths. Changing one scale from (2, 3) to (1, 3) should trigger the matching-extents error. A half-pixel origin shift with equal shapes and strides should trigger the grid-alignment error. For a 2 by 3 stride, a 17 by 23 input produces three 9 by 8 payloads. Rebinding the same data to 24 by 31 should give three 12 by 11 payloads. Repeated work, a fourth mask head or lost borders changing on a sibling branch indicates a planning regression. The symbolic fixture rejects real input. Listener coverage excludes these files.
+Expect 26 passes and zero skips. Legacy identity providers should carry sampling phase across an aligned skip and reject ambiguous resampling. Grouped heads must retain both output paths. Changing one scale from (2, 3) to (1, 3) should trigger the matching-extents error. A half-pixel origin shift with equal shapes and strides should trigger the grid-alignment error. For a 2 by 3 stride, a 17 by 23 input produces three 9 by 8 payloads. Rebinding the same data to 24 by 31 should give three 12 by 11 payloads. Repeated work, a fourth mask head or lost borders changing on a sibling branch indicates a planning regression. The symbolic fixture rejects real input. Listener coverage excludes these files.
 
 ### Reversible installation
 
@@ -306,7 +306,7 @@ Expect 21 passes before any eager model call. Register two reducers in reverse o
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_backward_plan_contract.py tests/geometry/test_alignment_controls.py
 ```
 
-Expect 21 passes and zero skips. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
+Expect 23 passes and zero skips. A width of 10 with opposing losses of three leaves a common step of four. Independent heads can each advance seven. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
 
 For the public tile-independent API and the retained square report, use FX proxies, meta parameters and static call records only.
 
@@ -322,7 +322,7 @@ Check the analytical rule and minimum controls on data only.
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_tile_rule_contract.py tests/geometry/test_tile_requirements.py -p no:cacheprovider
 ```
 
-Expect 22 passes. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
+Expect 24 passes. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
 
 For registered window, pooling, pointwise, merge, attention and resize sizing rules, inspect metadata only.
 
@@ -443,7 +443,13 @@ Expect four passes and ten CUDA cases deselected. The engine-first and legacy-fi
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 78 passes and 88 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect every selected case to pass with no skips. For the route controls alone, use the following metadata selection. It checks dilated windows and restoration of the previous route after success and exceptions.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers/test_natten_fp64_routes.py::test_fp64_reference_dilated_boundary_windows tests/layers/test_streamingneighborhoodattention.py::test_natten_gemm_diagnostic_restores_previous_setting
+```
+
+Expect five passes. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
@@ -527,6 +533,16 @@ python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.
 ```
 
 Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Grouped crop ownership on CUDA
+
+After the section 3 preflight, compare shifted tile ownership and the frozen FP64 reference on the same GPU.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_grouped_crop_ownership.py
+```
+
+Expect five passes. Opposing three-cell losses on a ten-cell tile must leave a four-cell step. The final origin on a 23 by 25 image must be (13, 15). Every position must have exactly one owner in each pass. Check reducer outputs, input gradients, named parameter gradients and optimizer updates across the four image sizes. A mismatch at the shifted edge or a missing contribution needs investigation.
 
 ### Specialized layers on CUDA
 
@@ -814,6 +830,22 @@ LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test
 ```
 
 Expect 21 selected. Record any backend or device skips separately. A failure to load the pinned backend is a setup gap. A mismatch in weights, border placement or argument order needs investigation.
+
+### Investigate the five attention parity failures
+
+Stephan reported five failures with both TF32 controls disabled. Keep the failing assertions and record the exact revision and device. After the section 4 smoke passes, use the same CUDA host and pinned backend. First check the dilated bias indices with known logits.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_fp64_routes.py::test_dilated_reference_relative_bias_indices
+```
+
+Expect one exact match. Stop if that control fails or skips. For the failing case, compare the same inputs and tolerances on both routes. Set the route to `on` for one run and `off` for the other. The following selection covers one dilated layer and four two-layer cases.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 LIGHTSTREAM_NATTEN_DISABLE_TF32=1 LIGHTSTREAM_NATTEN_GEMM_ROUTE=on python -m pytest -ra -v -s -m natten tests/layers/test_natten_fp64_routes.py -k against_fp64
+```
+
+Save the route, first differing tensor and location, and the full-frame and tiled FP64 differences. Check outputs, input gradients and each named gradient. Record an unavailable route separately. A close match between the FP64 references leaves the original parity failures open. See the [precision and tile diagnostics](tests/README.md) for the earlier stage comparisons and per-tile replay controls.
 
 ### Attention model variants
 

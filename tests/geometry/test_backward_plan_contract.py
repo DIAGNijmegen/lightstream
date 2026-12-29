@@ -280,3 +280,19 @@ def test_backward_rejects_stateful_string_dependency_id():
                                   ("output",), ("tensor",), ((0,),))
     with pytest.raises(ValueError, match="bad_id.*invalid backward operand"):
         propagate_backward(bind_forward_plan(geometry, (call,)), (call,))
+
+
+def test_native_scalar_addition_has_only_the_spatial_dependency():
+    class Network(nn.Module):
+        def forward(self, image):
+            if not isinstance(image, Proxy):
+                raise AssertionError("symbolic tracing only")
+            return (image + 1) * 2
+
+    trace = trace_calls(Network(), default_registry())
+    bound, calls = plan_resolved_trace(trace, (10, 10), 3)
+    heads, records, image = propagate_backward(bound, calls)
+    assert heads == (Lost(0, 0, 0, 0),)
+    assert image == (trace.image, Lost(0, 0, 0, 0))
+    assert len(records) == 2
+    assert all(len(operands) == 1 for _, _, operands in records)

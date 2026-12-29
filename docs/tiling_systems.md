@@ -78,6 +78,10 @@ Calling [`analysis = analyze_geometry(model)`](modules/preparation.md#find-a-til
 
 ## Place a shifted edge
 
+For a reducer with multiple spatial payloads, the usable crop is their intersection: take the largest loss on each side before deriving the safe step. For example, a width of 10 with left and right losses of 3 on opposite payloads retains 4 positions, so its unit-stride step is at most 4 input pixels. Independent dense outputs keep their own crops. Shifted final tiles may overlap, and each reducer position is claimed only once in each pass.
+
+Geometry tracks a lattice phase separately from the receptive-field center. An even pooling window can move the center by half a pixel while leaving its output anchored to the same lattice as a decoder skip. Window and border displacements, including half-cell shifts, must match when branches merge; a resampling flag alone does not establish this. Custom geometry providers must preserve or explicitly update the phase along with the origin.
+
 For image extent \(I\), tile extent \(T\) and safe step \(D\), one tile suffices when \(I\le T\). Otherwise the planner uses \(1+\lceil(I-T)/D\rceil\) starts. The last origin snaps to the first aligned location at or beyond \(I-T\), capped at the last image pixel. The final slice can therefore be shorter than the configured tile. Use its actual output extent in both passes. Resampling plans can require aligned image dimensions as well.
 
 At a real image boundary, the full model would apply its boundary rule there. Keep that side of the prediction. At an artificial boundary, drop the unreliable positions. If snapping leaves two reliable copies of a query, forward and replay both assign it to the first tile that reaches it. The [shifted edge diagram](concepts/cnn_walkthrough.md#shift-the-last-tile) gives exact local and global slices.

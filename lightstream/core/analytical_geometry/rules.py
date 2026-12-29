@@ -5,12 +5,22 @@ from dataclasses import dataclass, replace
 from lightstream.core.geometry import Lost
 
 
+class _OmittedPhase(tuple):
+    """Legacy default, numerically zero until resolved at a provider boundary."""
+
+
+_OMITTED_PHASE = _OmittedPhase((0, 0))
+
+
 @dataclass(frozen=True)
 class Spatial:
     """Describe a feature grid and the invalid border on that grid.
 
     Origins use twice the input-pixel coordinate, allowing half-pixel centers
-    to be represented exactly with integers.
+    to be represented exactly with integers. Phase tracks whole-cell lattice
+    shifts separately, in doubled input-pixel coordinates. Stride-one windows
+    retain half-cell displacement; even decimation windows remove the half-cell
+    displacement within a newly formed stride block.
     """
 
     height: int
@@ -21,6 +31,7 @@ class Spatial:
     lost: Lost
     layout: str = "NCHW"
     resampled: bool = False
+    phase: tuple = _OMITTED_PHASE
 
 
 def pair(value):
@@ -251,6 +262,9 @@ def _propagate_spatial_window(source, kernel, stride, padding, dilation, channel
         tuple(origins),
         Lost(losses[0][0], losses[1][0], losses[0][1], losses[1][1]),
         resampled=source.resampled,
+        phase=tuple(source.phase[i] + (dilation[i] * (kernel[i] - 1) - 2 * padding[i]
+                    - (int(stride[i] > 1) if dilation[i] * (kernel[i] - 1) % 2 else 0))
+                    * source.stride[i] for i in range(2)),
     )
 
 
@@ -286,7 +300,7 @@ def merge_geometry(a, b):
         b.height, b.width, b.channels, b.stride, b.layout
     )
     resampled = a.resampled or b.resampled
-    if not same_grid or (a.origin != b.origin and not resampled):
+    if not same_grid or a.phase != b.phase or (a.origin != b.origin and not resampled):
         raise ValueError("Elementwise inputs have incompatible spatial grids or shapes")
     return replace(
         a,

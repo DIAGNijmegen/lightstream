@@ -28,7 +28,7 @@ def test_odd_rectangle_phase_and_input_relative_dependency():
     context = call(grid)
     provider = ConvolutionGeometry()
     result = provider.forward(context)
-    assert result.output == Spatial(8, 8, 7, (4, 9), (3, -1), Lost(1, 2, 2, 2))
+    assert result.output == Spatial(8, 8, 7, (4, 9), (3, -1), Lost(1, 2, 2, 2), phase=(0, -6))
     assert result.size_metadata == ((4, 2), (2, 3), (1, 2), (1, 3), (2, 3))
     assert result.alignment == (4, 9)
     assert provider.backward(context, result, result.output.lost).dependencies[0].lost == Lost(1, 4, 4, 6)

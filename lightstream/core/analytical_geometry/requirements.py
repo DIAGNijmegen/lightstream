@@ -110,6 +110,10 @@ def _replay_lines(geometry):
             common = tuple(max(getattr(geometry.output_grids[i].lost, side) for i in group)
                            for side in ("top", "left", "bottom", "right"))
             yield f"Reducer payloads {group} share interior crop {common} output positions."
+            for index in group:
+                grid = geometry.output_grids[index]
+                bounds[index] = ((grid.height - common[0] - common[2]) * grid.stride[0],
+                                 (grid.width - common[1] - common[3]) * grid.stride[1])
     for axis, name in enumerate(("height", "width")):
         bound = min(span[axis] for span in bounds)
         owners = ", ".join(
@@ -132,32 +136,35 @@ class _Grid:
     offset: int = 0
     origin: int = 0
     resampled: bool = False
+    phase: int = 0
 
 
 def _transform(source, stage, axis, name):
     """Propagate the leading border and the exact aligned shape intercept."""
-    start, jump, bias, origin, sampled = (
-        source.first, source.stride, source.offset, source.origin, source.resampled
+    start, jump, bias, origin, sampled, phase = (
+        source.first, source.stride, source.offset, source.origin, source.resampled, source.phase
     )
     if stage.kind == "window":
         step, pad = stage.stride[axis], stage.padding[axis]
         span = (stage.kernel[axis] - 1) * stage.dilation[axis] + 1
         return _Grid(_ceil(start + pad, step), jump * step,
                      (bias + 2 * pad - span) // step + 1,
-                     origin + (span - 1 - 2 * pad) * jump, sampled)
+                     origin + (span - 1 - 2 * pad) * jump, sampled,
+                     phase + (span - 1 - 2 * pad - (int(step > 1) if span % 2 == 0 else 0)) * jump)
     if stage.kind == "neighborhood":
         radius = (stage.kernel[axis] // 2) * stage.dilation[axis]
-        return _Grid(start + radius, jump, bias, origin, sampled)
+        return _Grid(start + radius, jump, bias, origin, sampled, phase)
     if stage.kind in ("nearest", "bilinear"):
         scale = stage.scale[axis]
         if jump % scale:
             raise ValueError(f"{name}: scale {scale} must divide input spacing {jump}")
         margin = scale // 2 if stage.kind == "bilinear" else 0
         return _Grid(start * scale + margin, jump // scale, bias * scale,
-                     origin, sampled or stage.scale != (1, 1))
+                     origin, sampled or stage.scale != (1, 1), phase)
     if stage.kind == "border":
         before, after = stage.before[axis], stage.after[axis]
-        return _Grid(start + before, jump, bias + before + after, origin - 2 * before * jump, sampled)
+        return _Grid(start + before, jump, bias + before + after, origin - 2 * before * jump,
+                     sampled, phase - 2 * before * jump)
     if stage.kind not in ("identity", "merge"):
         raise ValueError(f"{name}: unsupported analytical constraint {stage.kind}")
     return source
@@ -189,11 +196,11 @@ def _join(inputs, label):
     for other in inputs[1:]:
         # At legal resampling phases every branch grows by period / stride.
         # Equal signed intercepts therefore prove equal extents for all such tiles.
-        if (first.stride != other.stride or first.offset != other.offset or
+        if (first.stride != other.stride or first.offset != other.offset or first.phase != other.phase or
                 (first.origin != other.origin and not (first.resampled or other.resampled))):
             raise ValueError(f"{label}: incompatible operand spacing, extent or origin")
     return _Grid(max(grid.first for grid in inputs), first.stride, first.offset,
-                 first.origin, any(grid.resampled for grid in inputs))
+                 first.origin, any(grid.resampled for grid in inputs), first.phase)
 
 
 def _axis(calls, image, heads, paths, groups, axis):

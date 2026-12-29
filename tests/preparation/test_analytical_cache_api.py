@@ -30,8 +30,9 @@ def test_analytical_reload_rejects_stale_and_modified_plan_before_mutation():
     cache = engine.get_tile_cache()
     plan, hooks = engine.analytical_plan, tuple(engine._hooks)
     stale = deepcopy(cache)
-    stale["schema"] = -1
-    with pytest.raises(ValueError):
+    # Schema 2 may contain a step computed from separate reducer crops.
+    stale["schema"] = 2
+    with pytest.raises(ValueError, match="schema"):
         engine.load_tile_cache(stale)
     assert engine.analytical_plan is plan and tuple(engine._hooks) == hooks
     altered = deepcopy(cache)

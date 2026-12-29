@@ -143,4 +143,7 @@ def test_reducer_reports_the_intersection_of_its_payloads():
     requirements, plan = _prove(calls, (3, 5), (8, 11), (6, 7),
                                 heads=("feature", "weight"), groups=((0, 1),))
     assert plan.output_grids[1].lost == Lost(0, 0, 0, 0)
-    assert "payloads (0, 1) share interior crop (1, 2, 1, 2)" in requirements.explain(plan)
+    report = requirements.explain(plan)
+    assert "payloads (0, 1) share interior crop (1, 2, 1, 2)" in report
+    assert "height step limited by output.feature at feature, output.weight at weight: 6" in report
+    assert "width step limited by output.feature at feature, output.weight at weight: 7" in report
