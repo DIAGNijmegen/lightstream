@@ -4,9 +4,9 @@ import argparse
 import os
 
 if __package__:
-    from ._options import add_comparison_arguments, comparison_options, require_cuda
+    from ._options import add_comparison_arguments, comparison_options, resolve_device
 else:
-    from _options import add_comparison_arguments, comparison_options, require_cuda
+    from _options import add_comparison_arguments, comparison_options, resolve_device
 
 
 ARCHITECTURES = (
@@ -27,17 +27,14 @@ def make_model(arch="atto"):
     Returns
     -------
     torch.nn.Sequential
-        Stem and all four stages, with frozen normalization affine parameters
+        Stem and all four stages, with trainable channel normalization
         and layer scale initialized to one before any backend makes a copy.
     """
     from timm import create_model
     from torch import nn
 
-    from lightstream.core.normalization import freeze_normalization_layers
-
     backbone = create_model(f"convnext_{arch}", pretrained=False, ls_init_value=1.0)
     model = nn.Sequential(backbone.stem, backbone.stages).eval().double()
-    freeze_normalization_layers(model)
     return model
 
 
@@ -60,7 +57,7 @@ def main():
         parser.error("at least one image dimension must exceed the tile size")
     options = comparison_options(parser, args)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    require_cuda(parser)
+    resolve_device(parser, args)
 
     import torch
     from timm import list_models

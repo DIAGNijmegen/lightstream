@@ -77,30 +77,33 @@ def main():
     print(
         f"normal output={normal_output.detach().flatten().tolist()}, probability={normal_prob.detach().flatten().tolist()}, BCE={normal_loss.item():.12g}"
     )
-    report_tensor("Output", stream_output, normal_output)
-    report_tensor("Probability", stream_prob, normal_prob)
+    ok = report_tensor("Output", stream_output, normal_output)
+    ok = report_tensor("Probability", stream_prob, normal_prob) and ok
     upstream = torch.autograd.grad(stream_loss, stream_leaf)[0]
     normal_upstream = torch.autograd.grad(
         normal_loss, normal_output, retain_graph=True
     )[0]
     _, sb = measure(device, lambda: engine.backward(image, upstream, mask=mask))
     _, nb = measure(device, lambda: normal_output.backward(normal_upstream))
-    report_gradients(
+    ok = report_gradients(
         normal, snapshot(engine.stream_module), snapshot(normal), verbose=args.verbose
-    )
+    ) and ok
     if args.input_grad:
         saliency = getattr(engine, "saliency_map", None)
         if saliency is None or ref_image.grad is None:
+            ok = False
             print("Input gradient: MISSING")
         else:
-            report_tensor(
+            ok = report_tensor(
                 "Input gradient",
                 saliency.to(device=device, dtype=dtype),
                 ref_image.grad,
-            )
+            ) and ok
     print(
         f"Backbone timings (seconds): streaming forward={sf:.3f}, backward={sb:.3f}; normal forward={nf:.3f}, backward={nb:.3f}"
     )
+    if not ok:
+        raise SystemExit("Comparison failed: missing or invalid diagnostics")
 
 
 if __name__ == "__main__":

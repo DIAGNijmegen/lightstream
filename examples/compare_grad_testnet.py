@@ -40,7 +40,8 @@ def main():
             for output in outputs
         )
 
-    run_comparison(network, image, loss, args)
+    run_comparison(network, image, loss, args,
+                   expected_disconnected=lambda name: ".att_net." in name)
 
 
 if __name__ == "__main__":

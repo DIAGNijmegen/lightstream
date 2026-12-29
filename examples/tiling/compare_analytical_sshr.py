@@ -3,9 +3,9 @@
 import argparse
 
 if __package__:
-    from ._options import add_comparison_arguments, comparison_options, require_cuda
+    from ._options import add_comparison_arguments, comparison_options, resolve_device
 else:
-    from _options import add_comparison_arguments, comparison_options, require_cuda
+    from _options import add_comparison_arguments, comparison_options, resolve_device
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
     if args.mask and args.outputs != "reduced":
         parser.error("--mask requires --outputs reduced")
     options = comparison_options(parser, args)
-    require_cuda(parser)
+    resolve_device(parser, args)
 
     import torch
     from torch import nn
@@ -38,8 +38,8 @@ def main():
 
     torch.manual_seed(42)
     torch.backends.cudnn.benchmark = False
-    model_type = SSHR if args.outputs == "reduced" else SSHRSpatial
-    model = model_type("resnet18", weights=None).eval()
+    model = (SSHR("resnet18", weights=None, reducer_accumulator_dtype=torch.float64)
+             if args.outputs == "reduced" else SSHRSpatial("resnet18", weights=None)).eval()
     freeze_normalization_layers(model)
     model.encoder.m.fc.requires_grad_(False)
     for block in model.decoder.blocks:

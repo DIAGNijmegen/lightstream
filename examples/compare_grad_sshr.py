@@ -92,6 +92,7 @@ def main():
         encoder="resnet18",
         tile_size=args.tile_size,
         weights=None,
+        reducer_accumulator_dtype=torch.float64,
         mean=[0, 0, 0],
         std=[1, 1, 1],
         normalize_on_gpu=False,
@@ -107,7 +108,9 @@ def main():
         return sum(torch.nn.functional.mse_loss(torch.sigmoid(output.mean()), target) for output in outputs)
 
     run_comparison(
-        network, image, loss, args, mask=dummy_mask(args.input_size, device), coverage=_assert_input_gradient_parity
+        network, image, loss, args, mask=dummy_mask(args.input_size, device),
+        coverage=_assert_input_gradient_parity,
+        expected_disconnected=lambda name: name.startswith("encoder.m.fc.")
     )
 
 

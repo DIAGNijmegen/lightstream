@@ -42,8 +42,7 @@ def streaming_testnet(
 
     Notes
     -----
-    The default registry lacks a Tanh rule. The gate requires a private
-    pointwise registration and a stable module fingerprint.
+    The production registry supports the Tanh and sigmoid gate branches.
     Default normalization divides raw RGB values by 255, using zero
     channel means and unit standard deviations.
     """

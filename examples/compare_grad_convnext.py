@@ -8,7 +8,6 @@ from gradient_comparison import (
     run_comparison,
 )
 import lightstream.models as streaming_models
-from lightstream.core.normalization import freeze_normalization_layers
 
 
 def main():
@@ -39,7 +38,6 @@ def main():
         diagnose_saliency_assembly=args.diagnose_saliency_assembly,
     )
     place_engine(network, device, dtype)
-    freeze_normalization_layers(network.stream_module)
 
     def loss(outputs):
         return sum(
