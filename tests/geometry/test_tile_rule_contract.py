@@ -45,10 +45,10 @@ def test_immutable_rule_and_versioned_fingerprint_include_order_and_parameters()
 
     fingerprint = rule.fingerprint()
     assert fingerprint == (
-        "TileRule", 1, (
+        "TileRule", 2, (
             ("window", (3, 3), (1, 1), (0, 0), (1, 1), (1, 1), (0, 0), (0, 0)),
             ("nearest", (1, 1), (1, 1), (0, 0), (1, 1), (2, 2), (0, 0), (0, 0)),
-        ),
+        ), (1, 1), (1, 1),
     )
     assert fingerprint == TileRule.window((3, 3)).then(scale).fingerprint()
     assert fingerprint != scale.then(window).fingerprint()

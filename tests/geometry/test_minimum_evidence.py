@@ -147,3 +147,21 @@ def test_reducer_reports_the_intersection_of_its_payloads():
     assert "payloads (0, 1) share interior crop (1, 2, 1, 2)" in report
     assert "height step limited by output.feature at feature, output.weight at weight: 6" in report
     assert "width step limited by output.feature at feature, output.weight at weight: 7" in report
+
+
+def test_grouped_asymmetric_resampling_square_has_concrete_plan():
+    calls = (_conv("down", "image", kernel=1, stride=(2, 3), padding=0),
+             _call("up", InterpolationGeometry(), ("nearest", (2, 3), None), "down"),
+             _conv("wide", "up", (1, 7), padding=(0, 3)),
+             _conv("high", "up", (5, 1), padding=(2, 0)))
+    heads, paths, groups = ("wide", "high"), ("wide", "high"), ((0, 1),)
+    requirements = derive_requirements(calls, "image", heads, paths, groups)
+    assert requirements.minimum_tile_size == (6, 9)
+    assert requirements.tile_multiple == (2, 3)
+    assert requirements.minimum_square_tile_size == 12
+    geometry = build_forward_plan(calls, "image", (12, 12), 3, heads, paths,
+                                  ("tensor",), groups)
+    plan, _ = finalize_plan(bind_forward_plan(geometry, calls), calls,
+                            requirements.minimum_tile_size)
+    assert all(step > 0 for step in plan.safe_step)
+    assert plan.reducer_groups == groups

@@ -172,8 +172,27 @@ def test_grouped_asymmetric_resampled_square():
              _call("wide", TileRule.window((1, 7), padding=(0, 3)), "up"),
              _call("high", TileRule.window((5, 1), padding=(2, 0)), "up"))
     result = _solve(*calls, heads=("wide", "high"), groups=((0, 1),))
+    # Shared leading crop is (2, 3); one replay period needs (2, 3)
+    # more output positions. Inverting the windows and sampler requires
+    # (5, 7) input pixels, rounded to the resampling units (2, 3).
+    assert result.minimum_tile_size == (6, 9)
+    assert result.tile_multiple == result.required_input_alignment == (2, 3)
     size = result.minimum_square_tile_size
+    assert size == 12
     result.check((size, size))
     for smaller in range(1, size):
         with pytest.raises(InvalidTileError):
             result.check((smaller, smaller))
+
+
+@pytest.mark.parametrize("minimum,multiple", [(0, 1), (1, 0), (True, 1), (1, (2, -1)),
+                                               ((1, 2, 3), 1), (1, 1.5)])
+def test_invalid_input_constraints_are_rejected(minimum, multiple):
+    with pytest.raises(ValueError):
+        TileRule.identity().with_input_constraints(minimum, multiple)
+
+
+def test_composed_constraints_use_lcm_not_product():
+    rule = TileRule.identity().with_input_constraints(multiple=(4, 6)).then(
+        TileRule.identity().with_input_constraints(multiple=(6, 9)))
+    assert rule.input_multiple == (12, 18)
