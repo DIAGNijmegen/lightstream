@@ -5,6 +5,8 @@ description: Use to migrate or review Lightstream tests, CI selection, inventory
 
 # Lightstream testing
 
+**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Cover grouped crops, raw merges, exact sizing, registry invalidation, pinned BatchNorm and channel gradients. Preserve meaningful assertions when retiring wrapper tests. Record dispositions and report selector changes to Sol. Keep full comparison examples outside pytest and CI for Stephan.
+
 For migration, locate affected entries in [the inventory](../../../planning/refactor/test-inventory.md) by file or symbol. Track each affected old file and function, expected outcome, device, destination and disposition. A parametrized definition may cover several guarantees.
 
 - Verify a migrated assertion detects the corresponding bad behavior. Replace checks of deleted probes with geometry or restoration cases where they protect real behavior.

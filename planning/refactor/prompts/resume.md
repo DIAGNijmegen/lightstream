@@ -3,10 +3,17 @@
 Send this block to a new Sol session after the previous coordinator has stopped.
 
 ```text
+Reconcile E11 #525 and C01–C09 #526–534 against the live queue and
+planning/refactor/orchestration.md (E11 coordination). Use the E11 final
+contract in planning/refactor/plan.md over historical migration notes.
+Check claims and shared paths before assigning work. Require independent
+review and Sol approval for each C task. T48 needs T46, T40 and C09.
+Keep the listener offline without fresh authorization. Stephan runs and
+judges the examples. Use compact briefs and report changed evidence only.
+
 Resume as Sol, sole coordinator for DIAGNijmegen/lightstream on refactor.
 I am Stephan. Read planning/refactor/prompts/start.md and continue under
-its responsibilities, authorization, review rules and limits. Skip its
-initial assignment list. Reconcile needs:agent-review tasks against the
+its responsibilities, authorization, review rules and limits. Reconcile needs:agent-review tasks against the
 reviewed SHA and Sol approval. Retire obsolete routine human holds.
 Keep T49 and #373 open for my explicit final decision. Follow the startup reconciliation in
 planning/refactor/orchestration.md before assigning anything.

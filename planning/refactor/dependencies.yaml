@@ -357,7 +357,7 @@ issues:
     title: "Verify the integrated branch and prepare release evidence"
     file: issues/T48.md
     parent: "E10"
-    blocked_by: ["T46"]
+    blocked_by: ["T46","T40","C09"]
     labels: ["type:verification","area:integration","risk:high","priority:P0","needs:agent-review"]
   T49:
     title: "Review integration evidence and approve completion"
@@ -365,3 +365,63 @@ issues:
     parent: "E10"
     blocked_by: ["T48"]
     labels: ["type:verification","area:integration","risk:high","priority:P1","needs:human-review"]
+  E11:
+    title: "Consolidate analytical streaming and restore the example workflows"
+    file: issues/E11.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:integration","priority:P0"]
+  C01:
+    title: "Correct grouped reducer steps and native merge geometry"
+    file: issues/C01.md
+    parent: "E11"
+    blocked_by: []
+    labels: ["type:refactor","area:geometry","priority:P0","risk:high","needs:agent-review"]
+  C02:
+    title: "Make registration authoritative for geometry and cache identity"
+    file: issues/C02.md
+    parent: "E11"
+    blocked_by: []
+    labels: ["type:refactor","area:registry","priority:P0","risk:high","needs:agent-review"]
+  C03:
+    title: "Keep BatchNorm statistics and affine parameters frozen throughout streaming"
+    file: issues/C03.md
+    parent: "E11"
+    blocked_by: []
+    labels: ["type:refactor","area:layers","priority:P0","risk:high","needs:agent-review"]
+  C04:
+    title: "Remove unused LayerNorm and LayerScale state while protecting native gradients"
+    file: issues/C04.md
+    parent: "E11"
+    blocked_by: []
+    labels: ["type:refactor","area:layers","priority:P0","risk:high","needs:agent-review"]
+  C05:
+    title: "Expose the exact minimum square tile through the production analysis API"
+    file: issues/C05.md
+    parent: "E11"
+    blocked_by: ["C01","C02"]
+    labels: ["type:refactor","area:geometry","priority:P0","risk:high","needs:agent-review"]
+  C06:
+    title: "Retire StreamingMerge and the proof-of-concept analytical evaluator"
+    file: issues/C06.md
+    parent: "E11"
+    blocked_by: ["C05"]
+    labels: ["type:cleanup","area:geometry","priority:P0","risk:high","needs:agent-review"]
+  C07:
+    title: "Reuse validated analytical preparation results and simplify engine ownership"
+    file: issues/C07.md
+    parent: "E11"
+    blocked_by: ["C03","C04","C06"]
+    labels: ["type:refactor","area:engine","priority:P0","risk:high","needs:agent-review"]
+  C08:
+    title: "Restore all shipped comparison examples and public factories"
+    file: issues/C08.md
+    parent: "E11"
+    blocked_by: ["C07"]
+    labels: ["type:refactor","area:integration","priority:P0","risk:high","needs:agent-review"]
+  C09:
+    title: "Remove historical imports and finish test and documentation migration"
+    file: issues/C09.md
+    parent: "E11"
+    blocked_by: ["C08"]
+    labels: ["type:cleanup","area:integration","priority:P1","risk:high","needs:agent-review"]

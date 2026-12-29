@@ -1,5 +1,13 @@
 # Orchestration runbook
 
+## E11 coordination
+
+Reconcile [#525](https://github.com/DIAGNijmegen/lightstream/issues/525), its [cards](issues/E11.md), the [final contract](plan.md#e11-final-contract) and current integration evidence on authorized starts or resumes. C01–C04 have no graph prerequisites. Coordinate C02/C03 preparation edits and T40/C04/C09 test ownership. Prefer one or two disjoint assignments. Never dispatch a duplicate.
+
+C05 follows C01 and C02. C06 follows C05. C07 needs C03, C04 and C06. Then C08 restores examples and C09 completes migration. T48 requires T46, T40 and C09 directly because downstream integration does not prove T40 complete. Only Stephan can approve T49 or explicitly defer remaining owner checks.
+
+Use the verified Terra model with a fresh context, one bounded brief and changed evidence only. Require independent final-SHA review and Sol approval for every C task. Update MANUAL_CHECKS.md with affected commands and limitations. The listener is offline. Stay static unless Stephan provides fresh v2 authorization. Never poll or retry. Stephan runs and judges examples outside pytest. Pending evidence does not block unrelated work. Retain specialized gradients if replacement evidence is missing.
+
 ## Authority and state
 
 The [handoff](publication.md) is published. Operate only with the authority granted for this session. Sol coordinates and writes to GitHub. Terra works on one assigned branch and reports to Sol. Only one coordinator should issue claims at a time.
@@ -8,7 +16,7 @@ The specification defines technical requirements. GitHub owns live claims, block
 
 ## Review policy
 
-T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. This replaces earlier human sign-off instructions for these seven tasks. T08 is closed and its original review is historical.
+C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. This replaces earlier human sign-off instructions for these tasks. T08 is closed and its original review is historical.
 
 1. For `needs:agent-review`, Sol assigns a reviewer distinct from both the implementer and Sol. The reviewer checks the final diff or T48 evidence against the acceptance criteria and reports findings to Sol. Terra cannot approve its own change.
 2. Resolve blocking findings and re-review affected changes after edits. Sol records the reviewer, SHA, findings, resolutions and explicit Sol decision on the PR or issue. Apply the existing targeted verification policy where relevant. Record unrun checks separately. Keep the label as a review requirement and use project status for progress.
@@ -23,7 +31,7 @@ At meaningful integrations choose at most one relevant group, skip non-runtime e
 
 Sol must relay this policy to every worker and reviewer, including existing sessions. It supersedes execution instructions in older issues, plans and skills. Continue writing tests and reviewing source, assertions, diffs and integration history. Outside the authorized listener groups, Stephan alone runs tests, collection, builds, compilation, examples, performance and runtime checks. Agents must not execute project code, even for a smoke check.
 
-Never run neural networks on CPU, especially NATTEN. Provide GPU-only instructions for model workloads with no CPU fallback. If no safe selection exists, describe the gap instead of suggesting a broad command. Inspect CI triggers before pushing or opening or updating PRs. Avoid triggering automatic runs that conflict with this policy. Flag conflicts and continue independent work without bypassing protections.
+Never run neural networks on CPU, especially NATTEN. Provide GPU-only instructions for model tests with no CPU fallback. If no safe selection exists, describe the gap instead of suggesting a broad command. Inspect CI triggers before pushing or opening or updating PRs. Avoid triggering automatic runs that conflict with this policy. Flag conflicts and continue independent work without bypassing protections.
 
 Record the reviewed SHA, proposed owner commands, expected outcomes and risks. Use **Runtime unverified — owner-run** unless results are available for that revision. Keep a concise list of outstanding checks in #373. Never infer a pass. Review and confirmed integration unlock dependents without waiting for manual results. Known defects, the review policy and branch protections still apply. T48 summarizes evidence and unrun checks. Stephan retains T49.
 
@@ -80,7 +88,7 @@ At meaningful integrations and before stopping, comment on #373 with the integra
 
 ## Dispatch
 
-1. On a fresh run, start with T01 and T02, then T07 as capacity permits. Wait for T02 before T04 redirects existing callers. Start with one or two workers and cap concurrent implementers at three. On resume use the reconciled queue.
+1. Use the reconciled queue and E11 coordination above. Start with one or two workers and cap concurrent implementers at three.
 2. Consider open leaf tasks only. Require every direct blocker reviewed and integrated, no unresolved decision, no active claimant or conflicting PR and clear file ownership. T49 belongs to Stephan. Parent issues never enter the worker queue.
 3. Check file overlap, including tests, package exports and defaults. T07 and T24 touch registry behavior. T09 and T29 own successive edits to defaults. T43 owns preparation.md and custom_models.md while T44 and T45 edit adjacent pages. T46 integrates navigation. T40 owns layer coverage and optional selectors. T47 owns replacements for any still-live measurement tests when deleting their implementation. Agree on test-file ownership before either edits. Keep the coverage map current in each change, then reconcile in T41. Serialize conflicting edits or split ownership explicitly.
 4. Claim once and reread the assignment before starting. Include task ID, agent identity, integration SHA, branch, expected paths, required evidence and review owner. In offline execution use one coordinator-owned ledger with these fields and the last checkpoint. Dispatch only after recording the claim.

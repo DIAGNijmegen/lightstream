@@ -5,6 +5,8 @@ description: Use when changing Lightstream FX tracing, spatial operators, regist
 
 # Lightstream analytical geometry
 
+**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Intersect reducer-group crops, union replay dependencies and check resampling phases for native merges. Register tracing, configuration and cache identity together with direct and decorator APIs. Derive the exact minimum square analytically, separate from origin alignment. Retire the proof-of-concept evaluator and StreamingMerge. Preserve backward propagation and strict FX cache validation.
+
 Read [the specification](../../../planning/refactor/plan.md) §§4–6. Trace one call with hand-computed expectations before generalizing.
 
 - Bind positional and keyword operands, constants, repeated inputs and public paths. A reused module can have distinct call sites. Reject unsupported aliasing before installing a layer.

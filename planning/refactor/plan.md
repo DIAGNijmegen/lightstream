@@ -1,8 +1,19 @@
 # Lightstream core refactoring specification
 
-Review draft for the `refactor` branch, based on commit `e17d3c7`. This document consolidates the agreed decisions and proposes the file layout, interface details and migration order. Code snippets illustrate the intended API.
+Approved specification for `refactor`, originally based on `e17d3c7`. The layout and snippets illustrate the design.
 
 Lightstream should let a reader follow a model from PyTorch to streamed predictions and gradients. A contributor should be able to add an ordinary activation with one registration and verify it against PyTorch. The refactor must preserve the analytical mathematics, streaming behavior and performance of supported configurations.
+
+## E11 final contract
+
+[Consolidation and examples, #525](issues/E11.md) governs final behavior wherever earlier migration steps, sketches or issue cards differ. Keep the existing public preparation workflow, specialized gradients, optimizer bindings and supported multi-input and multi-output behavior. The following retirements are deliberate.
+
+- **C01 and C02.** Use the intersection of valid crops within each reducer group for safe steps and the union of downstream dependencies for replay. Keep independent heads separate. Handle native addition, multiplication, constants, channel broadcasts and repeated inputs. Check actual resampling phase. One registration supplies tracing, validation, geometry, versioned cache identity and optional streaming behavior. Keep direct calls and instance decorators for modules, functions, methods and streaming layers. Include Tanh. Require explicit configuration or a declared geometry-independent provider.
+- **C03.** Before analysis, fingerprinting and installation on every preparation path, require tracked BatchNorm running statistics. Never estimate from tiles. Freeze statistics and affine parameters, keep input gradients and guard forward and replay after mode or gradient changes. Parent training must leave BatchNorm fixed and warn once per engine on conflict. Preserve parameter identity, handle stale gradients and restore prior flags on disable or failure. Use the same frozen reference.
+- **C04.** Support trailing-channel `nn.LayerNorm(C)` and NCHW `ChannelLayerNorm`. Reject spatial normalization such as `(H, W, C)`. Preserve epsilon, optional affine and bias, trainable or frozen parameters and channel-only LayerScale. Remove unused location state. Retain specialized gradients until equivalence is demonstrated.
+- **C05 and C06.** Expose exact `analyze_geometry(model).minimum_square_tile_size` without a trial size. Keep rectangular bounds, `tile_multiple`, `required_input_alignment` and `for_tile()`. For independent constraints round the larger bound up to the LCM of dimension multiples. Treat origin alignment separately. Require a provable minimum for custom constraints or reject them. Move active math beside providers, preserve backward propagation and remove StreamingMerge, the old rules and graph evaluator, cache builders and sizing entry points. Migrate consumers together.
+- **C07.** Reuse one validated analysis per unchanged preparation transaction. Trace FX even on cache hits. Revalidate changed bindings and preserve distributed checks. Use ImageTilePlan for inspection and replay. No real probes, measured fallback, extra tile passes or retained diagnostic tensors.
+- **C08 and C09.** Restore every shipped example and factory on the production API. Keep comparisons in `examples/` outside pytest and CI. Stephan selects `auto/cpu/cuda` for compatible manual examples and judges results. Prevent neighborhood attention CPU fallback and require CUDA for NATTEN. Agent and test execution rules remain in force. Migrate consumers before deleting `core/scnn`, historical `layers/streaming*.py` shims and redundant exports. Document import and serialization implications, preserve meaningful checks and record dispositions.
 
 ## 1. Scope and boundaries
 
@@ -60,7 +71,7 @@ lightstream/
 │   ├── analytical_geometry/
 │   │   ├── spatial.py             Feature grids and spatial helpers
 │   │   ├── tracer.py              FX tracing and leaf decisions
-│   │   ├── graph.py               Call sites, argument binding and graph structure
+│   │   ├── binding.py             Call sites, argument binding and graph structure
 │   │   ├── forward.py             Forward traversal
 │   │   ├── backward.py            Dependency propagation and alignment
 │   │   ├── model_geometry.py      Static plan and output size evaluation
@@ -138,7 +149,7 @@ For this class form, instantiate a zero-argument provider once at registration. 
 - Obtain the native reference type from the specialized layer. Resolve each call site during preparation. Precompute runtime bindings so tile execution never consults the registry.
 - Trace through unregistered composite modules when possible. A module computing `x * torch.sigmoid(x)` should work without registration when its constituent operations are supported. Allow opaque registered modules to act as leaves.
 - A new ordinary pointwise activation needs one declaration per supported FX target. A restricted normalization adds a named validator. A new spatial operator supplies geometry. Only genuinely specialized module execution needs a streaming layer.
-- Keep geometry instances configurable and free of per-analysis mutable state. A validator checks mode, axes and configuration before accepting a rule. Reject training-mode stochastic behavior without supported replay semantics. Preserve existing restrictions on BatchNorm, LayerNorm and dropout.
+- Keep geometry instances configurable and free of per-analysis mutable state. A validator checks mode, axes and configuration before accepting a rule. Reject training-mode stochastic behavior without supported replay semantics. Apply the E11 normalization policy and preserve dropout restrictions.
 
 ## 5. Geometry contract
 
@@ -280,7 +291,7 @@ Start from the [plain-language inventory](test-inventory.md) of 267 test functio
 
 Include small CNN, residual, ConvNeXt, segmentation, neighborhood attention, reducer and structured-output cases where supported. Preserve the mixed-stride case with coarse features, upsampled detail and a pooled prediction, with and without a mask. Compare every head, the input gradient and encoder gradients. Test supported compilation and mixed precision separately where required.
 
-**Execution policy.** Target a default suite of CPU-safe non-model checks only. All neural network execution, including reference models, equivalence checks and NATTEN, requires explicit GPU selection with no CPU fallback. Preserve numerical coverage. Document actual selectors and gaps in [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md). Until safe selection is established, avoid unrestricted pytest. Only the explicitly authorized [v2 listener](interactive-gpu.md) is exempt from owner-only execution. These instructions supersede earlier ticket examples.
+**Execution policy.** Target a default suite of CPU-safe non-model checks only. In tests, all neural network execution, including reference models, equivalence checks and NATTEN, requires explicit GPU selection with no CPU fallback. Preserve numerical coverage. Document actual selectors and gaps in [MANUAL_CHECKS.md](../../MANUAL_CHECKS.md). Until safe selection is established, avoid unrestricted pytest. Only the explicitly authorized [v2 listener](interactive-gpu.md) is exempt from owner-only execution. These instructions supersede earlier ticket examples.
 
 Update `pytest.ini` and `.github/workflows/run_test.yaml` together with file moves. The existing production NATTEN job selects a single file by path. Keep real-backend verification available as a manual option outside required PR checks. When explicitly invoked, diagnose missing prerequisites and empty selections. Keep CPU stand-ins clearly separate. Report skips and unavailable environments honestly.
 
@@ -309,7 +320,7 @@ Deliver the full documentation with the refactor. Defer the interactive playgrou
 
 - Update related pages in each migration phase. Reconcile existing tutorials, model pages and legacy interface guidance with the final behavior. Keep useful existing links working or redirect them.
 - Agents review source links, API references and example code. Stephan builds with `mkdocs build --strict` and checks navigation, rendered equations, diagrams and generated API entries.
-- Stephan runs examples against the final API, using GPU only for model execution. Compare the CNN walkthrough with the same expected values used in tests.
+- Stephan runs examples against the final API, selecting devices under the E11 example policy. Compare the CNN walkthrough with the same expected values used in tests.
 - Include available build and example results in the handoff. Mark missing results unverified. Publishing the site is a separate action.
 
 ## 10. Migration order and exit criteria
@@ -333,10 +344,10 @@ Keep each change reviewable. Update the relevant docs and tests in the same phas
 - Audit `engine/tile_geometry_measurement.py` before deleting it. Both passes currently rely on runtime sizing and step helpers. Preserve their behavior in geometry and planning.
 - Replace `engine/tile_cache.py` and move static model geometry out of the engine. Remove the measurement branch in model configuration, the metadata probes and measurement-only statistical machinery. Keep any unrelated runtime use discovered during the audit.
 - Remove `layer_conversion.py`, `_CONVERSION_RULES`, duplicate pointwise and streaming type lists, and obsolete monolithic rule dispatch after their responsibilities move. Avoid a temporary legacy package unless needed for a safe migration.
-- Audit public aliases, `core/scnn`, constructor and cache entry points, factory and Lightning callers, examples and supported preparation callbacks. Keep thin compatibility shims where needed. Document any unavoidable change and its migration path.
+- Audit public aliases, `core/scnn`, constructor and cache entry points, factory and Lightning callers, examples and supported preparation callbacks. Migrate consumers and retire E11 historical paths. Document any unavoidable change and its migration path.
 
 ## 11. Completion and handoff
 
 The implementation report should include the resulting tree, actual extension signatures, legacy removals, compatibility changes, documentation entry points and test results by environment. Highlight skipped checks and unresolved limits. Show an external extension that requires no edits to Lightstream.
 
-Stephan will run existing examples on his machines to compare preparation cost, tile counts and placement, throughput and peak memory with prior behavior. Preserve access to those examples and identify representative commands from the existing usage guides. Identify unrun GPU checks as owner-run and unverified. The refactor can close before these results are available. A passing CPU suite alone cannot establish GPU performance or parity.
+Stephan will run existing examples on his machines to compare preparation cost, tile counts and placement, throughput and peak memory with prior behavior. Preserve access to those examples and identify representative commands from the existing usage guides. Identify unrun GPU checks as owner-run and unverified. Only Stephan may accept or explicitly defer pending checks at T49. A passing CPU suite alone cannot establish GPU performance or parity.

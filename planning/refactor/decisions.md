@@ -11,9 +11,12 @@ The [specification](plan.md) controls technical requirements. File names and iss
 | D05 | Six optional callbacks with ImageTilePlan and TileContext | Expose boundaries with little dispatch work and stable saved coordinates |
 | D06 | Replace engine mixins with explicit algorithms and state owners | Make execution readable without inherited shared state |
 | D07 | Preserve supported inputs and outputs | Defer independently tiled new inputs and functional rewriting |
-| D08 | Rebuild tests, maintain a plain-language guide and default to CPU-safe non-model checks only | Model execution requires explicit GPU selection, including reference models and NATTEN |
+| D08 | Rebuild tests, maintain a plain-language guide and default to CPU-safe non-model checks only | Model tests require explicit GPU selection, including reference models and NATTEN |
 | D09 | Full MkDocs documentation with static figures | Teach the mathematics and API together. Defer the playground |
 | D10 | Stephan owns all execution. Sol sends [checkpoint notices](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and records results by SHA | Catch regressions early without waiting on unrun checks. Isolate affected work when a real defect is found |
+| D11 | [E11](plan.md#e11-final-contract) supersedes transitional imports and parallel geometry paths | One provider contract supports native merges, exact sizing and cache validation |
+| D12 | Freeze BatchNorm statistics and affine parameters while streaming. Retain channel-only LayerNorm and LayerScale gradients | Tile-local statistics change results. Upstream gradients remain necessary |
+| D13 | Stephan judges manual examples on supported devices. Require CUDA for NATTEN | Keep comparisons accessible without changing agent permissions |
 
 ## Revisiting a decision
 

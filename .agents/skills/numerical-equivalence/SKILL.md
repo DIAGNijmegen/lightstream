@@ -5,6 +5,8 @@ description: Use for Lightstream streamed-versus-PyTorch output, gradient, salie
 
 # Lightstream numerical equivalence
 
+**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Use identical frozen BatchNorm on both paths. Compare input and trainable channel parameter gradients across shifted seams and repeated contributions. Record unexplained discrepancies for Stephan. He judges shipped examples separately. Pending evidence cannot justify replacing specialized gradients.
+
 Write tests without executing them. Follow the [execution policy](../../../planning/refactor/orchestration.md#execution-policy). Never run neural networks on CPU, especially NATTEN. Build the oracle from an independent unmodified model. Use identical input values, weights, mode, precision and upstream gradients. Preserve parameter sharing within each copy.
 
 1. Prefer small deterministic cases in double precision where supported. Compare paths, shapes and dtype before values. Record tolerances and their numerical rationale.
