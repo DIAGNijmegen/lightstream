@@ -200,6 +200,7 @@ def test_symbolic_trace_to_rebound_plan_with_masked_reducer():
 @pytest.mark.parametrize("changes, error", [
     ({"stride": (0, 1)}, "stride"),
     ({"origin": (object(), 0)}, "origin"),
+    ({"phase": (True, 0)}, "phase"),
     ({"height": 2.0}, "integers"),
     ({"layout": "invalid"}, "layout"),
     ({"resampled": 1}, "boolean"),

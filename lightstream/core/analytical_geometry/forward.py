@@ -69,6 +69,9 @@ def _valid_grid(grid, call_id):
     if (type(grid.layout) is not str or len(grid.layout) != 4
             or set(grid.layout) != set("NCHW")):
         raise ValueError(f"{call_id}: invalid grid layout")
+    if (type(grid.phase) is not tuple or len(grid.phase) != 2 or
+            any(type(value) is not int for value in grid.phase)):
+        raise TypeError(f"{call_id}: phase must be a signed integer pair")
     if type(grid.resampled) is not bool:
         raise TypeError(f"{call_id}: resampled must be a boolean")
     if (grid.channels <= 0 or grid.lost.top < 0 or grid.lost.bottom < 0
@@ -155,7 +158,7 @@ def build_forward_plan(calls, image_id, tile_size, channels, heads, paths,
             raise ValueError("output heads require NCHW layout")
         for index in group[1:]:
             other = outputs[index]
-            if (other.layout != "NCHW" or other.stride != source.stride or
+            if (other.layout != "NCHW" or other.stride != source.stride or other.phase != source.phase or
                     (other.origin != source.origin and not (other.resampled or source.resampled))):
                 raise ValueError("reducer payloads require aligned NCHW grids")
             if (other.height, other.width) != (source.height, source.width):

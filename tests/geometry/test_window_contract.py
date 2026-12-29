@@ -16,7 +16,7 @@ def test_asymmetric_dilated_even_window_and_dependency_envelope():
     source = Spatial(17, 23, 3, (2, 3), (1, 2), Lost(1, 2, 3, 4))
     # Effective spans are 4 x 4. Valid output indices are [1, 6) x [2, 6).
     output = window_geometry(source, (4, 2), (2, 3), (1, 2), (1, 3), 7)
-    assert output == Spatial(8, 8, 7, (4, 9), (3, -1), Lost(1, 2, 2, 2))
+    assert output == Spatial(8, 8, 7, (4, 9), (3, -1), Lost(1, 2, 2, 2), phase=(0, -6))
     # First/last retained taps bound [1, 13) x [4, 17) on the input.
     assert window_dependency_loss(source, output, output.lost, (4, 2), (2, 3),
                                   (1, 2), (1, 3)) == Lost(1, 4, 4, 6)
@@ -40,3 +40,14 @@ def test_envelope_clips_model_padding_and_preserves_resampling():
     output = window_geometry(source, 3, 1, 1, 1, 5)
     assert output.resampled
     assert window_dependency_loss(source, output, Lost(0, 0, 0, 0), 3, 1, 1, 1) == Lost(0, 0, 0, 0)
+
+
+def test_lattice_phase_separates_even_centers_from_whole_cell_shifts():
+    source = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    decimated = window_geometry(source, 1, 2, 0, 1, 1)
+    pooled = window_geometry(source, 2, 2, 0, 1, 1)
+    shifted = window_geometry(source, 3, 1, 0, 1, 1)
+    assert decimated.origin == (0, 0)
+    assert pooled.origin == (1, 1)
+    assert decimated.phase == pooled.phase == (0, 0)
+    assert shifted.phase == (2, 2)

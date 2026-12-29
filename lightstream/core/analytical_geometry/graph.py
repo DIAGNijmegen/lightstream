@@ -213,8 +213,8 @@ class GeometryTrace:
             elif _is_addition(self.graph, node):
                 left, right = node.args[:2]
                 source, scalar = (left, right) if left in values else (right, left)
-                if type(scalar) is not int or scalar != 0 or source not in values:
-                    raise ValueError(f"{node.name}: addition requires two spatial grids or a zero summation seed")
+                if type(scalar) not in (int, float) or source not in values:
+                    raise ValueError(f"{node.name}: addition requires two spatial grids or a numeric scalar")
                 value, chain = values[source], transforms[source]
             elif node.op == "call_module":
                 module = self.graph.get_submodule(node.target)
@@ -226,7 +226,7 @@ class GeometryTrace:
                         aligned = (other.height, other.width, other.stride, other.layout) == (
                             source.height, source.width, source.stride, source.layout
                         )
-                        if not aligned or (other.origin != source.origin and not (other.resampled or source.resampled)):
+                        if not aligned or other.phase != source.phase or (other.origin != source.origin and not (other.resampled or source.resampled)):
                             raise ValueError(f"{node.name}: reducer inputs must share an NCHW grid")
                     continue
                 source = values[node.args[0]]

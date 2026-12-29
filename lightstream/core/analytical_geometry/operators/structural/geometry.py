@@ -45,8 +45,8 @@ class MergeGeometry(GeometryOperator):
     Parameters
     ----------
     mode : {"add", "multiply"}
-        Addition accepts the zero summation seed; multiplication accepts
-        numeric scalars and static shapes broadcasting only over channels.
+        Both operations accept numeric scalars and static shapes broadcasting
+        only over channels.
     """
 
     version = 1
@@ -66,7 +66,7 @@ class MergeGeometry(GeometryOperator):
         spatial = [binding for binding in bindings if binding is not None]
         if len(spatial) == 2:
             a, b = (binding.grid for binding in spatial)
-            structural = ((a.channels, a.stride, a.layout) != (b.channels, b.stride, b.layout)
+            structural = (a.phase != b.phase or (a.channels, a.stride, a.layout) != (b.channels, b.stride, b.layout)
                           or (a.origin != b.origin and not (a.resampled or b.resampled)))
             if (not structural and (a.resampled or b.resampled)
                     and (a.height, a.width) != (b.height, b.width)):
@@ -83,9 +83,7 @@ class MergeGeometry(GeometryOperator):
         elif len(spatial) == 1:
             output = spatial[0].grid
             constant = values[bindings.index(None)]
-            if self.mode == "add":
-                valid = type(constant) is int and constant == 0
-            elif type(constant) in (int, float):
+            if type(constant) in (int, float):
                 valid = True
             elif isinstance(constant, tuple):
                 allowed = tuple(output.channels if axis == "C" else 1 for axis in output.layout)
@@ -97,7 +95,7 @@ class MergeGeometry(GeometryOperator):
                 valid = False
             if not valid:
                 _error(context, "unsupported merge constant or broadcast",
-                       "use zero for addition or a scalar or channel-only multiplication scale")
+                       "use a scalar or a channel-only constant")
         else:
             _error(context, "merge needs a spatial operand", "bind at least one spatial input")
         return ForwardGeometry(output)

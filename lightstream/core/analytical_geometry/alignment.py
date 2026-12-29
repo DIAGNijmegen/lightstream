@@ -38,6 +38,8 @@ def replay_alignment(geometry, head_bounds):
         first = grids[group[0]]
         for index in group[1:]:
             other = grids[index]
+            if first.phase != other.phase:
+                raise ValueError("reducer payloads have incompatible grid phases")
             if (not (first.resampled or other.resampled) and
                     any((a - b) % (2 * stride) for a, b, stride in
                         zip(first.origin, other.origin, first.stride))):
@@ -47,8 +49,10 @@ def replay_alignment(geometry, head_bounds):
             if first.stride != other.stride:
                 raise ValueError("reducer payloads have incompatible stride periods")
     limits = []
-    for path, grid in zip(geometry.output_paths, grids):
-        limits.append(forward_extent(grid))
+    for path, grid, bounds in zip(geometry.output_paths, grids, head_bounds):
+        rows = grid.height - bounds.top - bounds.bottom
+        columns = grid.width - bounds.left - bounds.right
+        limits.append((rows * grid.stride[0], columns * grid.stride[1]))
         if any(limit < p for limit, p in zip(limits[-1], period)):
             raise InvalidTileError(f"{path}: no positive aligned replay step; "
                              f"available {limits[-1]} input pixels, period {tuple(period)}")

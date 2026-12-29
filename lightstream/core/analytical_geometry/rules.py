@@ -10,7 +10,9 @@ class Spatial:
     """Describe a feature grid and the invalid border on that grid.
 
     Origins use twice the input-pixel coordinate, allowing half-pixel centers
-    to be represented exactly with integers.
+    to be represented exactly with integers. Phase tracks whole-cell lattice
+    shifts separately, in doubled input-pixel coordinates; even windows can
+    move the receptive center by half a cell without shifting the lattice.
     """
 
     height: int
@@ -21,6 +23,7 @@ class Spatial:
     lost: Lost
     layout: str = "NCHW"
     resampled: bool = False
+    phase: tuple = (0, 0)
 
 
 def pair(value):
@@ -251,6 +254,8 @@ def _propagate_spatial_window(source, kernel, stride, padding, dilation, channel
         tuple(origins),
         Lost(losses[0][0], losses[1][0], losses[0][1], losses[1][1]),
         resampled=source.resampled,
+        phase=tuple(source.phase[i] + 2 * ((dilation[i] * (kernel[i] - 1)) // 2 - padding[i])
+                    * source.stride[i] for i in range(2)),
     )
 
 
@@ -286,7 +291,7 @@ def merge_geometry(a, b):
         b.height, b.width, b.channels, b.stride, b.layout
     )
     resampled = a.resampled or b.resampled
-    if not same_grid or (a.origin != b.origin and not resampled):
+    if not same_grid or a.phase != b.phase or (a.origin != b.origin and not resampled):
         raise ValueError("Elementwise inputs have incompatible spatial grids or shapes")
     return replace(
         a,
