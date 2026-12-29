@@ -37,6 +37,12 @@ def prepare_streaming(model_or_factory: nn.Module | Callable[[], nn.Module], *,
 
     Notes
     -----
+    BatchNorm requires tracked running statistics. Preparation freezes its
+    running statistics and affine parameters until the engine is disabled,
+    without freezing other normalization layers. Default initialized statistics
+    are not pretrained statistics; load a checkpoint when those are needed.
+    Stale BatchNorm parameter gradients are cleared on successful preparation.
+
     In a distributed job every rank must call this function after the process
     group is initialized. Factory construction failures are gathered and
     reported to every rank before geometry preparation begins.

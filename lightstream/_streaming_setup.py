@@ -127,6 +127,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         try:
             if engine is not None:
                 engine.restore_analytical()
+                engine._batch_norm_policy.restore(failed=True)
         except Exception as error:
             rollback_messages.append(_rank_error(rank, "installation rollback", error))
         try:
@@ -191,9 +192,25 @@ def _restore_with_note(state, error):
             error.add_note(f"Preparation state restoration failed: {restore_error}")
 
 
-def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, *,
+def _prepare_analytical(model, tile_size, *args, **kwargs):
+    """Apply the fixed BatchNorm policy around the complete preparation transaction."""
+    from lightstream.core.engine.batch_norm import FrozenBatchNorm
+
+    policy = FrozenBatchNorm(model)
+    try:
+        if kwargs.get("_callback_state") is not None:
+            kwargs["_callback_state"] = _capture_callback_state(model)
+        engine = _prepare_analytical_impl(model, tile_size, *args, _batch_norm_policy=policy, **kwargs)
+        engine._batch_norm_policy = policy
+        return engine
+    except BaseException:
+        policy.restore(failed=True)
+        raise
+
+
+def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=None, *,
                         registry=None, cache_only=False, constructor_options=None, _defer_publish=False,
-                        _callback_state=None, _direct_engine=None, _tile_shape=None):
+                        _callback_state=None, _direct_engine=None, _tile_shape=None, _batch_norm_policy=None):
     """Prepare through symbolic geometry without invoking tensor forwards.
 
     Rank zero publishes only after installation and callbacks succeed.
@@ -276,6 +293,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         try:
             for callback in before:
                 callback(model)
+            _batch_norm_policy.guard()
             if before:
                 prepared_trace = trace_calls(model, registry)
                 prepared_calls = bind_calls(prepared_trace)
@@ -298,6 +316,7 @@ def _prepare_analytical(model, tile_size, cache_path=None, supplied_cache=None, 
         try:
             for callback in after:
                 callback(model)
+            _batch_norm_policy.guard()
             if after:
                 checked_trace = trace_calls(model, registry)
                 checked_calls = bind_calls(checked_trace)
