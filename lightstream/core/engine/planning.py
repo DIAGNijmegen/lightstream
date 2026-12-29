@@ -239,3 +239,44 @@ def _log_backward_tile_starts(tile_iter):
         Planned replay entries (input_y, input_x, sides).
     """
     logger.debug("backward tile starts: %s", _tile_start_list(tile_iter))
+
+
+@dataclass(frozen=True)
+class ImageInspection:
+    """Read-only image geometry without image tensors or retained tile outputs.
+
+    ``output_sizes`` and windows are in flattened internal head order, including
+    reducer inputs. Windows are half-open valid output rectangles before
+    overlap ownership and user masks are applied.
+    """
+
+    plan: ImageTilePlan
+    output_sizes: tuple
+    strides: tuple
+    losses: tuple
+    tile_output_sizes: tuple
+
+    @property
+    def step(self):
+        """Return the nominal height and width step in input pixels."""
+        return self.plan.valid_input_height, self.plan.valid_input_width
+
+    def windows(self, y, x, sides):
+        """Return valid half-open (top, left, bottom, right) head windows.
+
+        The input origin and sides must come from this plan or its recorded
+        replay traversal. The final tile may be smaller than the prepared tile.
+        Windows can overlap; execution assigns each output position once.
+        """
+        height = min(self.plan.tile_height, self.plan.image_height - y)
+        width = min(self.plan.tile_width, self.plan.image_width - x)
+        shapes = dict(self.tile_output_sizes)[(height, width)]
+        result = []
+        for (out_h, out_w), (tile_h, tile_w), stride, loss in zip(
+                self.output_sizes, shapes, self.strides, self.losses):
+            top = y // stride[0] + (0 if sides.top else loss[0])
+            left = x // stride[1] + (0 if sides.left else loss[1])
+            bottom = min(out_h, y // stride[0] + tile_h - (0 if sides.bottom else loss[2]))
+            right = min(out_w, x // stride[1] + tile_w - (0 if sides.right else loss[3]))
+            result.append((top, left, bottom, right))
+        return tuple(result)

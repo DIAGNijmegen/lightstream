@@ -205,22 +205,39 @@ def encode_analytical_cache(trace, calls, tile_size, channels, configuration=Non
                 repr(geometry_fingerprint(trace, fresh_calls, channels)) != repr(_analysis._identity)):
             raise ValueError("geometry changed since analysis; analyze the current model again")
         requirements = _analysis.requirements
-    requirements.check(tile_size)
-    geometry = build_forward_plan(fresh_calls, trace.image, tile_size, channels,
-                                  trace.heads, trace.paths, trace.output_spec, trace.head_groups)
-    plan, _ = finalize_plan(bind_forward_plan(geometry, fresh_calls), fresh_calls,
-                            requirements.minimum_tile_size)
-    if plan.required_input_alignment != requirements.required_input_alignment:
-        raise ValueError("tile_rule alignment disagrees with the concrete forward geometry")
-    payload = _plan_data(plan)
+    cache, bound = _build_trusted_plan(trace, fresh_calls, tile_size, channels,
+                                       fingerprint, requirements)
+    # This externally callable encoder checks that the serialized representation
+    # can be decoded. Preparation uses the already-bound result directly.
     try:
-        _decode_plan(payload, trace, fresh_calls, tile_size, channels)
+        _decode_plan(cache["plan"], trace, fresh_calls, tile_size, channels)
     except (RecursionError, TypeError) as error:
         raise ValueError("invalid analytical plan data") from error
     if _report is not None:
-        _report(requirements.explain(plan))
-    return {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
-            "plan": payload, "digest": _digest((ANALYTICAL_SCHEMA, fingerprint, payload))}
+        _report(requirements.explain(bound.geometry))
+    return cache
+
+
+def _build_trusted_plan(trace, calls, tile_size, channels, fingerprint, requirements=None, report=None):
+    """Build once from bindings resolved inside the current transaction."""
+    _check_data(fingerprint)
+    if requirements is None:
+        requirements = derive_requirements(calls, trace.image, trace.heads, trace.paths,
+                                           trace.head_groups)
+    requirements.check(tile_size)
+    geometry = build_forward_plan(calls, trace.image, tile_size, channels,
+                                  trace.heads, trace.paths, trace.output_spec, trace.head_groups)
+    initial = bind_forward_plan(geometry, calls)
+    plan, _ = finalize_plan(initial, calls, requirements.minimum_tile_size)
+    if plan.required_input_alignment != requirements.required_input_alignment:
+        raise ValueError("tile_rule alignment disagrees with the concrete forward geometry")
+    bound = replace(initial, geometry=plan, requirements=requirements)
+    payload = _plan_data(plan)
+    if report is not None:
+        report(requirements.explain(plan))
+    cache = {"schema": ANALYTICAL_SCHEMA, "fingerprint": fingerprint,
+             "plan": payload, "digest": _digest((ANALYTICAL_SCHEMA, fingerprint, payload))}
+    return cache, bound
 
 
 def _fingerprint_location(saved, expected):
@@ -255,10 +272,16 @@ def decode_analytical_cache(cache, trace, calls, tile_size, channels, configurat
     ``calls`` is retained for API compatibility. Decoding ignores those
     potentially stale bindings and derives its bindings from ``trace``.
     """
+    return _decode_trusted_bindings(cache, trace, bind_calls(trace), tile_size, channels, configuration)
+
+
+def _decode_trusted_bindings(cache, trace, fresh_calls, tile_size, channels, configuration=None, *,
+                             expected=None):
+    """Validate external cache data using bindings just resolved by the caller."""
     if type(cache) is not dict or set(cache) != {"schema", "fingerprint", "plan", "digest"} or type(cache["schema"]) is not int or cache["schema"] != ANALYTICAL_SCHEMA:
         raise ValueError("invalid or stale analytical cache schema")
-    fresh_calls = bind_calls(trace)
-    expected = analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)
+    if expected is None:
+        expected = analytical_fingerprint(trace, fresh_calls, tile_size, channels, configuration)
     try:
         _check_data(expected)
         _check_data(cache["fingerprint"])
