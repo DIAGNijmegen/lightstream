@@ -81,6 +81,46 @@ The second failure comes from asking the constructor to keep `Gate` opaque. Its 
 
 `production_registry()` returns fresh rules **and installation bindings** for the supported operators. Pass your copy explicitly to [preparation](../modules/preparation.md). `default_registry()` contains geometry defaults alone. An empty `OperatorRegistry()` starts with neither. Registry copies have independent mappings but share provider instances, so never save analysis results on a provider.
 
+### Register a pointwise activation
+
+A plain `PointwiseGeometry()` declares that module options do not affect spatial
+geometry. Register an opaque activation once on your own registry:
+
+```python
+class MyActivation(nn.Module):
+    def forward(self, image):
+        return torch.tanh(image)
+
+registry.register_module(MyActivation, geometry=PointwiseGeometry(), leaf=True)
+```
+
+`nn.Tanh` is already registered. For several targets sharing a rule, use
+`registry.register_modules(FirstActivation, SecondActivation, geometry=PointwiseGeometry(), leaf=True)`.
+For the decorator form, use a fresh registry because `MyActivation` is already
+registered above. The decorator constructs a zero-argument provider once and
+returns its class unchanged:
+
+```python
+decorated_registry = production_registry()
+
+@decorated_registry.register_module(MyActivation, leaf=True)
+class StatelessActivationGeometry(PointwiseGeometry):
+    geometry_independent = True
+
+    def cache_fingerprint(self):
+        return ()
+```
+
+Function and method registrations support the same direct and decorator forms.
+The streaming-layer decorator is shown below. Copies have independent mappings.
+
+If a module option affects geometry or validation, describe it explicitly with
+`module_configuration=lambda module: (module.axis,)` in the registration, or
+implement a data-only `cache_fingerprint()` on the module. These declarations
+must return explicit data, not `None`. A custom provider must also supply a version and a data-only provider `cache_fingerprint()`.
+Do not use the stateless declaration for a geometry-dependent operation.
+Changing a declared option invalidates strict cache reuse.
+
 ### Resolve the exact target
 
 Use `registry.resolve_module(type(layer))` for a module, `registry.resolve_function(torch.sin)` for a function or `registry.resolve_method("sin")` for a method. Module matching is exact unless you opt into `include_subclasses=True`. A conflicting inherited match or a duplicate target raises during resolution or registration. Reserve `replace=True` for an intentional override in your own copy.
@@ -399,7 +439,7 @@ else:
     raise AssertionError("a changed sampling rule reused the old plan")
 ```
 
-Changing the provider type also changes its identity. As a separate diagnostic, set `version = None` and prepare in ordinary mode. Fingerprinting should reject the missing version even when no file is requested. Omitting `cache_fingerprint` from an external module or returning a callable instead of data produces a configuration error. Include every option that affects geometry, such as a kernel, sampling offset or reduction axis. Bump the provider version when its mathematics or metadata interpretation changes.
+Changing the provider type also changes its identity. As a separate diagnostic, set `version = None` and prepare in ordinary mode. Fingerprinting should reject the missing version even when no file is requested. Omitting configuration for a geometry-dependent external module or returning a callable instead of data produces a configuration error. Include every option that affects geometry, such as a kernel, sampling offset or reduction axis. Bump the provider version when its mathematics or metadata interpretation changes.
 
 ## Test your extension
 

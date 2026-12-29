@@ -26,6 +26,26 @@ from lightstream.core.analytical_geometry.operators.spatial.pooling import Pooli
 from lightstream.core.analytical_geometry.operators.structural import MergeGeometry, PermuteGeometry, reshape_constant
 
 
+def _builtin_module_configuration(module):
+    """Describe built-in geometry options without retaining parameters or values."""
+    if isinstance(module, AdditiveReducer) and not type(module).__module__.startswith("lightstream.core.reducers."):
+        if not callable(getattr(module, "cache_fingerprint", None)):
+            raise ValueError("external reducer requires cache_fingerprint")
+        return ()
+    names = ("kernel_size", "stride", "padding", "dilation", "padding_mode",
+             "out_channels", "in_channels", "groups", "ceil_mode", "return_indices",
+             "count_include_pad", "divisor_override", "mode", "size", "scale_factor",
+             "align_corners", "recompute_scale_factor", "normalized_shape", "num_features",
+             "num_channels", "in_features", "out_features", "track_running_stats", "p",
+             "inplace", "mask_resize", "mask_resize_mode")
+    fields = tuple((name, getattr(module, name)) for name in names if hasattr(module, name))
+    from lightstream.core.layers import LayerScale
+    weight_shape = tuple(module.weight.shape) if type(module) is LayerScale else None
+    running_stats = ((module.running_mean is not None, module.running_var is not None)
+                     if type(module) is nn.BatchNorm2d else None)
+    return fields, weight_shape, running_stats
+
+
 class ConstantTransform:
     """Constant-only shape transform; binder must reject spatial operands."""
 
@@ -98,26 +118,26 @@ class _ModuleMergeGeometry:
 def register_pointwise(registry):
     """Register native unary and channel-local pointwise rules."""
     plain = PointwiseGeometry()
-    registry.register_modules(nn.ReLU, nn.Identity, nn.GELU, nn.Sigmoid,
-                              geometry=plain, leaf=True)
+    registry.register_modules(nn.ReLU, nn.Identity, nn.GELU, nn.Sigmoid, nn.Tanh,
+                              geometry=plain, leaf=True, module_configuration=_builtin_module_configuration)
     registry.register_functions(F.gelu, F.softplus, torch.relu, torch.sigmoid, torch.logit, geometry=plain)
     registry.register_methods("sigmoid", "logit", geometry=plain)
-    registry.register_module(nn.BatchNorm2d, geometry=PointwiseGeometry(validate_batch_norm), leaf=True)
-    registry.register_module(nn.Dropout, geometry=PointwiseGeometry(validate_dropout), leaf=True)
-    registry.register_module(ChannelLayerNorm, geometry=PointwiseGeometry(validate_channel_layer_norm), leaf=True)
+    registry.register_module(nn.BatchNorm2d, geometry=PointwiseGeometry(validate_batch_norm), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(nn.Dropout, geometry=PointwiseGeometry(validate_dropout), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(ChannelLayerNorm, geometry=PointwiseGeometry(validate_channel_layer_norm), leaf=True, module_configuration=_builtin_module_configuration)
     norm = PointwiseGeometry(validate_layer_norm)
-    registry.register_module(nn.LayerNorm, geometry=norm, leaf=True)
+    registry.register_module(nn.LayerNorm, geometry=norm, leaf=True, module_configuration=_builtin_module_configuration)
     registry.register_function(F.layer_norm, geometry=norm)
-    registry.register_module(nn.Linear, geometry=LinearGeometry(), leaf=True)
+    registry.register_module(nn.Linear, geometry=LinearGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
 
 
 def register_spatial(registry):
     """Register spatial windows and integer interpolation."""
-    registry.register_module(nn.Conv2d, geometry=ConvolutionGeometry(), leaf=True)
-    registry.register_module(nn.MaxPool2d, geometry=PoolingGeometry("max"), leaf=True)
-    registry.register_module(nn.AvgPool2d, geometry=PoolingGeometry("average"), leaf=True)
-    registry.register_module(nn.Upsample, geometry=InterpolationGeometry(), leaf=True)
-    registry.register_module(NeighborhoodAttention2D, geometry=NeighborhoodAttentionGeometry(), leaf=True)
+    registry.register_module(nn.Conv2d, geometry=ConvolutionGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(nn.MaxPool2d, geometry=PoolingGeometry("max"), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(nn.AvgPool2d, geometry=PoolingGeometry("average"), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(nn.Upsample, geometry=InterpolationGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(NeighborhoodAttention2D, geometry=NeighborhoodAttentionGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
 
 
 def register_structural(registry):
@@ -128,9 +148,9 @@ def register_structural(registry):
     registry.register_method("permute", geometry=PermuteGeometry())
     registry.register_methods("reshape", "view", geometry=ConstantTransform("reshape"))
     registry.register_function(operator.getitem, geometry=ConstantTransform("getitem"))
-    registry.register_module(StreamingMerge, geometry=_ModuleMergeGeometry(), leaf=True)
+    registry.register_module(StreamingMerge, geometry=_ModuleMergeGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
     registry.register_module(AdditiveReducer, geometry=_TerminalReducerGeometry(),
-                             leaf=True, include_subclasses=True)
+                             leaf=True, include_subclasses=True, module_configuration=_builtin_module_configuration)
 
 
 def default_registry():
@@ -181,6 +201,7 @@ def production_registry():
     for layer, geometry, subclasses in layers:
         registry.register_streaming_layer(
             layer, geometry=geometry, leaf=True, include_subclasses=subclasses,
+            module_configuration=_builtin_module_configuration,
             replace=layer.reference_type is not LayerScale,
         )
     return registry

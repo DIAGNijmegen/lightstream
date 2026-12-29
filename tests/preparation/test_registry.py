@@ -180,3 +180,20 @@ def test_function_targets_reject_stateful_callables_and_support_descriptors():
     registry.register_function(torch.Tensor.relu, geometry=Provider())
     assert registry.resolve_function(torch.Tensor.relu).cache_identity
     assert registry.resolve_function(CallableObject(1)) is None
+
+
+def test_decorator_keeps_module_configuration_on_only_its_registry():
+    registry = OperatorRegistry()
+    untouched = registry.copy()
+    describe = lambda module: (module.training,)
+
+    @registry.register_module(Base, leaf=True, module_configuration=describe)
+    class LocalProvider(Provider):
+        pass
+
+    assert registry.resolve_module(Base).module_configuration is describe
+    assert untouched.resolve_module(Base) is None
+    assert LocalProvider.__name__ == "LocalProvider"
+    with pytest.raises(TypeError, match="module_configuration"):
+        registry.register_module(Child, geometry=Provider(), module_configuration=1)
+    assert registry.resolve_module(Child) is None

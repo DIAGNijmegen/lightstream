@@ -39,39 +39,30 @@ def _data(value, active=None):
             active.remove(id(value))
     raise ValueError(f"unverifiable fingerprint data: {type(value).__qualname__}")
 
-def _module_data(module, external=None):
-    """Fingerprint known module configuration without inspecting weight values."""
-    from lightstream.core.layers import ChannelLayerNorm, LayerScale, NeighborhoodAttention2D, StreamingMerge
-    from lightstream.core.reducers.base import AdditiveReducer
-
-    supported = (nn.Conv2d, nn.MaxPool2d, nn.AvgPool2d, nn.Upsample, nn.ReLU,
-                 nn.Identity, nn.GELU, nn.Sigmoid, nn.BatchNorm2d, nn.Dropout,
-                 nn.LayerNorm, nn.Linear, ChannelLayerNorm, NeighborhoodAttention2D,
-                 StreamingMerge, LayerScale)
-    if type(module) not in supported and not (isinstance(module, AdditiveReducer)
-            and type(module).__module__.startswith("lightstream.core.reducers.")):
-        hook = getattr(module, "cache_fingerprint", None)
-        if hook is not None and callable(hook):
-            external = hook()
-        if external is None:
-            raise ValueError(f"unverifiable module configuration: {type(module).__qualname__}")
-        return _data((type(module).__module__, type(module).__qualname__, module.training, external))
-    names = ("training", "kernel_size", "stride", "padding", "dilation", "padding_mode",
-             "out_channels", "in_channels", "groups", "ceil_mode", "return_indices",
-             "count_include_pad", "divisor_override", "mode", "size", "scale_factor",
-             "align_corners", "recompute_scale_factor", "normalized_shape", "num_features",
-             "num_channels", "in_features", "out_features", "track_running_stats", "p",
-             "inplace", "mask_resize", "mask_resize_mode")
-    fields = tuple((name, getattr(module, name)) for name in names if hasattr(module, name))
-    weight_shape = tuple(module.weight.shape) if type(module) is LayerScale else None
-    running_stats = ((module.running_mean is not None, module.running_var is not None)
-                     if type(module) is nn.BatchNorm2d else None)
+def _module_data(module, registration, external=None):
+    """Describe module options through its registration or explicit hook."""
     hook = getattr(module, "cache_fingerprint", None)
     if hook is not None and not callable(hook):
         raise ValueError("module cache_fingerprint must be callable")
+    declaration = registration.module_configuration
+    if declaration is not None and not callable(declaration):
+        raise ValueError("module_configuration must be callable")
+    if declaration is not None:
+        declared = declaration(module)
+        if declared is None:
+            raise ValueError("module_configuration must return explicit data")
+    elif external is not None:
+        declared = external
+    elif hook is not None:
+        declared = ()
+    elif getattr(registration.geometry, "geometry_independent", False) is True:
+        declared = ()
+    else:
+        raise ValueError(f"unverifiable module configuration: {type(module).__qualname__}")
     extension = hook() if hook is not None else None
-    return _data((type(module).__module__, type(module).__qualname__, fields,
-                  weight_shape, running_stats, extension))
+    if hook is not None and extension is None:
+        raise ValueError("module cache_fingerprint must return explicit data")
+    return _data((type(module).__module__, type(module).__qualname__, module.training, declared, extension))
 
 
 def _provider_data(provider):
@@ -136,7 +127,7 @@ def _graph_identity(trace, calls, tile_size, channels, configuration):
         identity = call.registration.cache_identity
         if type(identity[3]) not in (int, str) or identity[3] == "":
             raise ValueError(f"{call.call_id}: provider version required")
-        module_config = (_module_data(trace.graph.get_submodule(call.target), external_data.get(call.call_id))
+        module_config = (_module_data(trace.graph.get_submodule(call.target), call.registration, external_data.get(call.call_id))
                          if call.kind == "call_module" else None)
         registrations.append((call.call_id, identity, _provider_data(call.registration.geometry), module_config))
     bound = []
@@ -145,7 +136,7 @@ def _graph_identity(trace, calls, tile_size, channels, configuration):
         if configuration is not None:
             config = external_data[call.call_id]
         elif isinstance(config, nn.Module):
-            config = _module_data(config)
+            config = _module_data(config, call.registration, external_data.get(call.call_id))
         bound.append((call.call_id, call.target, call.args, call.kwargs, call.input_ids, config))
     return _data((1, tile_size, channels, tuple(nodes), tuple(registrations), tuple(bound),
                   trace.image, trace.mask, trace.heads, trace.paths, trace.output_spec,
