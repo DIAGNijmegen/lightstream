@@ -233,6 +233,7 @@ class StreamingEngine(torch.nn.Module):
         if policy is not None and policy.active:
             self._forward_state.check_available()
             policy.guard()
+            snapshot = policy.move_snapshot()
         result = super()._apply(fn, recurse=recurse)
         reference = next(self.stream_module.parameters(), None)
         if reference is None:
@@ -242,6 +243,7 @@ class StreamingEngine(torch.nn.Module):
             if reference.is_floating_point() or reference.is_complex():
                 self.dtype = reference.dtype
         if policy is not None and policy.active:
+            policy.validate_move(snapshot)
             policy.refresh_buffers()
         return result
 

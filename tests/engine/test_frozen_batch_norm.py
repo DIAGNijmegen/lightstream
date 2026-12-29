@@ -241,3 +241,23 @@ def test_failed_reenable_restores_stale_gradient(monkeypatch):
     with pytest.raises(RuntimeError, match="binding failure"):
         engine.enable()
     assert norm.training and norm.weight.requires_grad and norm.weight.grad is gradient
+
+
+@pytest.mark.cpu_safe
+def test_cast_with_changed_statistics_is_not_a_valid_direct_move():
+    norm = nn.BatchNorm2d(3)
+    engine = prepare_streaming(nn.Sequential(norm), tile_size=8)
+    norm.running_mean = torch.full_like(norm.running_mean, 42, dtype=torch.float64)
+    norm.running_var = norm.running_var.double()
+    with pytest.raises(RuntimeError, match="Frozen BatchNorm"):
+        engine._batch_norm_policy.guard(allow_buffer_change=True)
+    engine.disable()
+
+
+@pytest.mark.cpu_safe
+def test_engine_apply_rejects_transformed_statistics():
+    norm = nn.BatchNorm2d(3)
+    engine = prepare_streaming(nn.Sequential(norm), tile_size=8)
+    with pytest.raises(RuntimeError, match="statistics changed"):
+        engine._apply(lambda tensor: tensor + 1)
+    engine.disable()

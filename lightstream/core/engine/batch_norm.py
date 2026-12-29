@@ -55,6 +55,20 @@ class FrozenBatchNorm:
                               module.running_var, module.running_var._version)
                              for module in self.modules)
 
+    def move_snapshot(self):
+        """Copy statistics only for an explicitly requested module move."""
+        return tuple((module.running_mean.detach().clone(), module.running_var.detach().clone())
+                     for module in self.modules)
+
+    def validate_move(self, snapshot):
+        """Ensure a module transformation only cast or moved the statistics."""
+        for module, originals in zip(self.modules, snapshot):
+            for current, original in zip((module.running_mean, module.running_var), originals):
+                if (current is None or current.shape != original.shape
+                        or not torch.equal(current, original.to(device=current.device, dtype=current.dtype))):
+                    raise RuntimeError("Frozen BatchNorm statistics changed during a device or dtype move.")
+        self.validate_statistics()
+
     def commit(self):
         """Release rollback-only gradient references after installation commits."""
         self.gradients = ()
@@ -85,7 +99,9 @@ class FrozenBatchNorm:
                 current is original and original._version == version
                 or (current is not None and current is not original
                     and original._version == version
-                    and (current.device != original.device or current.dtype != original.dtype))
+                    and (current.device != original.device or current.dtype != original.dtype)
+                    and tuple(current.shape) == tuple(original.shape)
+                    and torch.equal(current, original.to(device=current.device, dtype=current.dtype)))
                 for module, (mean, mean_version, variance, variance_version)
                 in zip(self.modules, self.buffers)
                 for current, original, version in (
