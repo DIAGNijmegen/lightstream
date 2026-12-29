@@ -501,7 +501,7 @@ Expect two passes without the optional attention backend. The two constructor ca
 python -m pytest -ra -v -m cpu_safe tests/extensions/test_comparison_options.py
 ```
 
-The six entry points should reject an unavailable CUDA request before importing model dependencies. Check that `auto` rejects a CPU fallback for neighborhood attention. Retired comparisons and invalid tolerances must stop before allocation. These checks use a stand-in backend and command arguments.
+Check the near-tile CNN argument pair first. Reject an exact single tile and accept valid dimensions as far as the explicit device check. The six entry points should reject an unavailable CUDA request before importing model dependencies. Check that `auto` rejects a CPU fallback for neighborhood attention. Retired comparisons and invalid tolerances must stop before allocation. These checks use a stand-in backend and command arguments.
 
 ### Example gradient diagnostics
 
@@ -509,7 +509,7 @@ The six entry points should reject an unavailable CUDA request before importing 
 python -m pytest -ra -v -m cpu_safe tests/test_gradient_comparison_examples.py
 ```
 
-Expect the metadata cases to pass with four model cases deselected. Confirm the configured accumulator precision reaches each SSHR reducer, including the default. These checks use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
+Expect the metadata cases to pass with four model cases deselected. Confirm that the SSHR constructor passes the requested precision to all five reducers. The default now forwards `None` to the reducer. Specify `torch.float64` for the previous fixed double accumulation. A parameter disconnected on one path must fail even when both paths were allowed to omit it. These checks use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
 
 For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
 
