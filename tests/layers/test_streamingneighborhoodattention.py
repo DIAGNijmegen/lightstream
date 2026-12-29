@@ -1723,3 +1723,32 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
         streaming=streaming,
         coordinate_space="output",
     )
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("tile,height,width", [(8, 9, 13), (8, 17, 19), (12, 25, 29)])
+def test_channel_norm_attention_halo_fp64_gradients(tile, height, width):
+    """Compare all named gradients when owned queries need neighboring keys."""
+    torch.manual_seed(8642)
+    full = nn.Sequential(ChannelLayerNorm(4), NeighborhoodAttention2D(
+        attention=_LocalNHWCBackend(channels=4, kernel_size=3))).double().cuda().eval()
+    streamed_model = copy.deepcopy(full)
+    engine = StreamingCNN(streamed_model, tile_shape=(1, 4, tile, tile), saliency=True,
+                          copy_to_gpu=False, normalize_on_gpu=False, statistics_on_cpu=False)
+    image = torch.randn(1, 4, height, width, device="cuda", dtype=torch.float64, requires_grad=True)
+    tiled = image.detach().clone().requires_grad_()
+    expected = full(image)
+    upstream = torch.randn_like(expected)
+    expected.backward(upstream)
+    actual = engine(tiled)
+    assert len(engine._forward_state.tiles) > 1
+    engine.backward(tiled, upstream)
+    torch.testing.assert_close(actual, expected.detach(), rtol=1e-9, atol=1e-11)
+    torch.testing.assert_close(tiled.grad, image.grad, rtol=1e-9, atol=1e-11)
+    expected_params = dict(full.named_parameters())
+    actual_params = dict(engine.stream_module.named_parameters())
+    assert expected_params.keys() == actual_params.keys()
+    for name in expected_params:
+        assert expected_params[name].grad is not None and actual_params[name].grad is not None
+        torch.testing.assert_close(actual_params[name].grad, expected_params[name].grad,
+                                   rtol=1e-9, atol=1e-11, msg=name)

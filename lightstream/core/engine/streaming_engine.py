@@ -199,7 +199,6 @@ class StreamingEngine(torch.nn.Module):
         self.saliency_input_module = None
         self._forward_state = ForwardState()
         self._bindings = None
-        self._location_layers = ()
         self._replay_layers = ()
         self._streaming_reducers = []
 
@@ -222,7 +221,7 @@ class StreamingEngine(torch.nn.Module):
 
     def _bind_lifecycle(self):
         """Cache the installed traversal for both passes outside the tile loop."""
-        self._bindings, self._location_layers = bind_lifecycle(self.stream_module)
+        self._bindings = bind_lifecycle(self.stream_module)
         self._replay_layers = tuple(
             layer for layer in self.stream_module.modules() if _is_backward_streaming_module(layer)
         )
@@ -248,7 +247,6 @@ class StreamingEngine(torch.nn.Module):
         """Return the original model and drop outgoing installation bindings."""
         self._forward_state.check_available()
         self._bindings = None
-        self._location_layers = ()
         self._replay_layers = ()
         transaction = self._analytical_installation
         if transaction is None:
@@ -684,9 +682,6 @@ class StreamingEngine(torch.nn.Module):
         if not self.copy_to_gpu:
             tile = tile.to(self.device, non_blocking=True)
 
-        for layer in self._location_layers:
-            layer.input_loc = input_loc
-
         if self.should_normalize:
             tile = self._normalize_on_gpu(tile)
 
@@ -720,9 +715,6 @@ class StreamingEngine(torch.nn.Module):
             tile = tile.to(self.device, non_blocking=True)
         if self.should_normalize:
             tile = self._normalize_on_gpu(tile)
-        # LayerNorm and LayerScale still consume the legacy location field.
-        for layer in self._location_layers:
-            layer.input_loc = box
         outputs, _ = _flatten_output_structure(self.stream_module(tile))
         return outputs
 

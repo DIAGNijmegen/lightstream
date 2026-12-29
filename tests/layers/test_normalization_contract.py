@@ -185,7 +185,7 @@ def test_full_backward_hook_state_round_trip(factory, streaming_type):
 
 @pytest.mark.cpu_safe
 @pytest.mark.parametrize("kind", ["forward", "forward_pre", "backward", "backward_pre"])
-def test_child_hooks_rejected_before_installation(kind):
+def test_child_hooks_preserved_through_installation(kind):
     native = ChannelLayerNorm(4)
     child = native.norm
     hook = lambda *args: None
@@ -197,9 +197,10 @@ def test_child_hooks_rejected_before_installation(kind):
         handle = child.register_full_backward_hook(hook)
     else:
         handle = child.register_full_backward_pre_hook(hook)
-    with pytest.raises(ValueError, match="child hooks.*remove"):
-        StreamingChannelLayerNorm.from_reference(native, None)
-    assert native.norm is child
+    converted = StreamingChannelLayerNorm.from_reference(native, None)
+    assert converted.norm is child
+    assert converted.to_reference() is native
+    assert native.norm is child and "forward" not in child.__dict__
     handle.remove()
 
 
@@ -214,3 +215,14 @@ def test_custom_layer_norm_child_rejected_before_installation():
     with pytest.raises(TypeError, match="exact nn.LayerNorm.*subclasses"):
         StreamingChannelLayerNorm.from_reference(native, None)
     assert native.norm is child
+
+
+@pytest.mark.cpu_safe
+def test_instance_layer_norm_forward_override_rejected():
+    """An overridden child forward cannot silently be replaced."""
+    native = ChannelLayerNorm(4)
+    custom_forward = lambda value: value
+    native.norm.forward = custom_forward
+    with pytest.raises(ValueError, match="overridden forward"):
+        StreamingChannelLayerNorm.from_reference(native, None)
+    assert native.norm.forward is custom_forward
