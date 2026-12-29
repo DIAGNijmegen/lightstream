@@ -403,7 +403,7 @@ try {
 }
 ```
 
-Expect eleven passes with no timeouts. Reject invalid running statistics on either rank and restore both models. A successful publication should release saved gradients on both peers. Every worker should see each injected error, including strict rejection of stale data. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
+Expect twelve passes with no timeouts. A publication failure must restore stale gradients on both ranks. Reject invalid running statistics on either rank and restore both models. A successful publication should release saved gradients on both peers. Every worker should see each injected error, including strict rejection of stale data. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
 
 ### Forward lifetime and delayed replay
 
