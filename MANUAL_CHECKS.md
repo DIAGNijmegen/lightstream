@@ -815,6 +815,22 @@ LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test
 
 Expect 21 selected. Record any backend or device skips separately. A failure to load the pinned backend is a setup gap. A mismatch in weights, border placement or argument order needs investigation.
 
+### Investigate the five attention parity failures
+
+Stephan reported five failures with both TF32 controls disabled. Keep the failing assertions and record the exact revision and device. After the section 4 smoke passes, use the same CUDA host and pinned backend. First check the dilated bias indices with known logits.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_fp64_routes.py::test_dilated_reference_relative_bias_indices
+```
+
+Expect one exact match. Stop if that control fails or skips. For the failing case, compare the same inputs and tolerances on both routes. Set the route to `on` for one run and `off` for the other. The following selection covers one dilated layer and four two-layer cases.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 LIGHTSTREAM_NATTEN_DISABLE_TF32=1 LIGHTSTREAM_NATTEN_GEMM_ROUTE=on python -m pytest -ra -v -s -m natten tests/layers/test_natten_fp64_routes.py -k against_fp64
+```
+
+Save the route, first differing tensor and location, and the full-frame and tiled FP64 differences. Check outputs, input gradients and each named gradient. Record an unavailable route separately. A close match between the FP64 references leaves the original parity failures open. See the [precision and tile diagnostics](tests/README.md) for the earlier stage comparisons and per-tile replay controls.
+
 ### Attention model variants
 
 Deferred to Stephan on the dedicated CUDA host in section 4. After the CUDA preflight and strict smoke, use the same compatible NATTEN and timm environment.
