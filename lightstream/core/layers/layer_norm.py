@@ -92,6 +92,8 @@ channel_layer_norm = StreamingChannelLayerNormF.apply
 
 def _streaming_norm_forward(norm, x):
     """Run the specialized adjoint while preserving the child's module hooks."""
+    if x.ndim != 4:
+        return F.layer_norm(x, norm.normalized_shape, norm.weight, norm.bias, norm.eps)
     result = channel_layer_norm(
         x.permute(0, 3, 1, 2), norm.weight, norm.bias,
         norm.normalized_shape[0], norm.eps,
@@ -140,13 +142,14 @@ class StreamingChannelLayerNorm(nn.Module):
         if not isinstance(module, ChannelLayerNorm) or type(module.norm) is not nn.LayerNorm:
             raise TypeError("channel normalization requires an exact nn.LayerNorm child; replace custom subclasses before installation")
         norm = module.norm
-        if "forward" in norm.__dict__:
+        bound_forward = norm.__dict__.get("forward")
+        if "forward" in norm.__dict__ and getattr(bound_forward, "__func__", None) is not _streaming_norm_forward:
             raise ValueError("channel normalization child with overridden forward is unsupported")
         if tuple(norm.normalized_shape) != (module.num_channels,):
             raise ValueError("channel normalization requires normalized_shape equal to num_channels")
         mod = cls(module.num_channels, norm.eps, norm.elementwise_affine)
         mod.norm = norm
-        object.__setattr__(mod, "_original_norm_forward", norm.__dict__.get("forward"))
+        norm._lightstream_norm_users = getattr(norm, "_lightstream_norm_users", 0) + 1
         norm.forward = MethodType(_streaming_norm_forward, norm)
         # Share hook registries so existing removable handles remain valid.
         for name in ("_forward_hooks", "_forward_hooks_with_kwargs",
@@ -174,11 +177,12 @@ class StreamingChannelLayerNorm(nn.Module):
         if module is None:
             module = ChannelLayerNorm(self.num_channels, self.eps, self.elementwise_affine)
         module.norm = self.norm
-        original_forward = getattr(self, "_original_norm_forward", None)
-        if original_forward is None:
-            self.norm.__dict__.pop("forward", None)
+        users = getattr(self.norm, "_lightstream_norm_users", 0)
+        if users > 1:
+            self.norm._lightstream_norm_users = users - 1
         else:
-            self.norm.forward = original_forward
+            self.norm.__dict__.pop("_lightstream_norm_users", None)
+            self.norm.__dict__.pop("forward", None)
         module.num_channels = self.num_channels
         module.eps = self.eps
         module.elementwise_affine = self.elementwise_affine
