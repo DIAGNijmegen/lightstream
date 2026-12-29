@@ -170,8 +170,7 @@ def test_streaming_plan_keeps_channel_layer_norm():
     grid, = scnn.analytical_plan.geometry.output_grids
     assert grid.stride == (1, 1)
     assert grid.lost == Lost(1, 1, 1, 1)
-    assert norm.grad_lost == Lost(1, 1, 1, 1)
-    assert norm.output_stride.tolist() == [1, 1, 1]
+    assert isinstance(norm, StreamingChannelLayerNorm)
     scnn.restore_analytical()
 
 
@@ -291,8 +290,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
     assert isinstance(installed, StreamingChannelLayerNorm)
     record = next(record for record in engine.analytical_plan.geometry.calls
                   if record.target == "1.0")
-    assert installed.grad_lost == Lost(*dict(record.metadata)["dependency_loss"])
-    assert installed.output_stride.tolist() == [1, 2, 2]
+    assert record.output.stride == (2, 2)
     assert installed.norm is norm.norm
 
 
@@ -306,13 +304,10 @@ def test_scnn_restores_channel_layer_norm_and_preserves_geometry():
     planned = engine.get_tile_cache()
     installed = model[1]
     assert isinstance(installed, StreamingChannelLayerNorm)
-    assert installed.output_stride.tolist() == [1, 4, 4]
     engine.disable()
     assert model[1] is norm
     engine.load_tile_cache(planned)
     assert isinstance(model[1], StreamingChannelLayerNorm)
-    assert model[1].grad_lost == installed.grad_lost
-    assert torch.equal(model[1].output_stride, installed.output_stride)
     assert engine.get_tile_cache() == planned
 
 
@@ -362,9 +357,6 @@ def test_streaming_channel_layer_norm_affine_grads_include_all_upstream_contribu
     torch.manual_seed(13)
     streaming = StreamingChannelLayerNorm(3, eps=1e-5, elementwise_affine=True)
     assert set(streaming.state_dict()) == {"norm.weight", "norm.bias"}
-    streaming.grad_lost = Lost(top=1, left=1, bottom=1, right=0)
-    streaming.input_loc = Box(y=0, height=4, x=0, width=5, sides=Sides(left=1, top=1, right=0, bottom=0))
-    streaming.output_stride = torch.tensor([1, 1, 1])
 
     x = torch.randn(2, 3, 4, 5, requires_grad=True)
     grad = torch.randn(2, 3, 4, 5)
@@ -421,16 +413,14 @@ def test_backward_streaming_module_predicate_includes_existing_and_layer_norm_ty
     norm = StreamingChannelLayerNorm(3)
     relu = torch.nn.ReLU()
     model = torch.nn.Sequential(convolution, norm, relu, resize)
-    callbacks, locations = bind_lifecycle(model)
-    assert locations == (norm,)
+    callbacks = bind_lifecycle(model)
+    assert not hasattr(norm, "input_loc")
     box = Box(5, 7, 3, 8, Sides(False, False, True, True))
     context = SimpleNamespace(input_box=box)
     with callbacks.pass_(None, "backward"), callbacks.tile(context):
-        for layer in locations:
-            layer.input_loc = box
-        assert convolution.input_loc == resize.input_loc == norm.input_loc == box
+        assert convolution.input_loc == resize.input_loc == box
         assert not hasattr(relu, "input_loc")
-    for layer in (convolution, norm, resize):
+    for layer in (convolution, resize):
         reset_replay_layer(layer)
         assert layer.input_loc == Box(0, 0, 0, 0, None)
 
@@ -697,7 +687,6 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
         del output
         tile_records.append(
             {
-                "start": (module.input_loc.y, module.input_loc.x),
                 "input": inputs[0].detach().clone(),
             }
         )
@@ -713,14 +702,13 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     forward_handle.remove()
     backward_handle.remove()
 
-    assert [record["start"] for record in tile_records] == tile_starts
+    assert len(tile_records) == len(tile_starts)
     owned_globally = torch.zeros(image_shape, dtype=torch.bool)
     overlap_positions = 0
     replay_grad = torch.zeros_like(image)
     summed_grad_bias = torch.zeros_like(norm.norm.bias)
     summed_grad_weight = torch.zeros_like(norm.norm.weight)
-    for record in tile_records:
-        y, x = record["start"]
+    for record, (y, x) in zip(tile_records, tile_starts):
         tile_input = record["input"]
         tile_grad = record["grad_output"]
         height, width = tile_grad.shape[-2:]
@@ -785,3 +773,227 @@ def test_streaming_channel_layer_norm_rejects_channel_mismatch():
 
     with pytest.raises(ValueError, match="expected 3 channels"):
         module(torch.randn(2, 4, 5, 7))
+
+
+@pytest.mark.cpu_safe
+def test_channel_layer_norm_copy_conversion_preserves_disabled_bias():
+    """Copy helpers preserve a frozen scale when the affine bias is absent."""
+    module = ChannelLayerNorm(3, eps=1e-4)
+    module.norm.bias = None
+    module.norm.weight.requires_grad_(False)
+
+    streaming = StreamingChannelLayerNorm.from_channel_layer_norm(module)
+    restored = streaming.to_channel_layer_norm()
+
+    for candidate in (streaming, restored):
+        assert candidate.norm.bias is None
+        assert not candidate.norm.weight.requires_grad
+        assert set(candidate.state_dict()) == {"norm.weight"}
+        torch.testing.assert_close(candidate.norm.weight, module.norm.weight)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("tile,height,width", [(8, 9, 13), (8, 17, 19), (12, 25, 29)])
+@pytest.mark.parametrize("affine,bias,frozen", [(False, False, False), (True, False, True), (True, True, False)])
+def test_channel_norm_scale_fp64_tiled_gradients(tile, height, width, affine, bias, frozen):
+    """Independent full-image gradients include repeated seam contributions."""
+    from copy import deepcopy
+    from lightstream.core.layers import LayerScale
+    from lightstream.core.scnn.scnn import StreamingCNN
+
+    torch.manual_seed(533)
+    norm = ChannelLayerNorm(4, eps=1e-4, elementwise_affine=affine)
+    if affine and not bias:
+        norm.norm.bias = None
+    if frozen:
+        norm.requires_grad_(False)
+    original = torch.nn.Sequential(
+        torch.nn.Conv2d(3, 4, 3, padding=1), norm,
+        LayerScale((1, 4, 1, 1), 0.75), torch.nn.Conv2d(4, 2, 3, padding=1),
+    ).double().cuda().eval()
+    model = deepcopy(original)
+    original_child = model[1]
+    params = dict(model.named_parameters())
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+    engine = StreamingCNN(model, tile_shape=(1, 3, tile, tile), saliency=True,
+                          copy_to_gpu=False, normalize_on_gpu=False, statistics_on_cpu=False)
+    assert all(dict(engine.stream_module.named_parameters())[name] is p for name, p in params.items())
+    assert all(any(p is item for group in optimizer.param_groups for item in group['params']) for p in params.values())
+    full_input = torch.randn(1, 3, height, width, device="cuda", dtype=torch.float64, requires_grad=True)
+    tiled_input = full_input.detach().clone().requires_grad_()
+    expected = original(full_input)
+    upstream = torch.randn_like(expected)
+    expected.backward(upstream)
+    actual = engine(tiled_input)
+    assert len(engine._forward_state.tiles) > 1
+    engine.backward(tiled_input, upstream.clone())
+    torch.testing.assert_close(actual, expected.detach(), rtol=1e-9, atol=1e-11)
+    torch.testing.assert_close(tiled_input.grad, full_input.grad, rtol=1e-9, atol=1e-11)
+    for (name, expected_parameter), (actual_name, actual_parameter) in zip(
+            original.named_parameters(), engine.stream_module.named_parameters()):
+        assert name == actual_name
+        assert (expected_parameter.grad is None) == (actual_parameter.grad is None)
+        if expected_parameter.grad is not None:
+            torch.testing.assert_close(actual_parameter.grad, expected_parameter.grad,
+                                       rtol=1e-9, atol=1e-11, msg=name)
+    engine.disable()
+    assert model[1] is original_child
+    assert all(dict(model.named_parameters())[name] is p for name, p in params.items())
+
+
+@pytest.mark.cuda
+def test_child_layer_norm_hooks_survive_install_replay_and_restore():
+    """The retained child dispatches its hooks in forward and backward."""
+    from lightstream.core.scnn.scnn import StreamingCNN
+
+    child = ChannelLayerNorm(3).double().cuda()
+    calls = []
+    handles = [child.norm.register_forward_pre_hook(lambda module, args: calls.append("pre")),
+               child.norm.register_forward_hook(lambda module, args, output: calls.append("forward")),
+               child.norm.register_full_backward_hook(lambda module, grad_input, grad_output: calls.append("backward"))]
+    model = torch.nn.Sequential(child, torch.nn.Conv2d(3, 3, 3, padding=1, device="cuda", dtype=torch.float64)).eval()
+    engine = StreamingCNN(model, (1, 3, 8, 8), saliency=True, copy_to_gpu=False,
+                          normalize_on_gpu=False, statistics_on_cpu=False)
+    image = torch.randn(1, 3, 13, 15, device="cuda", dtype=torch.float64, requires_grad=True)
+    output = engine(image)
+    engine.backward(image, torch.ones_like(output))
+    assert all(name in calls for name in ("pre", "forward", "backward"))
+    engine.disable()
+    assert model[0] is child and "forward" not in child.norm.__dict__
+    for handle in handles:
+        handle.remove()
+    assert not child.norm._forward_hooks and not child.norm._forward_pre_hooks and not child.norm._backward_hooks
+
+
+@pytest.mark.cpu_safe
+def test_channel_norm_child_forward_restored_after_failed_install(monkeypatch):
+    """A later provider failure rolls back the child's specialized binding."""
+    from lightstream.core.constructor import StreamingConstructor
+    from lightstream.core.layers import StreamingConv2d
+
+    norm = ChannelLayerNorm(3)
+    model = torch.nn.Sequential(norm, torch.nn.Conv2d(3, 3, 1)).eval()
+    handle = norm.norm.register_forward_hook(lambda module, args, output: None)
+    def fail(cls, source, geometry):
+        raise RuntimeError("injected later provider failure")
+    monkeypatch.setattr(StreamingConv2d, "from_reference", classmethod(fail))
+    with pytest.raises(RuntimeError, match="injected later provider failure"):
+        StreamingConstructor(model, 8, statistics_on_cpu=True).prepare_streaming_model()
+    assert model[0] is norm
+    assert "forward" not in norm.norm.__dict__
+    assert len(norm.norm._forward_hooks) == 1
+    handle.remove()
+    assert not norm.norm._forward_hooks
+
+
+@pytest.mark.cuda
+@pytest.mark.cuda_integration
+@pytest.mark.parametrize("reduced_input", [False, True])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_channel_norm_scale_cuda_autocast_gradients(reduced_input, dtype):
+    """Compare the supported CUDA autocast mode independently of FP64."""
+    from copy import deepcopy
+    from lightstream.core.layers import LayerScale, StreamingLayerScale
+
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
+        pytest.skip("CUDA BF16 is unavailable")
+    reference = torch.nn.Sequential(ChannelLayerNorm(4), LayerScale((1, 4, 1, 1), 0.75)).cuda()
+    native_norm, native_scale = deepcopy(reference[0]), deepcopy(reference[1])
+    streamed = torch.nn.Sequential(StreamingChannelLayerNorm.from_reference(native_norm, None),
+                                   StreamingLayerScale.from_reference(native_scale, None))
+    input_dtype = dtype if reduced_input else torch.float32
+    image = torch.randn(2, 4, 9, 11, device="cuda", dtype=input_dtype, requires_grad=True)
+    tiled_input = image.detach().clone().requires_grad_()
+    with torch.autocast(device_type="cuda", dtype=dtype):
+        expected = reference(image)
+        actual = streamed(tiled_input)
+    upstream = torch.randn_like(expected)
+    expected.backward(upstream)
+    actual.backward(upstream)
+    tolerance = 0.03 if dtype == torch.bfloat16 else 0.005
+    torch.testing.assert_close(actual, expected, rtol=tolerance, atol=tolerance)
+    torch.testing.assert_close(tiled_input.grad, image.grad, rtol=tolerance, atol=tolerance)
+    for (name, left), (other_name, right) in zip(reference.named_parameters(), streamed.named_parameters()):
+        assert name == other_name and left.grad is not None and right.grad is not None
+        torch.testing.assert_close(right.grad, left.grad, rtol=tolerance, atol=tolerance, msg=name)
+
+
+class _TrailingChannelNormNet(torch.nn.Module):
+    def __init__(self, normalized_shape):
+        super().__init__()
+        self.norm = torch.nn.LayerNorm(normalized_shape, eps=1e-4)
+        self.spatial = torch.nn.Conv2d(3, 3, 3, padding=1)
+
+    def forward(self, image):
+        value = self.norm(image.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+        return self.spatial(value)
+
+
+@pytest.mark.cpu_safe
+def test_spatial_layer_norm_is_rejected_before_installation():
+    """An NHWC spatial reduction must fail before model replacement."""
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+    from lightstream.core.constructor import StreamingConstructor
+
+    model = _TrailingChannelNormNet((8, 8, 3)).eval()
+    norm, conv = model.norm, model.spatial
+    with pytest.raises(UnsupportedGeometryError, match="LayerNorm.*channel axis"):
+        StreamingConstructor(model, 8, statistics_on_cpu=True).prepare_streaming_model()
+    assert model.norm is norm and model.spatial is conv
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("tile,height,width", [(8, 9, 13), (8, 17, 19), (12, 25, 29)])
+def test_trailing_channel_layer_norm_fp64_tiled_gradients(tile, height, width):
+    """Native NHWC LayerNorm remains equivalent across shifted tile replay."""
+    from copy import deepcopy
+    from lightstream.core.scnn.scnn import StreamingCNN
+
+    full = _TrailingChannelNormNet(3).double().cuda().eval()
+    model = deepcopy(full)
+    engine = StreamingCNN(model, (1, 3, tile, tile), saliency=True, copy_to_gpu=False,
+                          normalize_on_gpu=False, statistics_on_cpu=False)
+    image = torch.randn(1, 3, height, width, device="cuda", dtype=torch.float64, requires_grad=True)
+    tiled = image.detach().clone().requires_grad_()
+    expected = full(image)
+    upstream = torch.randn_like(expected)
+    expected.backward(upstream)
+    actual = engine(tiled)
+    assert len(engine._forward_state.tiles) > 1
+    engine.backward(tiled, upstream)
+    torch.testing.assert_close(actual, expected.detach(), rtol=1e-9, atol=1e-11)
+    torch.testing.assert_close(tiled.grad, image.grad, rtol=1e-9, atol=1e-11)
+    expected_parameters = dict(full.named_parameters())
+    actual_parameters = dict(model.named_parameters())
+    assert expected_parameters.keys() == actual_parameters.keys()
+    for name in expected_parameters:
+        torch.testing.assert_close(actual_parameters[name].grad, expected_parameters[name].grad,
+                                   rtol=1e-9, atol=1e-11, msg=name)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_channel_norm_small_gradients_without_autocast(dtype):
+    """Reduced activations retain small gradients with FP32 affine parameters."""
+    from copy import deepcopy
+
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
+        pytest.skip("CUDA BF16 is unavailable")
+    torch.manual_seed(137)
+    reference = ChannelLayerNorm(4).cuda()
+    native = deepcopy(reference)
+    streaming = StreamingChannelLayerNorm.from_reference(native, None)
+    image = torch.randn(2, 4, 5, 7, device="cuda", dtype=dtype, requires_grad=True)
+    tiled = image.detach().clone().requires_grad_()
+    upstream = torch.randn_like(image) * 1e-4
+    expected = reference(image)
+    actual = streaming(tiled)
+    expected.backward(upstream)
+    actual.backward(upstream)
+    assert reference.norm.weight.grad.dtype == streaming.norm.weight.grad.dtype == torch.float32
+    assert torch.count_nonzero(reference.norm.weight.grad) > 0
+    torch.testing.assert_close(tiled.grad, image.grad, rtol=0.03, atol=1e-7)
+    for name in ("weight", "bias"):
+        torch.testing.assert_close(getattr(streaming.norm, name).grad,
+                                   getattr(reference.norm, name).grad,
+                                   rtol=0.03, atol=1e-7, msg=name)

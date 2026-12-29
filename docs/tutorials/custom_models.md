@@ -60,7 +60,7 @@ For a classifier, replace the example's loss with a pooling layer, classifier an
 
 ## Check locality before tracing
 
-- A per-pixel transform can mix channels. `ChannelLayerNorm` normalizes channels independently at each pixel. For `nn.LayerNorm`, put channels last and normalize that trailing channel dimension alone. Normalizing height or width mixes locations.
+- A per-pixel transform can mix channels. `ChannelLayerNorm` normalizes channels independently at each pixel. For `nn.LayerNorm`, put channels last and normalize that trailing channel dimension alone. Normalizing height or width mixes locations and is rejected during preparation. Epsilon, optional affine parameters, disabled bias, frozen parameters, and hooks are retained. For `LayerScale`, use a scalar or a shape that broadcasts only along channels, such as `(1, C, 1, 1)` for NCHW or `(C,)` for NHWC. A custom `forward` on the inner `ChannelLayerNorm.norm` is not supported.
 - Use BatchNorm with tracked running statistics. Preparation freezes statistics and affine parameters for both passes. A parent `train()` call keeps these layers fixed. Direct changes to their mode or affine gradient flags can interrupt replay. Keep stochastic operations such as dropout in a supported deterministic mode for replay.
 - Put shape-independent decisions in configuration. A Python branch on `image.sum()` cannot be decided by an FX proxy. Changing the cache cannot make the branch traceable.
 - Keep a terminal reducer at a distinct public output. For a dictionary, tuple or list, supply gradients with the same keys, container types and tensor extents. A reducer's hidden value and attention maps remain internal. Pass `mask=mask` at forward and reuse the stored mask by omitting it in backward.

@@ -110,6 +110,8 @@ C02 extends the registry and cache fingerprint controls in `tests/preparation/` 
 
 C03 adds lifecycle and FP64 cases in `tests/engine/test_frozen_batch_norm.py` and `tests/equivalence/test_frozen_batch_norm.py` and extends the two-rank preparation controls. The FP64 helper requires each trainable gradient and checks that frozen parameters have no gradient.
 
+C04 extends `tests/layers/test_normalization_contract.py` so the earlier pre-installation child-hook rejection now checks hook retention and reference restoration. Unsupported child overrides and spatial normalization retain rejection controls. The LayerNorm, LayerScale and attention tests add shifted gradients, halo contributions, shared children and mixed-precision checks. Obsolete location plumbing has no assertion on numerical behavior.
+
 T40W pairs repeated FX capture of an indexed buffer with `tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match`. Preserve the initial geometry inspection, strict binding to a separate live model, all three outputs and the input, parameter and SGD comparisons.
 
 T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolated file handling and recovery of stored data. Existing assertions remain in place.

@@ -14,7 +14,7 @@ import torch
 from lightstream.core.analytical_geometry.operators.base import ForwardGeometry
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import (
-    StreamingChannelLayerNorm, StreamingConv2d, StreamingLayerScale,
+    StreamingConv2d,
     StreamingNeighborhoodAttention2D, StreamingUpsample2d,
 )
 
@@ -284,7 +284,7 @@ def _bind_replay_layers(transaction, geometry):
     for record in geometry.calls:
         call = calls[record.call_id]
         if call.kind != "call_module" or call.registration.streaming_layer not in (
-            StreamingConv2d, StreamingChannelLayerNorm, StreamingLayerScale, StreamingUpsample2d,
+            StreamingConv2d, StreamingUpsample2d,
         ):
             continue
         opaque_root = (
@@ -295,10 +295,6 @@ def _bind_replay_layers(transaction, geometry):
         else:
             layer = transaction.root.get_submodule(call.target)
         layer.grad_lost = Lost(*dict(record.metadata)["dependency_loss"])
-        # Convolution and interpolation install their own distinct strides.
-        # Pointwise normalization and scaling preserve the output grid.
-        if isinstance(layer, (StreamingChannelLayerNorm, StreamingLayerScale)):
-            layer.output_stride = torch.tensor((1, *record.output.stride))
 
 
 def _tile_geometry(geometry, trace):

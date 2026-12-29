@@ -1,4 +1,3 @@
-from copy import deepcopy
 
 import pytest
 import torch
@@ -236,9 +235,6 @@ def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
         replay_records.append(
             {
                 "input": inputs[0].detach().clone(),
-                "input_loc": deepcopy(module.input_loc),
-                "grad_lost": deepcopy(module.grad_lost),
-                "ownership": deepcopy(module.input_loc.sides),
             }
         )
 
@@ -278,9 +274,6 @@ def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
             set(record) == {
                 "input",
                 "grad_output",
-                "input_loc",
-                "grad_lost",
-                "ownership",
             }
             for record in cycle_records
         )
