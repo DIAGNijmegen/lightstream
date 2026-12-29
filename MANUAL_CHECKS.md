@@ -437,13 +437,19 @@ python -m pytest -ra -v -m cpu_safe tests/reducers
 
 Expect three passes with 187 GPU cases deselected. One checks mask reuse. Two use synthetic tensors to distinguish a disjoint crop from a misplaced input slot. See [reducer parity on CUDA](#reducer-parity-on-cuda) for independent gradient comparisons.
 
-### Engine composition and public aliases
+### Preparing a revision after the import cleanup
+
+Use a fresh process for the supported package imports. Prepare a native module or a zero-argument factory with `prepare_streaming`. Derive the exact rectangular bounds from `analyze_geometry(model)` and the square size from `analysis.minimum_square_tile_size`. The stride constrains the input origins. Use `analysis.tile_multiple` to check the height and width. A rectangular minimum can be narrower than the first valid square.
+
+Old whole-module pickles can refer to removed module paths. In an isolated checkout of their original revision, export the trusted model's state dictionary and record its factory options. Recreate the matching untiled model on this revision and check missing and unexpected keys before streaming. Keep any earlier checkpoint and cache until the new outputs and gradients have been verified. Regenerate analytical plans from the restored model. Record a strict rejection if the checkpoint requires a retired class.
+
+### Engine composition and supported imports
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py
 ```
 
-Expect four passes and ten CUDA cases deselected. The engine-first and legacy-first checks each launch an isolated Python interpreter. A stale alias, an eager engine import or a disabled stitch diagnostic should fail here. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
+The process checks should load the public engine and its implementation in either supported order. Verify that import is lazy, the two names resolve to one class and both replay helpers share one image record. A stale dependency on a deleted path, an unexpected eager network call or a missing output diagnostic needs investigation. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
 
 ### Specialized layers
 
