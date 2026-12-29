@@ -1,6 +1,7 @@
 """Symbolic public reducer payload projection; no model evaluation."""
 
 from dataclasses import replace
+import operator
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,6 @@ from torch.fx import Graph, GraphModule
 
 from lightstream.core.analytical_geometry.tracer import ResolvedTrace, TraceCall
 from lightstream.core.engine.preparation import InstallationTransaction
-from lightstream.core.layers.merge import StreamingMerge
 from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.reducers.base import AdditiveReducer
 
@@ -29,20 +29,19 @@ def fixture():
     model = nn.Module()
     model.first_registered = FixtureReducer()
     model.second_registered = FixtureReducer()
-    model.merge = StreamingMerge("add")
     graph = Graph()
     a = graph.placeholder("a")
     b = graph.placeholder("b")
-    merge = graph.call_module("merge", (a, b))
-    graph.call_module("merge", (a, b))
+    merge = graph.call_function(operator.add, (a, b))
+    graph.call_function(operator.add, (a, b))
     first = graph.call_module("first_registered", (b,))
     second = graph.call_module("second_registered", (a, b, a))
     graph.output({"nested": (second, merge, first)})
     gm = GraphModule(model, graph)
     reducer = SimpleNamespace(streaming_layer=ReducerAdapter)
     native = SimpleNamespace(streaming_layer=None)
-    calls = (TraceCall("merge", "merge", "call_module", (), (), native),
-             TraceCall("merge_1", "merge", "call_module", (), (), native),
+    calls = (TraceCall(merge.name, operator.add, "call_function", (), (), native),
+             TraceCall("add_1", operator.add, "call_function", (), (), native),
              TraceCall(first.name, "first_registered", "call_module", (), (), reducer),
              TraceCall(second.name, "second_registered", "call_module", (), (), reducer))
     resolved = ResolvedTrace(gm, calls, "a", None,
@@ -54,8 +53,10 @@ def fixture():
 
 def test_nested_reducer_groups_preserve_order_and_reinstall():
     model, trace, bindings = fixture()
-    first, second, merge = model.first_registered, model.second_registered, model.merge
+    first, second = model.first_registered, model.second_registered
     transaction = InstallationTransaction(model, trace, bindings)
+    assert tuple(call.call_id for call in trace.calls[:2]) == ("add", "add_1")
+    assert all(call.registration.streaming_layer is None for call in trace.calls[:2])
     for _ in range(2):
         transaction.install()
         records = transaction.bindings_for_outputs()
@@ -63,9 +64,8 @@ def test_nested_reducer_groups_preserve_order_and_reinstall():
         assert records[0][1] is model.second_registered
         assert records[0][2] == ("a", "b", "a")
         assert records[0][3] == ("nested[0][0]", "nested[0][1]", "nested[0][2]")
-        assert records[1][1] is None and records[1][2] == ("merge",)
+        assert records[1][1] is None and records[1][2] == ("add",)
         assert records[2][1] is model.first_registered and records[2][2] == ("b",)
-        assert model.merge is merge
         assert sum(record[1] is model.first_registered for record in records) == 1
         assert sum(record[1] is model.second_registered for record in records) == 1
         transaction.restore()
@@ -74,7 +74,7 @@ def test_nested_reducer_groups_preserve_order_and_reinstall():
 
 @pytest.mark.parametrize("change", [
     {"head_groups": ((0, 1, 2), (3,), (3,))},
-    {"heads": ("b", "b", "a", "merge", "b")},
+    {"heads": ("b", "b", "a", "add", "b")},
     {"paths": ("bad", "nested[0][1]", "nested[0][2]", "nested[1]", "nested[2]")},
 ])
 def test_broken_projection_is_rejected(change):

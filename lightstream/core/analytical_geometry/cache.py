@@ -11,7 +11,7 @@ from .binding import bind_calls
 from .cache_fingerprint import analytical_fingerprint
 from .forward import bind_forward_plan, build_forward_plan
 from .model_geometry import CallGeometry, ModelGeometry, _freeze_output_spec
-from .rules import Spatial
+from .spatial import Spatial
 
 
 # Analytical plans contain only primitive immutable data. The digest detects

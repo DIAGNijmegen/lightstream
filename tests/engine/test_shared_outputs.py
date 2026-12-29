@@ -6,7 +6,8 @@ import torch
 from torch import nn
 from torch.fx import Graph, GraphModule
 
-from lightstream.core.analytical_geometry.graph import GeometryTrace
+from lightstream.core.analytical_geometry.tracer import trace_calls
+from lightstream.core.defaults import production_registry
 from lightstream.core.engine import streaming_engine, tiled_forward
 from lightstream.core.outputs import (
     _count_tensors_in_spec,
@@ -49,14 +50,14 @@ def test_fx_and_native_mixed_head_paths_match():
     root.add_module("pool", MeanReducer())
     graph = Graph()
     image = graph.placeholder("image")
-    detail = graph.call_method("relu", (image,))
+    detail = graph.call_method("sigmoid", (image,))
     pooled = graph.call_module("pool", (image,))
     graph.output({"pooled": pooled, "dense": [image, (detail,)]})
-    trace = GeometryTrace(GraphModule(root, graph))
+    trace = trace_calls(GraphModule(root, graph), production_registry())
     native = {"pooled": torch.zeros(1), "dense": [torch.zeros(1), (torch.zeros(1),)]}
     flat, spec, paths = _flatten_output_structure(native, include_paths=True)
     assert paths == ["dense[0]", "dense[1][0]", "pooled"]
-    assert trace.heads == [image, detail, image]
-    assert trace.paths == paths
+    assert trace.heads == ("image", "sigmoid", "image")
+    assert trace.paths == tuple(paths)
     assert trace.output_spec == spec
     assert len(flat) == _count_tensors_in_spec(trace.output_spec)

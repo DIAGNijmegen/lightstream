@@ -121,7 +121,6 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
     """Inspect an indexed fusion weight before copying the oracle and live model."""
     from copy import deepcopy
 
-    from lightstream.core.analytical_geometry import trace_geometry
     from lightstream.core.analytical_geometry.binding import bind_calls
     from lightstream.core.analytical_geometry.forward import plan_resolved_trace
     from lightstream.core.analytical_geometry.tracer import trace_calls
@@ -132,7 +131,7 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
     weights = model.fusion_weights
     original_names = set(vars(model))
     _vary_fx_names(monkeypatch)
-    inspection = trace_geometry(model)
+    inspection = trace_calls(model, default_registry())
     (target,) = (node.target for node in inspection.graph.graph.nodes if node.op == "get_attr")
     assert getattr(inspection.graph, target).shape == ()
     assert not hasattr(model, target)
@@ -156,7 +155,6 @@ def test_geometry_inspection_preserves_strict_gate_cache_across_copies(monkeypat
 
 def test_failed_symbolic_trace_releases_only_fx_constants():
     """Release lifted tensors even when forward aborts before graph construction."""
-    from lightstream.core.analytical_geometry import trace_geometry
     from lightstream.core.analytical_geometry.tracer import trace_calls
     from lightstream.core.defaults import default_registry
 
@@ -165,11 +163,6 @@ def test_failed_symbolic_trace_releases_only_fx_constants():
     sentinel = model._tensor_constant0
     original_names = set(vars(model))
     model.fail = True
-    with pytest.raises(RuntimeError, match="failure after lifting a constant"):
-        trace_geometry(model)
-    assert set(vars(model)) == original_names
-    assert model.fusion_weights is weights and model._tensor_constant0 is sentinel
-
     with pytest.raises(RuntimeError, match="failure after lifting a constant"):
         trace_calls(model, default_registry())
     assert set(vars(model)) == original_names

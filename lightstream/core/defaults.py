@@ -14,7 +14,7 @@ from torch.nn import functional as F
 from lightstream.core.registry import OperatorRegistry
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.reducers.base import AdditiveReducer
-from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D, StreamingMerge
+from lightstream.core.layers import ChannelLayerNorm, NeighborhoodAttention2D
 from lightstream.core.analytical_geometry.operators.pointwise import (
     LinearGeometry, PointwiseGeometry, validate_batch_norm,
     validate_channel_layer_norm, validate_dropout, validate_layer_norm,
@@ -92,29 +92,6 @@ class _TerminalReducerGeometry:
         raise ValueError(f"{context.call_id}: terminal reducer requires payload projection")
 
 
-class _ModuleMergeGeometry:
-    """Select a merge rule from the invocation's module configuration."""
-
-    version = 1
-
-    @staticmethod
-    def _provider(context):
-        return MergeGeometry(context.configuration.mode)
-
-    def tile_rule(self, call):
-        """Apply the registered binary rule using this module's configured mode."""
-        return self._provider(call).tile_rule(call)
-
-    def forward(self, context):
-        return self._provider(context).forward(context)
-
-    def backward(self, context, forward, output_lost):
-        return self._provider(context).backward(context, forward, output_lost)
-
-    def output_size(self, input_sizes, metadata):
-        return MergeGeometry("add").output_size(input_sizes, metadata)
-
-
 def register_pointwise(registry):
     """Register native unary and channel-local pointwise rules."""
     plain = PointwiseGeometry()
@@ -148,7 +125,6 @@ def register_structural(registry):
     registry.register_method("permute", geometry=PermuteGeometry())
     registry.register_methods("reshape", "view", geometry=ConstantTransform("reshape"))
     registry.register_function(operator.getitem, geometry=ConstantTransform("getitem"))
-    registry.register_module(StreamingMerge, geometry=_ModuleMergeGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
     registry.register_module(AdditiveReducer, geometry=_TerminalReducerGeometry(),
                              leaf=True, include_subclasses=True, module_configuration=_builtin_module_configuration)
 

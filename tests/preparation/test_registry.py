@@ -124,7 +124,7 @@ importlib.import_module(second)
 assert registry.resolve_module(nn.ReLU) is before
 assert OperatorRegistry().resolve_module(nn.ReLU) is None
 """
-    names = ("lightstream.core.registry", "lightstream.core.analytical_geometry.rules")
+    names = ("lightstream.core.registry", "lightstream.core.analytical_geometry.spatial")
     for first, second in (names, names[::-1]):
         subprocess.run([sys.executable, "-c", script, first, second], check=True)
 

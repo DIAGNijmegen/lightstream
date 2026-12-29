@@ -5,7 +5,7 @@ import pytest
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 
 

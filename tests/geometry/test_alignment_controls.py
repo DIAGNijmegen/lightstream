@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from lightstream.core.analytical_geometry.alignment import replay_alignment
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 
 
@@ -127,7 +127,7 @@ def test_finalize_static_strided_plan_preserves_size_and_dependencies():
 def test_bounded_real_convolution_finds_minimum_and_rejects_small_tile():
     from lightstream.core.analytical_geometry.alignment import build_bounded_plan
     from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import Operand
     from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
     from lightstream.core.registry import OperatorRegistration
@@ -202,7 +202,7 @@ def test_odd_strided_tile_search_and_real_shifted_origin():
     assert all(y % 2 == 0 and x % 2 == 0 for y, x, _ in traversal)
     assert traversal[-1][2].bottom and traversal[-1][2].right
     from lightstream.core.analytical_geometry.alignment import finalize_plan
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     with pytest.raises(InvalidTileError, match=r"input tile \(1, 1\).*period \(2, 2\)"):
         bound, small_calls = factory((1, 1))
         finalize_plan(bound, small_calls, (2, 2))
@@ -244,7 +244,7 @@ def test_resampled_group_allows_origin_difference_but_not_stride_difference():
 def test_resampling_requires_aligned_physical_extents_and_bounded_request():
     from lightstream.core.analytical_geometry.alignment import build_bounded_plan
     from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import Operand
     from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
     from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry

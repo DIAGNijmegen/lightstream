@@ -298,7 +298,7 @@ Expect 26 passes and zero skips. Legacy identity providers should carry sampling
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_transaction_contract.py tests/preparation/test_transaction_registry.py tests/preparation/test_transaction_reducer_groups.py tests/layers/test_attention_layer_contract.py::test_conversion_preserves_root_registrations_and_removable_hooks
 ```
 
-Expect 21 passes before any eager model call. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Reusing the same merge twice must keep one module. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
+Expect 19 passes before any eager model call. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Two uses of native addition must retain separate graph identities. Inspect the original reducer and shared layer identities after rollback. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
 
 ### Reverse geometry and alignment
 
@@ -311,10 +311,10 @@ Expect 23 passes and zero skips. A width of 10 with opposing losses of three lea
 For the public tile-independent API and the retained square report, use FX proxies, meta parameters and static call records only.
 
 ```bash
-python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_legacy_minimum.py tests/geometry/test_minimum_evidence.py -p no:cacheprovider
+python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_square_minimum.py tests/geometry/test_minimum_evidence.py -p no:cacheprovider
 ```
 
-Expect 16 passes. The grouped resampled example needs 6 by 9 pixels and a square of side 12. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
+Expect 13 passes. Reversing two equally restrictive heads must preserve both size bounds. The grouped resampled example needs 6 by 9 pixels and a square of side 12. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. A 3 by 11 unpadded window with stride (2, 3) needs a square of side 11. Reject a width of 10. Only the origins must follow the stride. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
 
 Check the analytical rule and minimum controls on data only.
 
@@ -518,7 +518,7 @@ python -m pytest --collect-only -q
 python -m pytest -ra -v -m cpu_safe tests/test_device_selection.py tests/equivalence/test_reference.py
 ```
 
-At the T03 integration the default selected 43 cases by source count. Expect 546 by static inspection and 10 focused passes with four CUDA cases deselected. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
+Record the collected totals at the exact revision. Expect ten focused passes and four CUDA deselections in the second command. Stop if default collection selects a forward, backward or any unclassified model case. An import error indicates a setup or collection problem. Default collection still excludes the optional attention variants file. The CUDA fixture imports its backend only after opt-in. The two named constructor controls guard every module call and use meta tensors. The attention layer module now defers optional imports until a GPU case needs them. See [device classifications](tests/README.md#device-selection-t03) for scope. Use the exact GPU selections below. A broad marker can import other optional backends. Record deselections and skips separately.
 
 ## 3. CUDA engine check
 
@@ -740,7 +740,7 @@ By static count expect 74 selected and zero skipped on a fully configured device
 For a strict resampled-gate cache mismatch, use the same CUDA preflight and isolate the three-output case. Disable pytest's result cache if the checkout is read-only.
 
 ```sh
-python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match -p no:cacheprovider --tb=short
+python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_outputs_and_gradients -p no:cacheprovider --tb=short
 ```
 
 Expect one pass. The geometry inspection precedes strict preparation on another copy. Check that the plan is reused and all three outputs, input and named gradients and the optimizer step match the untiled FP64 reference. A fingerprint rejection stops the check before numerical comparison.

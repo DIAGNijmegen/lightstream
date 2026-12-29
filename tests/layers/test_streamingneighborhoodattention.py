@@ -20,7 +20,7 @@ from lightstream.core.analytical_geometry.operators.base import (
 from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
 from lightstream.core.analytical_geometry.requirements import derive_requirements
-from lightstream.core.analytical_geometry.rules import Spatial, pair
+from lightstream.core.analytical_geometry.spatial import Spatial, pair
 from lightstream.core.defaults import production_registry
 from lightstream.core.layers import (
     ChannelLayerNorm,

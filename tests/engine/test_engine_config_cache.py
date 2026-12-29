@@ -15,7 +15,7 @@ from lightstream.core.engine.tiled_backward import _single_head_traversal
 from lightstream.core.geometry import Lost
 from lightstream.core.layers import (
     ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
-    StreamingLayerScale, StreamingMerge, StreamingUpsample2d,
+    StreamingLayerScale, StreamingUpsample2d,
 )
 from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -116,11 +116,11 @@ def test_install_and_restore_every_supported_layer_type():
     class Network(nn.Sequential):
         def forward(self, x):
             value = self[4](self[3](self[2](self[1](self[0](x)))))
-            return self[5](value, value)
+            return value + value
 
     model = Network(
         nn.Conv2d(3, 3, 1, stride=2), ChannelLayerNorm(3), LayerScale((1, 3, 1, 1)),
-        nn.Upsample(scale_factor=2, mode="nearest"), nn.Identity(), StreamingMerge("add"),
+        nn.Upsample(scale_factor=2, mode="nearest"), nn.Identity(),
     )
     original = tuple(model)
     parameters = dict(model.named_parameters())
@@ -130,7 +130,7 @@ def test_install_and_restore_every_supported_layer_type():
     assert isinstance(converted[1], StreamingChannelLayerNorm)
     assert isinstance(converted[2], StreamingLayerScale)
     assert isinstance(converted[3], StreamingUpsample2d)
-    assert converted[4] is original[4] and converted[5] is original[5]
+    assert converted[4] is original[4]
     assert all(p is parameters[name] for name, p in converted.named_parameters())
     restored = engine.restore_analytical()
     assert restored is model

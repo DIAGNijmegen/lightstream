@@ -11,9 +11,46 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
 from lightstream.core.analytical_geometry.operators.sizing import TileRule
-from lightstream.core.analytical_geometry.rules import (
-    neighborhood_attention_dependency_loss, neighborhood_attention_geometry, pair,
-)
+from dataclasses import replace
+from lightstream.core.geometry import Lost
+from lightstream.core.analytical_geometry.spatial import pair
+
+
+def neighborhood_attention_geometry(source, kernel_size):
+    """Keep queries whose centered windows fit in the valid tile interior.
+
+    The stride-one, dilation-one operator preserves the feature grid. At an
+    internal tile edge its shifted windows can differ from untiled execution.
+    Adding the window radius on each side excludes those queries and any
+    neighborhoods that touch an invalid input position.
+    """
+    radius_h, radius_w = (size // 2 for size in pair(kernel_size))
+    lost = source.lost
+    return replace(source, lost=Lost(
+        lost.top + radius_h, lost.left + radius_w,
+        lost.bottom + radius_h, lost.right + radius_w,
+    ))
+
+
+def neighborhood_attention_dependency_loss(source, lost, kernel_size):
+    """Bound the input positions reached by a rectangle of retained queries.
+
+    At an edge, shift the whole window into the feature grid. Window starts
+    vary monotonically with the query, so the first and last query suffice.
+    """
+    def window_start(query, extent, kernel):
+        return min(max(0, query - kernel // 2), extent - kernel)
+
+    kernel_h, kernel_w = pair(kernel_size)
+    top = window_start(lost.top, source.height, kernel_h)
+    left = window_start(lost.left, source.width, kernel_w)
+    bottom = source.height - kernel_h - window_start(
+        source.height - lost.bottom - 1, source.height, kernel_h
+    )
+    right = source.width - kernel_w - window_start(
+        source.width - lost.right - 1, source.width, kernel_w
+    )
+    return Lost(top, left, bottom, right)
 
 
 class NeighborhoodAttentionGeometry(GeometryOperator):

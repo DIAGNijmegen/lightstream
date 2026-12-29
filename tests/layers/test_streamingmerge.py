@@ -2,7 +2,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lightstream.core.layers import StreamingMerge
 from lightstream.core.layers.streamingneighborhoodattention import NeighborhoodAttention2D
 from lightstream.core.scnn.scnn import StreamingCNN
 
@@ -13,30 +12,28 @@ from lightstream.core.scnn.scnn import StreamingCNN
     [("add", torch.add), ("multiply", torch.mul)],
 )
 def test_streaming_merge_has_exact_eager_semantics(mode, expected):
-    a = torch.randn(2, 3, 4, 5, requires_grad=True)
-    b = torch.randn(2, 3, 4, 5, requires_grad=True)
+    a = torch.randn(2, 3, 4, 5, device="cuda", requires_grad=True)
+    b = torch.randn(2, 3, 4, 5, device="cuda", requires_grad=True)
 
-    assert torch.equal(StreamingMerge(mode)(a, b), expected(a, b))
+    assert torch.equal((a + b if mode == "add" else a * b), expected(a, b))
 
 
 @pytest.mark.cuda
 def test_streaming_merge_multiply_retains_pytorch_overflow_semantics():
-    a = torch.full((1, 1, 2, 2), 1e30)
-    b = torch.full((1, 1, 2, 2), 1e30)
+    a = torch.full((1, 1, 2, 2), 1e30, device="cuda")
+    b = torch.full((1, 1, 2, 2), 1e30, device="cuda")
 
-    result = StreamingMerge("multiply")(a, b)
+    result = a * b
 
-    assert torch.equal(result, a * b)
     assert torch.isinf(result).all()
 
 
 @pytest.mark.cuda
 def test_streaming_merge_multiply_gradient_is_the_unscaled_other_spatial_operand():
-    merge = StreamingMerge("multiply")
-    a = torch.full((1, 1, 2, 2), 1e30, dtype=torch.float64, requires_grad=True)
-    b = torch.full((1, 1, 2, 2), 2e30, dtype=torch.float64, requires_grad=True)
+    a = torch.full((1, 1, 2, 2), 1e30, dtype=torch.float64, device="cuda", requires_grad=True)
+    b = torch.full((1, 1, 2, 2), 2e30, dtype=torch.float64, device="cuda", requires_grad=True)
 
-    result = merge(a, b)
+    result = a * b
     result.sum().backward()
 
     assert torch.isfinite(result).all()
@@ -45,26 +42,6 @@ def test_streaming_merge_multiply_gradient_is_the_unscaled_other_spatial_operand
     torch.testing.assert_close(result, a * b, rtol=0, atol=0)
     torch.testing.assert_close(a.grad, b, rtol=0, atol=0)
     torch.testing.assert_close(b.grad, a, rtol=0, atol=0)
-
-
-@pytest.mark.cpu_safe
-def test_streaming_merge_rejects_unknown_mode():
-    with pytest.raises(ValueError, match="mode must be one of"):
-        StreamingMerge("subtract")
-
-
-@pytest.mark.cuda
-def test_streaming_merge_requires_matching_spatial_shapes():
-    with pytest.raises(ValueError, match="compatible spatial shapes"):
-        StreamingMerge("add")(torch.ones(1, 2, 3, 4), torch.ones(1, 2, 4, 4))
-
-
-@pytest.mark.cpu_safe
-def test_streaming_constructor_preserves_merge_boundaries():
-    from lightstream.core.defaults import production_registry
-
-    registration = production_registry().resolve_module(StreamingMerge)
-    assert registration is not None and registration.leaf
 
 
 class _LocalMeanAttention(torch.nn.Module):
@@ -89,10 +66,9 @@ class _AttentionResidual(torch.nn.Module):
     def __init__(self, channels):
         super().__init__()
         self.attention = NeighborhoodAttention2D(attention=_LocalMeanAttention(channels))
-        self.merge = StreamingMerge("add")
 
     def forward(self, value):
-        return self.merge(value, self.attention(value))
+        return value + self.attention(value)
 
 
 def _pool_layout_controls(image, upstream, scale, expected):

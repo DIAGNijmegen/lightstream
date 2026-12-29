@@ -165,3 +165,16 @@ def test_grouped_asymmetric_resampling_square_has_concrete_plan():
                             requirements.minimum_tile_size)
     assert all(step > 0 for step in plan.safe_step)
     assert plan.reducer_groups == groups
+
+
+def test_equal_head_bounds_are_order_independent():
+    """Two equal head constraints keep the same minimum and both limit replay."""
+    calls = (_conv("first", "image", 3, padding=1),
+             _conv("second", "image", 3, padding=1))
+    for heads in (("first", "second"), ("second", "first")):
+        requirements, plan = _prove(calls, (3, 3), (9, 9), (7, 7), heads=heads)
+        assert requirements.minimum_square_tile_size == 3
+        report = requirements.explain(plan)
+        assert "output.first at first" in report
+        assert "output.second at second" in report
+        assert "safe_step (7, 7)" in report

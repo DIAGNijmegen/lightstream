@@ -13,7 +13,7 @@ from .errors import InvalidTileError, UnsupportedGeometryError
 from .model_geometry import CallGeometry, ModelGeometry, _require_data, _snapshot_grid
 from .operators.base import Operand, OperatorContext, SpatialOperand
 from .requirements import TileRequirements
-from .rules import Spatial, _OMITTED_PHASE
+from .spatial import Spatial, _OMITTED_PHASE
 
 
 @dataclass(frozen=True)

@@ -132,7 +132,7 @@ def test_grouped_payloads_intersect_unequal_borders():
 def test_bilinear_and_nearest_dependencies_overlap_differently():
     from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
     from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     source = Spatial(8, 10, 3, (2, 2), (0, 0), Lost(0, 0, 0, 0))
     provider = InterpolationGeometry()
@@ -150,8 +150,8 @@ def test_bilinear_and_nearest_dependencies_overlap_differently():
 def test_tile_errors_are_distinct_from_structural_errors():
     from dataclasses import replace
     from lightstream.core.analytical_geometry.forward import _valid_grid
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     grid = Spatial(4, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
     with pytest.raises(InvalidTileError, match="tiny"):
@@ -164,10 +164,10 @@ def test_tile_errors_are_distinct_from_structural_errors():
 def test_undersized_attention_is_a_tile_error_with_call_diagnostic():
     from types import SimpleNamespace
     from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
     from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     grid = Spatial(3, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
     context = OperatorContext("attention", "small", (Operand("image"),), (),
@@ -181,7 +181,7 @@ def test_undersized_attention_is_a_tile_error_with_call_diagnostic():
 def test_provider_dependency_outside_valid_support_is_contract_error():
     from dataclasses import replace
     from lightstream.core.analytical_geometry.forward import ForwardCall, bind_forward_plan, build_forward_plan
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import (
         BackwardGeometry, ForwardGeometry, GeometryOperator, Operand, OperandDependency,
     )
@@ -209,10 +209,10 @@ def test_provider_dependency_outside_valid_support_is_contract_error():
 def test_resampled_merge_extent_is_tile_error_but_stride_is_structural():
     from dataclasses import replace
     from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
     from lightstream.core.analytical_geometry.operators.structural import MergeGeometry
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     grid = Spatial(1, 1, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
     def context(other):
@@ -228,7 +228,7 @@ def test_resampled_merge_extent_is_tile_error_but_stride_is_structural():
 def test_reducer_resampled_extent_and_stride_errors_are_distinct():
     from dataclasses import replace
     from lightstream.core.analytical_geometry.forward import ForwardCall, build_forward_plan
-    from lightstream.core.analytical_geometry.graph import InvalidTileError
+    from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.operators.base import ForwardGeometry, GeometryOperator, Operand
     from lightstream.core.registry import OperatorRegistration
 

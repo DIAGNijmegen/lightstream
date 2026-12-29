@@ -9,7 +9,7 @@ from torch.nn import functional as F
 
 from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
 from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Box, Lost, Sides
 from lightstream.core.layers.upsample import StreamingUpsample2d
 

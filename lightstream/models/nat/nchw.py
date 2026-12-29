@@ -16,7 +16,6 @@ from lightstream.core.layers import (
     ChannelLayerNorm,
     LayerScale,
     NeighborhoodAttention2D,
-    StreamingMerge,
 )
 
 nchw_model_urls = {
@@ -161,22 +160,20 @@ class NCHWNATLayer(nn.Module):
             raise TypeError("`layer_scale` must be numeric or None")
         if layer_scale is not None:
             self.gamma1 = LayerScale((1, channels, 1, 1), layer_scale)
-        self.merge1 = StreamingMerge("add")
         self.norm2 = ChannelLayerNorm(channels)
         self.mlp = PointwiseConvMlp(channels, hidden_channels)
         if layer_scale is not None:
             self.gamma2 = LayerScale((1, channels, 1, 1), layer_scale)
-        self.merge2 = StreamingMerge("add")
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         attention = self.attn(self.norm1(x))
         if hasattr(self, "gamma1"):
             attention = self.gamma1(attention)
-        x = self.merge1(x, attention)
+        x = x + attention
         mlp = self.mlp(self.norm2(x))
         if hasattr(self, "gamma2"):
             mlp = self.gamma2(mlp)
-        return self.merge2(x, mlp)
+        return x + mlp
 
 
 class ConvDownsampler(nn.Module):

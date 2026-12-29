@@ -13,7 +13,53 @@ from lightstream.core.analytical_geometry.operators.base import (
     OperandDependency,
 )
 from lightstream.core.analytical_geometry.operators.sizing import TileRule
-from lightstream.core.analytical_geometry.rules import merge_geometry
+from lightstream.core.geometry import Lost
+
+
+def merge_geometry(a, b):
+    """Compute the valid region of an elementwise merge on a shared grid.
+
+    Parameters
+    ----------
+    a, b : Spatial
+        Operand grids. The operands must agree on shape, channels, sampling
+        stride, and layout. The rule assumes equal shapes without broadcasting.
+        Resampled branches are aligned by tensor index on the validated tile
+        lattice, even if their input sampling windows have different centers.
+
+    Returns
+    -------
+    Spatial
+        The shared grid with the valid region restricted to positions where
+        both operands are valid.
+
+    Raises
+    ------
+    ValueError
+        If the operands have incompatible grids or shapes.
+
+    Examples
+    --------
+    If a residual branch loses three rows at the top and one at the bottom,
+    and the shortcut loses one at the top and two at the bottom, their sum
+    loses three at the top and two at the bottom.
+    """
+    same_grid = (a.height, a.width, a.channels, a.stride, a.layout) == (
+        b.height, b.width, b.channels, b.stride, b.layout
+    )
+    resampled = a.resampled or b.resampled
+    if not same_grid or a.phase != b.phase or (a.origin != b.origin and not resampled):
+        raise ValueError("Elementwise inputs have incompatible spatial grids or shapes")
+    return replace(
+        a,
+        lost=Lost(
+            max(a.lost.top, b.lost.top),
+            max(a.lost.left, b.lost.left),
+            max(a.lost.bottom, b.lost.bottom),
+            max(a.lost.right, b.lost.right),
+        ),
+        resampled=resampled,
+    )
 
 
 def _error(context, assumption, remedy):

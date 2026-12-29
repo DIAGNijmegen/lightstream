@@ -11,7 +11,6 @@ from typing import List
 
 from lightstream.core.reducers import MeanReducer
 from lightstream.models.segment.resnet import make_resnet_backbone
-from lightstream.core.layers.merge import StreamingMerge
 from lightstream.core.layers.layer_scale import LayerScale
 
 class LocalRectification(nn.Module):
@@ -57,11 +56,8 @@ class LocalRectification(nn.Module):
         nn.init.constant_(self.context_conv.weight, 1.0 / (context_kernel**2))
 
         self.gamma_rect = LayerScale(shape=1, init_value=0.0)
-        self.multiply_merge_rect = StreamingMerge("multiply")
-        self.add_merge_rect = StreamingMerge("add")
 
         self.gamma_context = LayerScale(shape=1, init_value=0.0)
-        self.add_merge_context = StreamingMerge("add")
 
     @torch.no_grad()
     def initialize_context(self):
@@ -84,14 +80,14 @@ class LocalRectification(nn.Module):
         """
 
         weights = self.rec_block(feature_deep)
-        weighted_features = self.multiply_merge_rect(feature_shallow, weights)
+        weighted_features = feature_shallow * weights
         scaled_rect = self.gamma_rect(weighted_features)
 
         context_features = self.context_conv(feature_shallow)
         scaled_context = self.gamma_context(context_features)
 
-        result = self.add_merge_rect(feature_shallow, scaled_rect)
-        result = self.add_merge_context(result, scaled_context)
+        result = feature_shallow + scaled_rect
+        result = result + scaled_context
 
         return result
 

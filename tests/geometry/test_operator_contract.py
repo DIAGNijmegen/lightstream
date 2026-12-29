@@ -10,7 +10,7 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, Operand,
     OperandDependency, OperatorContext, SpatialOperand,
 )
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.analytical_geometry.spatial import Spatial as ContractSpatial
 from lightstream.core.geometry import Lost
 
