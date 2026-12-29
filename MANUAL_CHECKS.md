@@ -443,7 +443,13 @@ Expect four passes and ten CUDA cases deselected. The engine-first and legacy-fi
 python -m pytest -ra -v -m cpu_safe tests/layers
 ```
 
-Expect 78 passes and 88 deselections. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
+Expect every selected case to pass with no skips. For the route controls alone, use the following metadata selection. It checks dilated windows and restoration of the previous route after success and exceptions.
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/layers/test_natten_fp64_routes.py::test_fp64_reference_dilated_boundary_windows tests/layers/test_streamingneighborhoodattention.py::test_natten_gemm_diagnostic_restores_previous_setting
+```
+
+Expect five passes. Stephan observed 76 passes and one failure at T47 before the signature correction. The original owner result of 66 passes and 97 deselections applies at T40. These cases use data, hooks, metadata and synthetic masks. The architecture stand-ins reject neural calls and need no optional attention installation. See [specialized layers on CUDA](#specialized-layers-on-cuda) for model parity, compilation and lower precision.
 
 ### Public preparation and rollback
 
