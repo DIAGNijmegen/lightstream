@@ -40,9 +40,8 @@ def streaming_wss(
 
     Notes
     -----
-    The factory uses the encoder's default BatchNorm mode. Analytical
-    preparation requires fixed running statistics. Prepare an evaluated
-    native model directly to set the mode before validation.
+    Preparation freezes BatchNorm statistics and affine parameters. Without
+    pretrained weights, running statistics retain their default initialization.
     """
 
     def build() -> nn.Module:

@@ -52,11 +52,11 @@ The feature gradient has shape `(1, 8, 65, 71)`. Pass that gradient to replay be
 
 `prepare_streaming` installs specialized layers in the supplied network and returns a PyTorch module. Copy the native network before preparation if you need an independent reference. The engine exposes parameters to PyTorch optimizers. Save and restore checkpoints against the same prepared hierarchy. Geometry files contain no learned weights.
 
-Use `torch.inference_mode()` for an inference-only call. `engine.eval()` controls layers such as BatchNorm while grad mode controls the lifetime of replay. After a recording forward, finish backward or call `engine.release_slide_state()` to discard the image. Keep stochastic operations disabled during replay.
+Use `torch.inference_mode()` for an inference-only call. Use `engine.eval()` for evaluation behavior. Prepared BatchNorm remains frozen in either mode. Gradient tracking determines whether the engine retains replay state. After a recording forward, finish backward or call `engine.release_slide_state()` to discard the image. Keep stochastic operations disabled during replay.
 
 ## Transition factories
 
-The named factories remain available during migration from measured preparation. The analytical registry still validates every resolved call. Use an explicit evaluation-mode model for BatchNorm and a private rule for unregistered local operations. The PyTorch example above needs no external model family.
+The named factories remain available during migration from measured preparation. The analytical registry still validates every resolved call. Supply tracked BatchNorm statistics and register a private rule for any unsupported local operation. The PyTorch example above needs no external model family.
 
 ## Preparation and cache ownership
 

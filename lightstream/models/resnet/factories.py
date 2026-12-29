@@ -19,8 +19,7 @@ def split_resnet(net: nn.Module) -> nn.Sequential:
     Parameters
     ----------
     net : torch.nn.Module
-        ResNet with registered stem, pooling and residual stages. Switch to
-        evaluation mode before preparing a backbone with fixed BatchNorm.
+        ResNet with registered stem, pooling and residual stages.
 
     Returns
     -------
@@ -84,9 +83,9 @@ def streaming_resnet18(
 
     Notes
     -----
-    Analytical setup requires fixed evaluation-mode BatchNorm statistics.
-    The default builder creates training-mode BatchNorm. For explicit mode
-    control, prepare an evaluated backbone returned by split_resnet.
+    Preparation freezes BatchNorm statistics and affine parameters. Without
+    weights, running statistics have their default initialization; they are
+    not pretrained statistics.
     """
     return _prepare_resnet(resnet18, tile_size=tile_size, weights=weights, progress=progress,
                            model_kwargs=model_kwargs, options=options)
@@ -123,9 +122,9 @@ def streaming_resnet34(
 
     Notes
     -----
-    Analytical setup requires fixed evaluation-mode BatchNorm statistics.
-    The default builder creates training-mode BatchNorm. For explicit mode
-    control, prepare an evaluated backbone returned by split_resnet.
+    Preparation freezes BatchNorm statistics and affine parameters. Without
+    weights, running statistics have their default initialization; they are
+    not pretrained statistics.
     """
     return _prepare_resnet(resnet34, tile_size=tile_size, weights=weights, progress=progress,
                            model_kwargs=model_kwargs, options=options)
@@ -162,9 +161,9 @@ def streaming_resnet50(
 
     Notes
     -----
-    Analytical setup requires fixed evaluation-mode BatchNorm statistics.
-    The default builder creates training-mode BatchNorm. For explicit mode
-    control, prepare an evaluated backbone returned by split_resnet.
+    Preparation freezes BatchNorm statistics and affine parameters. Without
+    weights, running statistics have their default initialization; they are
+    not pretrained statistics.
     """
     return _prepare_resnet(resnet50, tile_size=tile_size, weights=weights, progress=progress,
                            model_kwargs=model_kwargs, options=options)

@@ -382,6 +382,14 @@ python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py t
 
 Expect 71 passes and no skips. A warm plan must use the current weights and avoid geometry propagation. Cold and stale plans must regenerate once. An invalid cache-only request must fail before installation. Registration, callbacks, gradients and hooks should return to their original state after a failed installation. Option parsing should reject retired comparisons before importing a backend. An edited stride with the same numeric value but a different data type must fail reload. A parameterless model with explicit GPU intent must fail before installation when no device can be inferred.
 
+### Frozen BatchNorm through preparation and replay
+
+```sh
+python -m pytest -ra -v -m cpu_safe tests/engine/test_frozen_batch_norm.py
+```
+
+Check mode and parameter flags before and after preparation, warm reuse and rollback. Tracking must be enabled. Missing, negative or nonfinite statistics must fail before installation. Training a parent twice should leave statistics fixed and issue only one warning. A failed installation must restore the original gradient object. A successful one must clear stale affine gradients. The CUDA-only optimizer and replay cases are deselected here.
+
 ### Two-rank preparation on data only
 
 Use a separate PowerShell session with Gloo available and the Lightning test dependencies installed. These symbolic workers never run a model on a tensor. Run from the checks root. The timeout covers each pair of processes.
@@ -395,7 +403,7 @@ try {
 }
 ```
 
-Expect eight passes with no timeouts. Every worker should see each injected error, including strict rejection of stale data. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
+Expect twelve passes with no timeouts. A publication failure must restore stale gradients on both ranks. Reject invalid running statistics on either rank and restore both models. A successful publication should release saved gradients on both peers. Every worker should see each injected error, including strict rejection of stale data. A policy or path mismatch must stop before any file access. Only the primary rank may generate a plan. Peer rejection or publication failure must restore both original models. Missing Gloo or a missing opt-in leaves the result open.
 
 ### Forward lifetime and delayed replay
 
@@ -533,6 +541,16 @@ python -m pytest --collect-only -q -m natten tests/layers/test_natten_gpu_smoke.
 ```
 
 Expect seven CUDA cases and one NATTEN case. The latter must be the same strict smoke present in the CUDA list. An empty selection or an unexpected CPU control is a selection failure. Collection does not exercise a backend. Use the precise invocations below to execute the cases.
+
+### Frozen BatchNorm on CUDA
+
+After the section 3 preflight, check a model with fixed running statistics and trainable convolutions.
+
+```sh
+python -m pytest -ra -v -m cuda tests/engine/test_frozen_batch_norm.py tests/equivalence/test_frozen_batch_norm.py
+```
+
+Check each FP64 comparison for outputs, input gradients and named trainable gradients. BatchNorm affine gradients must be absent in both paths. An optimizer step must leave the fixed weights intact. Replacing or modifying a running buffer between passes must stop replay before gradients accumulate. Treat any skip as missing evidence.
 
 ### Grouped crop ownership on CUDA
 
