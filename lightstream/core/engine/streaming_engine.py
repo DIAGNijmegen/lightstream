@@ -226,16 +226,62 @@ class StreamingEngine(torch.nn.Module):
             layer for layer in self.stream_module.modules() if _is_backward_streaming_module(layer)
         )
 
+    def _apply(self, fn, recurse=True):
+        """Permit controlled moves only while no image is awaiting replay."""
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None and policy.active:
+            self._forward_state.check_available()
+            policy.guard()
+            snapshot = policy.move_snapshot()
+        result = super()._apply(fn, recurse=recurse)
+        reference = next(self.stream_module.parameters(), None)
+        if reference is None:
+            reference = next(self.stream_module.buffers(), None)
+        if reference is not None:
+            self.device = reference.device
+            if reference.is_floating_point() or reference.is_complex():
+                self.dtype = reference.dtype
+        if policy is not None and policy.active:
+            policy.validate_move(snapshot)
+            policy.refresh_buffers()
+        return result
+
+    def train(self, mode=True):
+        """Propagate mode while keeping prepared BatchNorm modules frozen."""
+        super().train(mode)
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None:
+            policy.train(mode)
+        return self
+
     def enable(self):
         """Rebind callbacks after switching to specialized layers."""
         self._forward_state.check_available()
         from .preparation import install_analytical
 
-        install_analytical(self)
+        if self._analytical_installation is not None:
+            return
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None:
+            from .batch_norm import FrozenBatchNorm
+            warned = policy.warned
+            policy = FrozenBatchNorm(self.stream_module)
+            policy.warned = warned
+            self._batch_norm_policy = policy
+        try:
+            install_analytical(self)
+        except BaseException:
+            if policy is not None:
+                policy.restore(failed=True)
+            raise
         try:
             self._bind_lifecycle()
+            if policy is not None:
+                policy.commit()
         except BaseException:
             self.disable()
+            if policy is not None:
+                policy.restore(failed=True)
             raise
 
     def disable(self):
@@ -248,6 +294,9 @@ class StreamingEngine(torch.nn.Module):
         self._forward_state.check_available()
         self._bindings = None
         self._replay_layers = ()
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None:
+            policy.restore()
         transaction = self._analytical_installation
         if transaction is None:
             return self.stream_module
@@ -465,6 +514,18 @@ class StreamingEngine(torch.nn.Module):
         manual backward remains possible. Call release_slide_state() to discard
         an unwanted replay before beginning a different image.
         """
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None:
+            moved = policy.guard(allow_buffer_change=self._forward_state.phase == "idle")
+            if moved:
+                reference = next(self.stream_module.parameters(), None)
+                if reference is None:
+                    reference = next(self.stream_module.buffers(), None)
+                self.device = reference.device
+                if reference.is_floating_point() or reference.is_complex():
+                    self.dtype = reference.dtype
+                self.mean = self.mean.to(device=self.device, dtype=self.dtype)
+                self.std = self.std.to(device=self.device, dtype=self.dtype)
         validate_image_shape(image.shape, self.tile_shape[1])
         if self._bindings is None:
             raise RuntimeError("Enable the streaming engine before forwarding an image")
@@ -553,6 +614,9 @@ class StreamingEngine(torch.nn.Module):
         single-head edge alignment and multi-head grid remain available.
         Reducer heads require statistics from a preceding forward.
         """
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None:
+            policy.guard()
         state = self._forward_state
         if state.phase == "pending":
             state.validate_replay_inputs(image, mask)

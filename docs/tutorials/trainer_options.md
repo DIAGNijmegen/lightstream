@@ -14,7 +14,7 @@ The primary process coordinates plan generation and publication. A worker instal
 
 ## Precision
 
-Start with `precision="32-true"` for the one-step tutorial. The adapter updates the engine device, normalization tensors and execution dtype at the start of training, validation, testing and prediction. A custom subclass should call the corresponding parent hooks. Keep BatchNorm in evaluation mode with fixed statistics. The adapter freezes normalization layers at the start of a training epoch.
+Start with `precision="32-true"` for the one-step tutorial. The adapter updates the engine device, normalization tensors and execution dtype at the start of training, validation, testing and prediction. A custom subclass should call the corresponding parent hooks. Preparation freezes BatchNorm statistics and affine parameters before tracing. Training the parent preserves that policy. Other normalization layers retain their own trainability.
 
 Treat `"16-mixed"` and `"bf16-mixed"` as independent hardware checks. Confirm the GPU, operator implementation and gradient scaling policy support the chosen dtype. Compare against a CUDA FP64 reference on a small image before diagnosing a seam or changing tolerances.
 

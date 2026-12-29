@@ -71,8 +71,7 @@ class LightningStreamingModule(L.LightningModule):
             engine.dtype = next((p.dtype for p in engine.stream_module.parameters() if p.is_floating_point()), self.dtype)
 
     def on_train_epoch_start(self) -> None:
-        """Freeze normalization layers before streaming an epoch."""
-        self.freeze_normalization_layers()
+        """Leave normalization policy to the prepared streaming engine."""
 
     def on_train_start(self):
         """Synchronize streaming tensors before training."""

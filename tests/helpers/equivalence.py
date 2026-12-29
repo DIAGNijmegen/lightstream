@@ -225,9 +225,12 @@ def check_fp64_tiles(model, image, upstream, sizes, *, mask=None, seed=43):
             return reduction_evidence(a, b, values[0], values[1], grid)
 
         for result in (reference, actual):
-            gradients = [result.input_gradient, *result.parameter_gradients.values()]
-            if any(value is None for value in gradients):
-                raise AssertionError(f"missing required gradient; tile_shape={tile}")
+            if result.input_gradient is None:
+                raise AssertionError(f"missing input gradient; tile_shape={tile}")
+            for name, parameter in model.named_parameters():
+                gradient = result.parameter_gradients[name]
+                if (gradient is None) == parameter.requires_grad:
+                    raise AssertionError(f"unexpected gradient presence for {name}; tile_shape={tile}")
         metrics = assert_equivalent(reference, actual, rtol=1e-9, atol=1e-11,
                                     tile_shape=tile, grid=grid, diagnose=trace_weight)
         for key, peak in metrics.items():
