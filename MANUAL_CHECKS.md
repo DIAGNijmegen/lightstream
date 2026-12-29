@@ -258,7 +258,7 @@ Expect three metadata passes. The shared projection should stay in evaluation mo
 python -m pytest -ra -v -m cpu_safe tests/layers/test_normalization_contract.py
 ```
 
-Expect 13 passes from object inspection. A training wrapper can contain an evaluation child. Check hook removal after restoration and the original parameter, state keys and scale references. A child hook must be handled or rejected explicitly before replacement.
+Expect 16 passes from object inspection. Restoring one of two wrappers must leave the shared child bound until both are restored. A training wrapper can contain an evaluation child. Check hook removal after restoration and the original parameter, state keys and scale references. Verify the four child hook types survive installation. A custom child with an overridden forward must fail before replacement.
 
 ### Registry isolation
 
@@ -314,7 +314,7 @@ For the public tile-independent API and the retained square report, use FX proxi
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_legacy_minimum.py tests/geometry/test_minimum_evidence.py -p no:cacheprovider
 ```
 
-Expect 15 passes. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
+Expect 16 passes. The grouped resampled example needs 6 by 9 pixels and a square of side 12. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
 
 Check the analytical rule and minimum controls on data only.
 
@@ -322,7 +322,7 @@ Check the analytical rule and minimum controls on data only.
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_tile_rule_contract.py tests/geometry/test_tile_requirements.py -p no:cacheprovider
 ```
 
-Expect 27 passes. Independent tile multiples of 10 and 6 must produce a minimum square of 30 even when both origins can advance by one. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
+Expect 34 passes. Malformed bounds must be rejected before propagation. Independent tile multiples of 10 and 6 must produce a minimum square of 30 even when both origins can advance by one. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
 
 For registered window, pooling, pointwise, merge, attention and resize sizing rules, inspect metadata only.
 
@@ -356,7 +356,7 @@ Expect 22 passes and zero skips in temporary directories. The analytical plan sh
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_local_controls.py tests/extensions/test_custom_sizing.py
 ```
 
-Expect 3 passes and zero skips. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
+Expect four passes and zero skips. The custom square must rebind a fresh provider and reject a changed constraint at the same provider version. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
 
 Check the external sizing contract and its cache identity independently.
 
@@ -570,7 +570,7 @@ Run the section 3 preflight in the GPU allocation first. Stop on failure. Select
 python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers
 ```
 
-By static inspection expect 64 selected cases. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
+Every selected case should pass on compatible hardware. Record optional BF16 availability with the result. Check gradients at shifted borders, normalization axes, upsampling edges, parameter sharing and mixed precision. Report missing hardware separately. For the two extra hardware controls below use a BF16-capable GPU and a working CUDA Inductor environment with Triton and a compatible compiler. A compilation failure or graph break leaves the full-graph comparison open.
 
 On an allocated CUDA device after section 3 preflight, run the three gradient cases together after T40T. The attention fixture uses an ordinary fixed 7 × 7 average and no optional backend. This invocation disables pytest's local result cache for read-only checkouts.
 
@@ -601,7 +601,17 @@ After the section 3 preflight, Stephan can run this selection outside the fixed 
 python -m pytest -ra -v -m cuda tests/layers/test_normalization_contract.py
 ```
 
-Expect 6 passes and zero skips. Five FP64 image sizes compare normalization and scaling on two branches. The final control must reject an invalid channel count with the original error attached. Whole-layer checks leave shifted multi-tile equivalence open.
+Expect eight passes and zero skips. Two shared-child controls cover rank-two and rank-four aliases. Five FP64 image sizes compare normalization and scaling on two branches. The final control must reject an invalid channel count with the original error attached. Whole-layer checks leave shifted multi-tile equivalence open.
+
+### Channel normalization and scale on CUDA
+
+Run the section 3 preflight first. Use the local attention stand-in to check gradients through the halo. This selection runs without the optional attention backend.
+
+```sh
+python -m pytest -ra -v -m cuda tests/layers/test_streaminglayernorm.py tests/layers/test_streamingneighborhoodattention.py::test_channel_norm_attention_halo_fp64_gradients tests/layers/test_normalization_contract.py::test_shared_child_direct_alias_keeps_native_semantics
+```
+
+Compare the untiled and tiled outputs, inputs and all named parameter gradients across shifted tiles. Frozen parameters must stay fixed. Hooks on the original child must fire in both passes and work after restoration. Check reduced inputs separately with FP16 and BF16. Missing BF16 support leaves that case open. A mismatch in dtype, bias ownership or a halo contribution needs investigation.
 
 ### Convolution identity on CUDA
 
@@ -704,7 +714,7 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_composition.py::test_ra
 python -m pytest -ra -v -m cuda tests/equivalence/test_reference.py
 ```
 
-Expect six normalization passes and four native reference passes. Use ordinary CPU default allocation while the images and networks reside on CUDA. Compare FP64 predictions, parameter gradients and original image bytes. Default RGB statistics and explicit one- and four-channel constants must agree over two tile sizes. Check seams and stale device buffers after binding a saved plan. The optional [real attention controls](#attention-layer-parity) remain separate. Only a fixture-local geometry rule opts in to five dilation-two parity cases. The public provider must still reject non-unit dilation.
+Expect eight normalization passes, including two shared-child alias cases, and four native reference passes. Use ordinary CPU default allocation while the images and networks reside on CUDA. Compare FP64 predictions, parameter gradients and original image bytes. Default RGB statistics and explicit one- and four-channel constants must agree over two tile sizes. Check seams and stale device buffers after binding a saved plan. The optional [real attention controls](#attention-layer-parity) remain separate. Only a fixture-local geometry rule opts in to five dilation-two parity cases. The public provider must still reject non-unit dilation.
 
 ### Engine composition on CUDA
 

@@ -185,7 +185,7 @@ def test_full_backward_hook_state_round_trip(factory, streaming_type):
 
 @pytest.mark.cpu_safe
 @pytest.mark.parametrize("kind", ["forward", "forward_pre", "backward", "backward_pre"])
-def test_child_hooks_rejected_before_installation(kind):
+def test_child_hooks_preserved_through_installation(kind):
     native = ChannelLayerNorm(4)
     child = native.norm
     hook = lambda *args: None
@@ -197,9 +197,10 @@ def test_child_hooks_rejected_before_installation(kind):
         handle = child.register_full_backward_hook(hook)
     else:
         handle = child.register_full_backward_pre_hook(hook)
-    with pytest.raises(ValueError, match="child hooks.*remove"):
-        StreamingChannelLayerNorm.from_reference(native, None)
-    assert native.norm is child
+    converted = StreamingChannelLayerNorm.from_reference(native, None)
+    assert converted.norm is child
+    assert converted.to_reference() is native
+    assert native.norm is child and "forward" not in child.__dict__
     handle.remove()
 
 
@@ -214,3 +215,77 @@ def test_custom_layer_norm_child_rejected_before_installation():
     with pytest.raises(TypeError, match="exact nn.LayerNorm.*subclasses"):
         StreamingChannelLayerNorm.from_reference(native, None)
     assert native.norm is child
+
+
+@pytest.mark.cpu_safe
+def test_instance_layer_norm_forward_override_rejected():
+    """An overridden child forward cannot silently be replaced."""
+    native = ChannelLayerNorm(4)
+    custom_forward = lambda value: value
+    native.norm.forward = custom_forward
+    with pytest.raises(ValueError, match="overridden forward"):
+        StreamingChannelLayerNorm.from_reference(native, None)
+    assert native.norm.forward is custom_forward
+
+
+@pytest.mark.cpu_safe
+def test_shared_norm_child_binding_survives_each_restoration():
+    first, second = ChannelLayerNorm(4), ChannelLayerNorm(4)
+    child = first.norm
+    second.norm = child
+    one = StreamingChannelLayerNorm.from_reference(first, None)
+    two = StreamingChannelLayerNorm.from_reference(second, None)
+    assert one.norm is two.norm is child and child._lightstream_norm_users == 2
+    assert one.to_reference() is first
+    assert child._lightstream_norm_users == 1 and "forward" in child.__dict__
+    assert two.to_reference() is second
+    assert first.norm is second.norm is child
+    assert "forward" not in child.__dict__ and "_lightstream_norm_users" not in child.__dict__
+    again = StreamingChannelLayerNorm.from_reference(first, None)
+    assert again.to_reference() is first and "forward" not in child.__dict__
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("shape", [(7, 4), (2, 3, 5, 4)])
+def test_shared_child_direct_alias_keeps_native_semantics(shape):
+    from copy import deepcopy
+
+    first, second = ChannelLayerNorm(4).double().cuda(), ChannelLayerNorm(4).double().cuda()
+    second.norm = first.norm
+    child = first.norm
+    reference = deepcopy(child)
+    one = StreamingChannelLayerNorm.from_reference(first, None)
+    two = StreamingChannelLayerNorm.from_reference(second, None)
+    x = torch.randn(*shape, device="cuda", dtype=torch.float64, requires_grad=True)
+    y = x.detach().clone().requires_grad_()
+    upstream = torch.randn_like(x)
+    expected, actual = reference(x), child(y)
+    expected.backward(upstream)
+    actual.backward(upstream)
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-11)
+    torch.testing.assert_close(y.grad, x.grad, rtol=1e-9, atol=1e-11)
+    for left, right in zip(child.parameters(), reference.parameters()):
+        torch.testing.assert_close(left.grad, right.grad, rtol=1e-9, atol=1e-11)
+    one.to_reference()
+    two.to_reference()
+    assert first.norm is second.norm is child and "forward" not in child.__dict__
+
+
+@pytest.mark.cpu_safe
+def test_shared_norm_child_engine_disable_and_enable():
+    from lightstream.core.constructor import StreamingConstructor
+
+    first, second = ChannelLayerNorm(4), ChannelLayerNorm(4)
+    child = first.norm
+    second.norm = child
+    model = nn.Sequential(first, second).eval()
+    engine = StreamingConstructor(model, 8, statistics_on_cpu=True).prepare_streaming_model()
+    assert model[0].norm is model[1].norm is child
+    assert child._lightstream_norm_users == 2
+    engine.disable()
+    assert model[0] is first and model[1] is second
+    assert first.norm is second.norm is child and "forward" not in child.__dict__
+    engine.enable()
+    assert model[0].norm is model[1].norm is child and child._lightstream_norm_users == 2
+    engine.disable()
+    assert "forward" not in child.__dict__ and "_lightstream_norm_users" not in child.__dict__

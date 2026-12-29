@@ -5,8 +5,6 @@ import torch
 import torch.nn as nn
 from .amp import custom_bwd, custom_fwd
 
-from lightstream.core.geometry import Box, Lost
-
 
 def _normalize_weight_shape(shape: int | Iterable[int] | torch.Size) -> torch.Size:
     if isinstance(shape, torch.Size):
@@ -59,15 +57,8 @@ class LayerScale(nn.Module):
 
 class StreamingLayerScaleF(torch.autograd.Function):
     @staticmethod
-    @custom_fwd(
-        device_type="cuda",
-        cast_inputs=torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float16,
-    )
-    def forward(ctx, inpt, weight, grad_lost, seen_indices, output_stride, input_loc):
-        ctx.grad_lost = grad_lost
-        ctx.seen_indices = seen_indices
-        ctx.output_stride = output_stride
-        ctx.input_loc = input_loc
+    @custom_fwd(device_type="cuda")
+    def forward(ctx, inpt, weight):
         ctx.save_for_backward(inpt, weight)
         return inpt * weight
 
@@ -88,7 +79,7 @@ class StreamingLayerScaleF(torch.autograd.Function):
                 (grad_output * inpt).sum_to_size(weight.shape).to(dtype=weight.dtype)
             )
 
-        return grad_in, grad_weight, None, None, None, None
+        return grad_in, grad_weight
 
 
 streaming_layer_scale = StreamingLayerScaleF.apply
@@ -104,24 +95,10 @@ class StreamingLayerScale(nn.Module):
         self.shape = _normalize_weight_shape(shape)
         self.init_value = init_value
         self.weight = nn.Parameter(torch.full(self.shape, init_value))
-        self.grad_lost = Lost(0, 0, 0, 0)
-        self.output_stride = torch.tensor([1, 1, 1])
-        self.reset()
-
-    def reset(self):
-        self.seen_indices = Box(0, 0, 0, 0, None)
-        self.input_loc = Box(0, 0, 0, 0, None)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         try:
-            return streaming_layer_scale(
-                x,
-                self.weight,
-                self.grad_lost,
-                self.seen_indices,
-                self.output_stride,
-                self.input_loc,
-            )
+            return streaming_layer_scale(x, self.weight)
         except RuntimeError as error:
             raise _broadcast_error(type(self).__name__, x, self.weight) from error
 

@@ -13,8 +13,6 @@ from .planning import ImageTilePlan
 from lightstream.core.geometry import Sides
 from lightstream.core.layers.conv import StreamingConv2d
 from lightstream.core.layers.upsample import StreamingUpsample2d
-from lightstream.core.layers.layer_norm import StreamingChannelLayerNorm
-from lightstream.core.layers.layer_scale import StreamingLayerScale
 from lightstream.core.layers.neighborhood_attention import StreamingNeighborhoodAttention2D
 
 
@@ -133,8 +131,6 @@ class LifecycleBindings:
 BACKWARD_STREAMING_MODULE_TYPES = (
     StreamingConv2d,
     StreamingUpsample2d,
-    StreamingChannelLayerNorm,
-    StreamingLayerScale,
     StreamingNeighborhoodAttention2D,
 )
 
@@ -145,10 +141,5 @@ def _is_backward_streaming_module(module):
 
 
 def bind_lifecycle(model):
-    """Discover optional callbacks and legacy location consumers once."""
-    modules = tuple(model.modules())
-    locations = tuple(
-        layer for layer in modules
-        if _is_backward_streaming_module(layer) and not hasattr(layer, "begin_tile")
-    )
-    return LifecycleBindings(modules), locations
+    """Discover optional callbacks once for the installed traversal."""
+    return LifecycleBindings(model.modules())
