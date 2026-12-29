@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lightstream.core.layers import NeighborhoodAttention2D
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from tests.layers.test_natten_differential_diagnostics import _report
 from tests.layers.test_streamingneighborhoodattention import (
     _assert_spatial_regions_match,
@@ -168,7 +168,7 @@ def _run_reference_comparison(
     native_full = _differentiate(copy.deepcopy(base), image, upstream)
     manual = (_differentiate(copy.deepcopy(base), image, upstream, query_shape, native_manual=True)
               if native_manual else None)
-    engine = StreamingCNN(
+    engine = StreamingEngine(
         copy.deepcopy(base), tile_shape=tile_shape, registry=registry,
         copy_to_gpu=True, statistics_on_cpu=False,
     )

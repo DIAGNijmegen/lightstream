@@ -31,9 +31,13 @@ implementation = "lightstream.core.engine.streaming_engine"
 if implementation in sys.modules:
     raise AssertionError("Package eagerly loaded the engine")
 engine_package = import_module("lightstream.core.engine")
-resolved = engine_package.StreamingEngine
-from lightstream.core.engine.streaming_engine import StreamingEngine
-if resolved is not StreamingEngine:
+if first == "lightstream.core.engine":
+    resolved = engine_package.StreamingEngine
+    implementation_class = import_module(implementation).StreamingEngine
+else:
+    implementation_class = import_module(implementation).StreamingEngine
+    resolved = engine_package.StreamingEngine
+if resolved is not implementation_class:
     raise AssertionError("Engine exports differ")
 """
     subprocess.run([sys.executable, "-c", script, first], check=True, timeout=30)

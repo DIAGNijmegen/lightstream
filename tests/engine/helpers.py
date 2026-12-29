@@ -10,7 +10,7 @@ from lightstream.core.defaults import production_registry
 from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from lightstream.core.engine.planning import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from lightstream.core.reducers import SumReducer, MeanReducer
 
 
@@ -29,7 +29,7 @@ def _softplus_registry():
 
 
 def _metadata_only_scnn(module):
-    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn = StreamingEngine.__new__(StreamingEngine)
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     nn.Module.__init__(scnn)

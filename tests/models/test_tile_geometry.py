@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 
 from lightstream import prepare_streaming
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from lightstream.models.testnet.segment import testnet_segment as build_testnet_segment
 
 
@@ -17,7 +17,7 @@ def require_cuda():
         pytest.fail("CUDA is required for tile alignment")
 
 
-def _assert_non_edge_starts_match_alignment(scnn: StreamingCNN) -> None:
+def _assert_non_edge_starts_match_alignment(scnn: StreamingEngine) -> None:
     align_h, align_w = scnn.required_input_alignment
     assert align_h > 1
     assert align_w > 1

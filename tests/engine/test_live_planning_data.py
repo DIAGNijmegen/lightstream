@@ -7,7 +7,7 @@ from lightstream.core.engine.planning import ImageInspection, ImageTilePlan, bin
 from lightstream.core.analytical_geometry.alignment import replay_alignment
 from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from torch import nn
 from lightstream.core.geometry import Sides, tile_grid
 
@@ -87,7 +87,7 @@ def test_strided_encoder_upsampling_decoder_sizes_and_alignment():
         nn.Conv2d(1, 1, 3, stride=2, padding=1),
         nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False),
     )
-    engine = StreamingCNN(model, (1, 1, 12, 14))
+    engine = StreamingEngine(model, (1, 1, 12, 14))
     image = SimpleNamespace(shape=(1, 1, 25, 31))
     assert engine._compute_full_output_sizes(image) == ([26], [32])
     assert engine.required_input_alignment == (2, 2)
@@ -97,7 +97,7 @@ def test_strided_encoder_upsampling_decoder_sizes_and_alignment():
 def test_output_sizes_use_the_actual_stride_provider():
     """A two-pixel unpadded pool floors each odd axis independently."""
     model = nn.Sequential(nn.AvgPool2d(2))
-    engine = StreamingCNN(model, (1, 1, 12, 14))
+    engine = StreamingEngine(model, (1, 1, 12, 14))
     image = SimpleNamespace(shape=(1, 1, 25, 31))
     assert engine._compute_full_output_sizes(image) == ([12], [15])
     plan, heights, widths = engine._plan_image(image)
@@ -107,7 +107,7 @@ def test_output_sizes_use_the_actual_stride_provider():
 
 def test_inspection_reports_shifted_origins_and_windows_without_live_state():
     """Inspect an odd image without retaining it or changing replay state."""
-    engine = StreamingCNN(nn.Identity(), (1, 1, 12, 14))
+    engine = StreamingEngine(nn.Identity(), (1, 1, 12, 14))
     inspection = engine.inspect_image((1, 1, 25, 31))
     tiles = tuple(inspection.plan)
     assert inspection.step == (12, 14)

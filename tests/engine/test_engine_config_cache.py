@@ -17,10 +17,10 @@ from lightstream.core.layers import (
     ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
     StreamingLayerScale, StreamingUpsample2d,
 )
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
-def _seen_indices_by_module(scnn: StreamingCNN):
+def _seen_indices_by_module(scnn: StreamingEngine):
     return {
         name: (
             module.seen_indices.y,
@@ -38,7 +38,7 @@ def _seen_indices_by_module(scnn: StreamingCNN):
 def test_internal_alignment_combines_input_stride_with_local_pool_stride():
     """The pool samples every 64 encoder positions, each already eight pixels apart."""
     model = nn.Sequential(nn.Conv2d(3, 3, 1, stride=8), nn.AvgPool2d(64, stride=64))
-    engine = StreamingCNN(model, (1, 3, 512, 512))
+    engine = StreamingEngine(model, (1, 3, 512, 512))
     assert engine.required_input_alignment == (512, 512)
 
 
@@ -53,7 +53,7 @@ def test_internal_alignment_uses_lcm_not_numerical_maximum():
         def forward(self, image):
             return self.quarter(image), self.sixth(image)
 
-    engine = StreamingCNN(Parallel(), (1, 3, 24, 24))
+    engine = StreamingEngine(Parallel(), (1, 3, 24, 24))
     assert engine.required_input_alignment == (12, 12)
 
 
@@ -79,7 +79,7 @@ def test_backward_replay_uses_autocast_only_for_low_precision(
         nn.Conv2d(3, 4, kernel_size=1),
         nn.Conv2d(4, 4, kernel_size=1),
     ).to(device="cuda", dtype=streaming_dtype)
-    streaming = StreamingCNN(
+    streaming = StreamingEngine(
         module,
         tile_shape=(1, 3, 4, 4),
         dtype=streaming_dtype,
@@ -124,7 +124,7 @@ def test_install_and_restore_every_supported_layer_type():
     )
     original = tuple(model)
     parameters = dict(model.named_parameters())
-    engine = StreamingCNN(model, (1, 3, 12, 12))
+    engine = StreamingEngine(model, (1, 3, 12, 12))
     converted = engine.stream_module
     assert isinstance(converted[0], StreamingConv2d)
     assert isinstance(converted[1], StreamingChannelLayerNorm)
@@ -147,9 +147,9 @@ def test_analytical_cache_preserves_dilated_conv2d_dilation():
         return nn.Sequential(nn.Conv2d(3, 4, 3, padding=(2, 3), dilation=(2, 3), bias=False))
 
     shape = (1, 3, 16, 16)
-    engine = StreamingCNN(model(), shape)
+    engine = StreamingEngine(model(), shape)
     plan = engine.get_tile_cache()
-    warm = StreamingCNN(model(), shape, state_dict=plan, cache_only=True)
+    warm = StreamingEngine(model(), shape, state_dict=plan, cache_only=True)
     assert not warm._analytical_cache_generated
     for current in (engine, warm):
         assert current.stream_module[0].dilation == (2, 3)
@@ -163,7 +163,7 @@ def test_analytical_cache_preserves_dilated_conv2d_dilation():
 def test_backward_plan_uses_dilated_effective_kernel_for_overlap():
     def input_loss(dilation):
         module = nn.Conv2d(1, 1, 2, stride=2, dilation=dilation, bias=False)
-        plan = StreamingCNN(nn.Sequential(module), (1, 1, 8, 8)).analytical_plan
+        plan = StreamingEngine(nn.Sequential(module), (1, 1, 8, 8)).analytical_plan
         return Lost(*plan.geometry.input_dependency[1]), plan.geometry.safe_step
 
     def oracle(dilation):
@@ -196,7 +196,7 @@ def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache(
             model[1].num_batches_tracked.fill_(17)
         checkpoint_state = {name: value.clone() for name, value in model.state_dict().items()}
 
-        scnn = StreamingCNN(
+        scnn = StreamingEngine(
             model,
             tile_shape=(1, 3, 8, 8),
             deterministic=True,
@@ -261,7 +261,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
     source = make_model()
     source_state = {name: value.detach().clone() for name, value in source.state_dict().items()}
 
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         source,
         tile_shape=(1, 3, 4, 4),
         registry=registry,
@@ -276,7 +276,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
 
     cached_source = make_model()
     cached_source.load_state_dict(source_state)
-    cached_scnn = StreamingCNN(
+    cached_scnn = StreamingEngine(
         cached_source,
         tile_shape=(1, 3, 4, 4),
         registry=registry,
@@ -290,7 +290,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
     cached_scnn._remove_hooks()
     cached_scnn._register_input_saliency_hook()
 
-    def run_cycle(streaming_model: StreamingCNN, cycle: int):
+    def run_cycle(streaming_model: StreamingEngine, cycle: int):
         streaming_model.zero_grad(set_to_none=True)
         stream_input = (torch.rand(1, 3, 9, 11, device="cuda", dtype=torch.float64) + 0.05).requires_grad_(True)
 
@@ -335,7 +335,7 @@ def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
 
 @pytest.mark.cpu_safe
 def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
-    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn = StreamingEngine.__new__(StreamingEngine)
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)
@@ -357,7 +357,7 @@ def test_single_head_backward_tile_step_rounds_down_to_internal_alignment():
 
 @pytest.mark.cpu_safe
 def test_single_head_backward_alignment_debug_allows_edge_snapped_tiles(caplog):
-    scnn = StreamingCNN.__new__(StreamingCNN)
+    scnn = StreamingEngine.__new__(StreamingEngine)
     scnn.geometry = ModelTileGeometry()
     scnn._forward_state = ForwardState()
     scnn.geometry.tile_gradient_lost = Lost(left=78, top=78, right=78, bottom=78)

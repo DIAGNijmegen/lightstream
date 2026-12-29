@@ -3,7 +3,7 @@ import torch
 from copy import deepcopy
 
 from lightstream.core.constructor import StreamingConstructor
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from lightstream.core.engine.planning import compute_valid_output_sizes
 from lightstream.core.layers import StreamingUpsample2d
 from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
@@ -144,7 +144,7 @@ def _bound_resize(mode, factor):
         torch.nn.Upsample(scale_factor=factor, mode=mode,
                           align_corners=False if mode == "bilinear" else None),
     )
-    engine = StreamingCNN(model, (1, 3, factor * 5, factor * 5))
+    engine = StreamingEngine(model, (1, 3, factor * 5, factor * 5))
     return engine, model[1]
 
 
@@ -161,7 +161,7 @@ def test_nearest_interpolation_has_no_extra_loss():
     model = torch.nn.Sequential(
         torch.nn.AvgPool2d(2), torch.nn.Upsample(scale_factor=2, mode="nearest")
     )
-    engine = StreamingCNN(model, (1, 3, 10, 14))
+    engine = StreamingEngine(model, (1, 3, 10, 14))
     assert engine.geometry.tile_output_lost_all == [Lost(0, 0, 0, 0)]
     assert compute_valid_output_sizes(engine.geometry) == ([10], [14])
     assert model[1].upsample_forward_output_lost == Lost(0, 0, 0, 0)

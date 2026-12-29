@@ -198,14 +198,13 @@ def test_failure_after_install_removes_engine_hooks_and_restores_aliases(monkeyp
 def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
     """Cover both channel count and rectangular placement without a real forward."""
     from lightstream.core.analytical_geometry import cache as cache_api
-    from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
     def reject(*args, **kwargs):
         pytest.fail("unexpected tensor forward or cold generation")
 
     monkeypatch.setattr(nn.Identity, "forward", reject)
     model = nn.Sequential(nn.Identity()).eval()
-    engine = StreamingCNN(model, tile_shape=shape, normalize_on_gpu=False)
+    engine = StreamingEngine(model, tile_shape=shape, normalize_on_gpu=False)
     assert engine._analytical_cache_generated and engine.tile_shape == shape
     image_shape = (1, shape[1], 29, 35)
     assert engine._compute_full_output_sizes(SimpleNamespace(shape=image_shape)) == ([29], [35])
@@ -218,10 +217,10 @@ def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
     assert warm.get_tile_cache() == plan
     assert warm.restore_analytical() is model
     with pytest.raises(ValueError):
-        StreamingCNN(model, tile_shape=(*shape[:2], shape[2] + 1, shape[3]),
+        StreamingEngine(model, tile_shape=(*shape[:2], shape[2] + 1, shape[3]),
                      state_dict=plan, cache_only=True)
     with pytest.raises(ValueError):
-        StreamingCNN(model, tile_shape=(shape[0], shape[1] + 1, *shape[2:]),
+        StreamingEngine(model, tile_shape=(shape[0], shape[1] + 1, *shape[2:]),
                      state_dict=plan, cache_only=True)
 
 

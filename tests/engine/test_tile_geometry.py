@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
 pytestmark = pytest.mark.cuda
@@ -22,7 +22,7 @@ def require_cuda():
 
 def _install(reference, channels, tile_hw):
     """Exercise direct analytical setup with the original rectangular and non-RGB shapes."""
-    engine = StreamingCNN(
+    engine = StreamingEngine(
         deepcopy(reference), (1, channels, *tile_hw), deterministic=True,
         copy_to_gpu=False, statistics_on_cpu=False, normalize_on_gpu=False,
     )
