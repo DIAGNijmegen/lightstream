@@ -1,6 +1,8 @@
 """Bind FX tile plans locally and coordinate installation across distributed ranks."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import torch
 from lightstream._tile_cache_store import TileCacheStore
 
@@ -224,8 +226,9 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
     Direct engine callers can specify a complete NCHW shape.
     """
     from lightstream.core.analytical_geometry.binding import bind_calls
-    from lightstream.core.analytical_geometry.cache import decode_analytical_cache, encode_analytical_cache
+    from lightstream.core.analytical_geometry.cache import _build_trusted_plan, _decode_trusted_bindings
     from lightstream.core.analytical_geometry.cache_fingerprint import analytical_fingerprint
+    from lightstream.core.analytical_geometry.forward import bind_forward_plan
     from lightstream.core.analytical_geometry.tracer import trace_calls
     from lightstream.core.defaults import production_registry
     from lightstream.core.engine.streaming_engine import StreamingEngine
@@ -283,7 +286,7 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
     bound = None
     if cache is not None:
         try:
-            bound = decode_analytical_cache(cache, trace, calls, tile, channels)
+            bound = _decode_trusted_bindings(cache, trace, calls, tile, channels)
         except ValueError:
             if cache_only:
                 if type(cache) is dict and "engine_cache_version" in cache:
@@ -306,8 +309,9 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
                 prepared_calls = bind_calls(prepared_trace)
             else:
                 prepared_trace, prepared_calls = trace, calls
-            cache = encode_analytical_cache(prepared_trace, prepared_calls, tile, channels)
             prepared_key = analytical_fingerprint(prepared_trace, prepared_calls, tile, channels)
+            cache, bound = _build_trusted_plan(prepared_trace, prepared_calls, tile, channels,
+                                               prepared_key)
         except BaseException as error:
             if state is not None:
                 _restore_with_note(state, error)
@@ -315,12 +319,15 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
         if before:
             _restore_callback_state(state)
             _batch_norm_policy.refresh_buffers()
-        restored_trace = trace_calls(model, registry) if before else trace
-        restored_calls = bind_calls(restored_trace) if before else calls
-        if analytical_fingerprint(restored_trace, restored_calls, tile, channels) != prepared_key:
-            raise ValueError("preparation callbacks changed the analytical graph or configuration")
-        trace, calls = restored_trace, restored_calls
-        bound = decode_analytical_cache(cache, trace, calls, tile, channels)
+        if before:
+            restored_trace = trace_calls(model, registry)
+            restored_calls = bind_calls(restored_trace)
+            restored_key = analytical_fingerprint(restored_trace, restored_calls, tile, channels)
+            if restored_key != prepared_key:
+                raise ValueError("preparation callbacks changed the analytical graph or configuration")
+            trace, calls = restored_trace, restored_calls
+            rebound = bind_forward_plan(bound.geometry, calls)
+            bound = replace(rebound, requirements=bound.requirements)
         try:
             for callback in after:
                 callback(model)
@@ -328,7 +335,11 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
             if after:
                 checked_trace = trace_calls(model, registry)
                 checked_calls = bind_calls(checked_trace)
-                bound = decode_analytical_cache(cache, checked_trace, checked_calls, tile, channels)
+                checked_key = analytical_fingerprint(checked_trace, checked_calls, tile, channels)
+                if checked_key != prepared_key:
+                    raise ValueError("analytical cache fingerprint mismatch after preparation callback")
+                rebound = bind_forward_plan(bound.geometry, checked_calls)
+                bound = replace(rebound, requirements=bound.requirements)
                 trace = checked_trace
         except BaseException as error:
             if state is not None:

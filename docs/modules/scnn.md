@@ -99,3 +99,27 @@ Call `engine(image)` through PyTorch's module interface. See [state lifetime and
         show_source: false
         show_signature_annotations: true
         members: ["forward","backward","release_slide_state","disable","enable","get_tile_cache","load_tile_cache","required_input_alignment","validate_input_alignment","output_strides","named_output_strides","output_metadata"]
+
+
+## Inspecting a traversal
+
+A prepared engine can describe an image before execution without storing an image
+tensor. Pass an NCHW shape to `engine.inspect_image(shape)`. The returned
+`inspection.step` is the nominal input-pixel step and iterating
+`inspection.plan` yields `(y, x, sides)` in row order. The last origin can
+shift to reach the image edge. `inspection.output_sizes` gives the full spatial
+extent of each internal head, including reducer inputs; `inspection.strides`
+gives the corresponding height-width strides in input pixels. For any yielded entry,
+`inspection.windows(y, x, sides)` returns valid half-open
+`(top, left, bottom, right)` rectangles in those head grids. These rectangles
+can overlap; execution assigns each output position once and applies reducer
+masks separately. The windows follow actual tile origins, including shifted edges,
+and are reported before ownership and mask exclusions. Inspection evaluates size rules on demand and performs no
+model forward or replay.
+
+After a normal forward, `engine.replay_origins` is an immutable snapshot of
+the recorded input origins and boundary flags that the matching backward will
+replay. Read it before backward or `release_slide_state()`, which consume the
+state. Inference-mode forward also releases it. Standalone backward may use a
+different historical single-head traversal. The inspection object and origin
+snapshot contain no image or output tensors.

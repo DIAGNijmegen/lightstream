@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lightstream.core.engine.planning import ImageTilePlan, bind_image, compute_valid_output_sizes
+from lightstream.core.engine.planning import ImageInspection, ImageTilePlan, bind_image, compute_valid_output_sizes
 from lightstream.core.analytical_geometry.alignment import replay_alignment
 from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
@@ -103,3 +103,34 @@ def test_output_sizes_use_the_actual_stride_provider():
     plan, heights, widths = engine._plan_image(image)
     assert (heights, widths) == ([12], [15])
     assert (plan.image_height, plan.image_width) == (25, 31)
+
+
+def test_inspection_reports_shifted_origins_and_windows_without_live_state():
+    """Inspect an odd image without retaining it or changing replay state."""
+    engine = StreamingCNN(nn.Identity(), (1, 1, 12, 14))
+    inspection = engine.inspect_image((1, 1, 25, 31))
+    tiles = tuple(inspection.plan)
+    assert inspection.step == (12, 14)
+    assert [(y, x) for y, x, _ in tiles] == [
+        (0, 0), (0, 14), (0, 17),
+        (12, 0), (12, 14), (12, 17),
+        (13, 0), (13, 14), (13, 17),
+    ]
+    assert inspection.windows(*tiles[-1]) == ((13, 17, 25, 31),)
+    assert inspection.output_sizes == ((25, 31),)
+    assert engine.replay_origins == ()
+    assert engine._forward_state.image is None
+
+
+def test_inspection_windows_follow_actual_tile_origin_not_nominal_edge_snap():
+    """Head windows use runtime floor-divided starts even at a shifted edge."""
+    plan = ImageTilePlan(11, 11, 6, 6, 4, 4, 3, 3, (1, 1))
+    view = ImageInspection(
+        plan=plan, output_sizes=((6, 6), (11, 11)), strides=((2, 2), (1, 1)),
+        losses=((0, 0, 0, 0), (1, 1, 1, 1)),
+        tile_output_sizes=(((6, 6), ((3, 3), (6, 6))),),
+    )
+    y, x, sides = tuple(plan)[-1]
+    assert (y, x) == (5, 5)
+    assert view.windows(y, x, sides) == ((2, 2, 5, 5), (6, 6, 11, 11))
+    assert ImageTilePlan.head_output_window(y, x, (2, 2), (3, 3), sides, (6, 6)) == (3, 3)

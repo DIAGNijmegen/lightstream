@@ -14,6 +14,7 @@ from lightstream.core.outputs import _flatten_output_structure
 
 from .assembly import _slice_reducer_mask
 from .planning import ImageTilePlan
+from .saliency import capture_input_gradient
 
 logger = logging.getLogger(__name__)
 
@@ -420,3 +421,35 @@ def reset_replay_layer(layer):
         layer.input_loc = None
     finally:
         layer.reset()
+
+
+def run_backward_tile(engine, backward_ctx, input_y, input_x, sides):
+    """Replay one tile and accumulate its owned output gradients."""
+    input_loc = Box(input_y, backward_ctx.heads.tile_shape[-2], input_x, backward_ctx.heads.tile_shape[-1], sides)
+    tile = backward_ctx.image[
+        :,
+        :,
+        input_y : input_y + backward_ctx.heads.tile_shape[-2],
+        input_x : input_x + backward_ctx.heads.tile_shape[-1],
+    ]
+
+
+    if not engine.copy_to_gpu:
+        tile = tile.to(engine.device, non_blocking=True)
+
+    if engine.should_normalize:
+        tile = engine._normalize_on_gpu(tile)
+
+    capture = getattr(engine, "_input_saliency", None)
+    with capture_input_gradient(capture, tile, input_loc, engine.saliency_input_module) as tile:
+        use_cuda_autocast = (
+            engine.device.type == "cuda"
+            and torch.cuda.is_available()
+            and engine.dtype in (torch.float16, torch.bfloat16)
+        )
+        if use_cuda_autocast:
+            with torch.autocast(device_type="cuda", dtype=engine.dtype):
+                tile_output = engine.stream_module(tile)
+        else:
+            tile_output = engine.stream_module(tile)
+        replay_heads(tile_output, backward_ctx, input_y, input_x, sides)

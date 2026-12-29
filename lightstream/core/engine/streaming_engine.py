@@ -7,20 +7,19 @@ from types import MappingProxyType
 
 import torch
 
-from lightstream.core.geometry import Box, H_DIM, W_DIM
+from lightstream.core.geometry import H_DIM, W_DIM
 from lightstream.core.outputs import _flatten_output_structure
 
 from . import planning
 from .assembly import OutputAssembly
 from .lifecycle import _is_backward_streaming_module, bind_lifecycle
 from .saliency import (
-    capture_input_gradient,
     initialize_input_saliency,
     register_input_saliency_hook,
 )
 from .state import ForwardState, tensor_version, validate_image_shape
 from .tiled_backward import (
-    ReplayHeads, ReplayInputs, _single_head_traversal, map_gradients, replay_heads, reset_replay_layer,
+    ReplayHeads, ReplayInputs, _single_head_traversal, map_gradients, reset_replay_layer, run_backward_tile,
 )
 from .tiled_forward import assemble_outputs, bind_reducers, clear_tile_references
 
@@ -423,6 +422,64 @@ class StreamingEngine(torch.nn.Module):
         )
 
 
+    def inspect_image(self, image_shape):
+        """Describe a prospective image traversal without retaining an image.
+
+        Parameters
+        ----------
+        image_shape : tuple of int
+            Positive NCHW dimensions, including the prepared channel count.
+
+        Returns
+        -------
+        ImageInspection
+            Read-only plan, output sizes, nominal step and valid head windows.
+            Iterate ``inspection.plan`` for input origins and boundary flags.
+            Windows precede overlap ownership and masks, in internal head order.
+
+        Notes
+        -----
+        Inspection evaluates size rules but neither runs the model nor changes
+        the active image. Recorded replay can differ for standalone backward;
+        use ``replay_origins`` while an image is pending for its exact starts.
+        """
+        from types import SimpleNamespace
+
+        shape = tuple(image_shape)
+        validate_image_shape(shape, self.tile_shape[1])
+        if any(type(value) is not int for value in shape):
+            raise ValueError("image_shape must contain integer NCHW dimensions")
+        image = SimpleNamespace(shape=shape)
+        plan, heights, widths = self._plan_image(image)
+        losses = tuple((int(loss.top), int(loss.left), int(loss.bottom), int(loss.right))
+                       for loss in self.geometry.tile_output_lost_all)
+        # At most two extents per axis occur: a full tile and the snapped
+        # final tile. Resolve their head sizes now, keeping the view data-only.
+        def extents(size, tile, count, alignment):
+            if count == 1:
+                return (min(size, tile),)
+            edge = max(size - tile, 0)
+            last = min(math.ceil(edge / alignment) * alignment, size - 1)
+            return tuple(sorted({tile, min(tile, size - last)}))
+
+        tile_sizes = tuple(
+            ((height, width), self.analytical_plan.output_sizes((height, width)))
+            for height in extents(plan.image_height, plan.tile_height, plan.n_rows, plan.alignment[0])
+            for width in extents(plan.image_width, plan.tile_width, plan.n_cols, plan.alignment[1])
+        )
+        return planning.ImageInspection(
+            plan, tuple(zip(heights, widths)), self.output_strides, losses, tile_sizes,
+        )
+
+    @property
+    def replay_origins(self):
+        """Return pending forward starts for replay, in input pixels.
+
+        Each item is ``(y, x, sides)``. The immutable snapshot holds no image
+        tensors. It is empty after replay, release, or inference-mode forward.
+        """
+        return tuple(self._forward_state.tiles)
+
     def validate_input_alignment(self, image):
         """Raise early when an input is not on the required internal lattice."""
         height, width = int(image.shape[H_DIM]), int(image.shape[W_DIM])
@@ -721,47 +778,8 @@ class StreamingEngine(torch.nn.Module):
                     clear_tile_references(self._streaming_reducers)
 
     def _run_backward_tile(self, backward_ctx, input_y, input_x, sides):
-        """Replay one input tile and accumulate gradients for its output heads.
-
-        Parameters
-        ----------
-        backward_ctx : ReplayInputs
-            Replay context for the current backward tile.
-        input_y : int
-            Vertical tile origin in input-image pixels.
-        input_x : int
-            Horizontal tile origin in input-image pixels.
-        sides : Sides
-            Flags identifying tile edges that touch the image boundary.
-        """
-        input_loc = Box(input_y, backward_ctx.heads.tile_shape[-2], input_x, backward_ctx.heads.tile_shape[-1], sides)
-        tile = backward_ctx.image[
-            :,
-            :,
-            input_y : input_y + backward_ctx.heads.tile_shape[-2],
-            input_x : input_x + backward_ctx.heads.tile_shape[-1],
-        ]
-
-
-        if not self.copy_to_gpu:
-            tile = tile.to(self.device, non_blocking=True)
-
-        if self.should_normalize:
-            tile = self._normalize_on_gpu(tile)
-
-        capture = getattr(self, "_input_saliency", None)
-        with capture_input_gradient(capture, tile, input_loc, self.saliency_input_module) as tile:
-            use_cuda_autocast = (
-                self.device.type == "cuda"
-                and torch.cuda.is_available()
-                and self.dtype in (torch.float16, torch.bfloat16)
-            )
-            if use_cuda_autocast:
-                with torch.autocast(device_type="cuda", dtype=self.dtype):
-                    tile_output = self.stream_module(tile)
-            else:
-                tile_output = self.stream_module(tile)
-            replay_heads(tile_output, backward_ctx, input_y, input_x, sides)
+        """Delegate one replay tile while retaining the engine callback hook."""
+        run_backward_tile(self, backward_ctx, input_y, input_x, sides)
 
     def _plan_image(self, image):
         """Bind the tile grid directly to the plan's origin alignment and safe step."""

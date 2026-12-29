@@ -454,3 +454,65 @@ def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict
         _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": False})
         assert records[0][0][4] == "invalid-supplied-cache" and events == ["prepare"]
     assert supplied == {"schema": 1, "plan": []}
+
+
+def test_preparation_reuses_transaction_work_and_retraces_cache_hits(monkeypatch):
+    """Cold work is done once; warm data is validated against a new trace."""
+    from lightstream.core.analytical_geometry import binding, cache, cache_fingerprint, tracer
+
+    counts = dict(trace=0, bind=0, fingerprint=0, requirements=0, decode=0)
+
+    def count(module, name, key):
+        original = getattr(module, name)
+        def wrapper(*args, **kwargs):
+            counts[key] += 1
+            return original(*args, **kwargs)
+        monkeypatch.setattr(module, name, wrapper)
+
+    count(tracer, "trace_calls", "trace")
+    count(binding, "bind_calls", "bind")
+    count(cache, "bind_calls", "bind")
+    count(cache_fingerprint, "analytical_fingerprint", "fingerprint")
+    count(cache, "analytical_fingerprint", "fingerprint")
+    count(cache, "derive_requirements", "requirements")
+    count(cache, "_decode_plan", "decode")
+
+    class Engine:
+        def __init__(self, bound, saved):
+            self.analytical_plan = bound
+            self.analytical_cache = saved
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, saved, **options):
+        return Engine(bound, saved)
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
+
+    first = _prepare_analytical(SymbolicOnly(), 4)
+    assert counts == dict(trace=1, bind=1, fingerprint=1, requirements=1, decode=0)
+    counts.update(dict.fromkeys(counts, 0))
+    second = _prepare_analytical(SymbolicOnly(), 4, supplied_cache=first.analytical_cache,
+                                 cache_only=True)
+    assert counts == dict(trace=1, bind=1, fingerprint=1, requirements=1, decode=1)
+    assert second.analytical_plan.geometry == first.analytical_plan.geometry
+
+    counts.update(dict.fromkeys(counts, 0))
+    stale = dict(first.analytical_cache, fingerprint=("stale",))
+    _prepare_analytical(SymbolicOnly(), 4, supplied_cache=stale)
+    assert counts == dict(trace=1, bind=1, fingerprint=2, requirements=1, decode=0)
+
+    counts.update(dict.fromkeys(counts, 0))
+    _prepare_analytical(SymbolicOnly(), 4, constructor_options={
+        "before_streaming_init_callbacks": [lambda model: None],
+        "after_streaming_init_callbacks": [lambda model: None],
+    })
+    assert counts == dict(trace=4, bind=4, fingerprint=3, requirements=1, decode=0)
+
+    class Direct:
+        def _install_plan(self, model, shape, trace, bound, saved, options):
+            self.analytical_plan = bound
+            self.analytical_cache = saved
+    counts.update(dict.fromkeys(counts, 0))
+    direct = _prepare_analytical(SymbolicOnly(), 4, _direct_engine=Direct(),
+                                 _tile_shape=(1, 3, 4, 4))
+    assert counts == dict(trace=1, bind=1, fingerprint=1, requirements=1, decode=0)
+    assert direct.analytical_plan.geometry == first.analytical_plan.geometry
