@@ -740,7 +740,7 @@ By static count expect 74 selected and zero skipped on a fully configured device
 For a strict resampled-gate cache mismatch, use the same CUDA preflight and isolate the three-output case. Disable pytest's result cache if the checkout is read-only.
 
 ```sh
-python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match -p no:cacheprovider --tb=short
+python -m pytest -ra -v -m cuda tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_outputs_and_gradients -p no:cacheprovider --tb=short
 ```
 
 Expect one pass. The geometry inspection precedes strict preparation on another copy. Check that the plan is reused and all three outputs, input and named gradients and the optimizer step match the untiled FP64 reference. A fingerprint rejection stops the check before numerical comparison.
