@@ -322,7 +322,7 @@ Check the analytical rule and minimum controls on data only.
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_tile_rule_contract.py tests/geometry/test_tile_requirements.py -p no:cacheprovider
 ```
 
-Expect 24 passes. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
+Expect 27 passes. Independent tile multiples of 10 and 6 must produce a minimum square of 30 even when both origins can advance by one. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
 
 For registered window, pooling, pointwise, merge, attention and resize sizing rules, inspect metadata only.
 
@@ -364,7 +364,7 @@ Check the external sizing contract and its cache identity independently.
 python -m pytest -ra -v -m cpu_safe tests/extensions/test_custom_sizing.py tests/extensions/test_sizing_declaration.py -p no:cacheprovider
 ```
 
-Expect three metadata passes. The two configurations require 5 by 13 and 7 by 9. A forward-only callback must name the missing rule. The private extension selection in section 3 still needs CUDA.
+Expect four metadata passes. The original configurations require 5 by 13 and 7 by 9. The constrained provider needs an 8 by 12 rectangle and a smallest square of side 12. Its rebound size rule must reproduce an 8 by 13 output for a 7 by 11 input. A forward-only callback must name the missing rule. The private extension selection in section 3 still needs CUDA.
 
 ### Analytical setup and installation
 
