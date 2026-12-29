@@ -1,10 +1,10 @@
 """Integer window geometry shared by convolution and pooling providers.
 
-The legacy rules remain in use until their providers are migrated. These
+These
 helpers preserve their formulas without depending on FX or the engine.
 """
 
-from lightstream.core.analytical_geometry.rules import Spatial, pair
+from lightstream.core.analytical_geometry.spatial import Spatial, pair
 from lightstream.core.geometry import Lost
 
 

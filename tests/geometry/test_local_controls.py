@@ -12,7 +12,7 @@ from lightstream.core.analytical_geometry.operators.base import Operand, Operato
 from lightstream.core.analytical_geometry.operators.spatial.attention import NeighborhoodAttentionGeometry
 from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
 from lightstream.core.analytical_geometry.operators.spatial.pooling import PoolingGeometry
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.analytical_geometry.tracer import trace_calls
 from lightstream.core.defaults import default_registry
 from lightstream.core.geometry import Lost

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from lightstream.core.analytical_geometry.model_geometry import CallGeometry, GridGeometry, ModelGeometry
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.analytical_geometry.cache import ANALYTICAL_SCHEMA
 from lightstream.core.geometry import Lost
 

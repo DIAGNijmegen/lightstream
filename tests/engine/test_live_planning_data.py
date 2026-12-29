@@ -5,7 +5,7 @@ import pytest
 
 from lightstream.core.engine.planning import ImageTilePlan, bind_image, compute_valid_output_sizes
 from lightstream.core.analytical_geometry.alignment import replay_alignment
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 from lightstream.core.scnn.scnn import StreamingCNN
 from torch import nn

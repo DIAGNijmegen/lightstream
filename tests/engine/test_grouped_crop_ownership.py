@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from lightstream.core.analytical_geometry.alignment import replay_alignment
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.engine.planning import ImageTilePlan
 from lightstream.core.geometry import Lost, claim_output_region, tile_grid
 

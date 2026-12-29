@@ -6,7 +6,6 @@ from lightstream.core.constructor import StreamingConstructor
 from lightstream.core.scnn.scnn import StreamingCNN
 from lightstream.core.layers import StreamingUpsample2d
 from lightstream.core.layers.streaminglayerscale import LayerScale, StreamingLayerScale
-from lightstream.core.layers.streamingmerge import StreamingMerge
 from lightstream.core.scnn.utils import Box, Lost, Sides
 
 
@@ -280,13 +279,11 @@ class _LocalRectificationTopology(torch.nn.Module):
             torch.nn.Sigmoid(),
             torch.nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False),
         )
-        self.multiply = StreamingMerge("multiply")
         self.gamma = LayerScale(shape=1, init_value=0.375)
-        self.add = StreamingMerge("add")
 
     def forward(self, shallow, deep):
         weights = self.rec_block(deep)
-        return self.add(shallow, self.gamma(self.multiply(shallow, weights)))
+        return shallow + self.gamma(shallow * weights)
 
 
 @pytest.mark.cuda
@@ -380,7 +377,7 @@ def test_installed_nearest_upsample_uses_backward_valid_lost_without_bilinear_in
     from types import SimpleNamespace
     from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
     from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     reference = torch.nn.Upsample(scale_factor=2, mode="nearest")
     grid = Spatial(4, 4, 1, (2, 2), (0, 0), Lost(0, 0, 0, 0))
@@ -413,7 +410,7 @@ def test_installed_nearest_upsample_uses_backward_valid_lost_without_bilinear_in
 def test_safe_step_matches_distinct_branch_ownership_and_replay_period():
     from types import SimpleNamespace
     from lightstream.core.analytical_geometry.alignment import replay_alignment
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     post = Spatial(32, 32, 1, (2, 2), (0, 0), Lost(3, 5, 7, 11))
     pre = Spatial(16, 16, 1, (4, 4), (0, 0), Lost(2, 4, 6, 8))
@@ -431,7 +428,7 @@ def test_single_head_safe_step_respects_decoder_phase():
     """Ownership constrains the step even when a wider replay halo is available."""
     from types import SimpleNamespace
     from lightstream.core.analytical_geometry.alignment import replay_alignment
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     output = Spatial(32, 32, 1, (2, 2), (0, 0), Lost(6, 6, 6, 6))
     geometry = SimpleNamespace(

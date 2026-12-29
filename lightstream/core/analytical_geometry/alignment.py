@@ -8,7 +8,7 @@ from dataclasses import replace
 from math import lcm
 
 from .backward import propagate_backward
-from .graph import InvalidTileError
+from .errors import InvalidTileError
 
 
 def forward_extent(grid):

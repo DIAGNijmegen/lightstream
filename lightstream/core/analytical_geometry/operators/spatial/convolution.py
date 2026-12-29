@@ -8,7 +8,7 @@ from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.operators.spatial.window import (
     window_dependency_loss, window_geometry,
 )
-from lightstream.core.analytical_geometry.rules import pair
+from lightstream.core.analytical_geometry.spatial import pair
 
 
 class ConvolutionGeometry(GeometryOperator):

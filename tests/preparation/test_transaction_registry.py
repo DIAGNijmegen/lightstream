@@ -5,7 +5,7 @@ from torch import nn
 
 from lightstream.core.defaults import default_registry, production_registry
 from lightstream.core.layers import (
-    LayerScale, StreamingConv2d, StreamingLayerScale, StreamingMerge,
+    LayerScale, StreamingConv2d, StreamingLayerScale,
 )
 from lightstream.core.reducers.adapter import ReducerAdapter
 from lightstream.core.reducers.base import AdditiveReducer
@@ -37,15 +37,6 @@ def test_production_registry_is_fresh_and_separate_from_defaults():
 
 
 @pytest.mark.cpu_safe
-def test_merge_boundary_retains_identity_and_mode():
-    merge = StreamingMerge("multiply")
-    merge.eval()
-    layer = StreamingMerge.from_reference(merge, object())
-    assert layer is merge and layer.to_reference() is merge
-    assert layer.mode == "multiply" and not layer.training
-
-
-@pytest.mark.cpu_safe
 def test_reducer_binding_keeps_original_object_and_state():
     registry = production_registry()
     reducer = StubReducer()
@@ -71,7 +62,7 @@ def test_layer_scale_validation_checks_layout_and_broadcast():
     from dataclasses import replace
     from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
     from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
     from lightstream.core.geometry import Lost
 
     grid = Spatial(8, 9, 4, (1, 1), (0, 0), Lost(0, 0, 0, 0))
@@ -115,25 +106,3 @@ def test_cuda_reducer_payload_order_and_distinct_views():
     assert len(payload) == 3
     assert torch.equal(payload[0], a) and torch.equal(payload[1], b) and torch.equal(payload[2], a)
     assert payload[0] is not payload[2]
-
-
-@pytest.mark.cpu_safe
-def test_repeated_stateless_merge_traces_as_two_leaf_calls():
-    from lightstream.core.analytical_geometry.tracer import trace_calls
-
-    class RepeatedMerge(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.merge = StreamingMerge("add")
-
-        def forward(self, image):
-            return self.merge(self.merge(image, image), image)
-
-    registry = production_registry()
-    registration = registry.resolve_module(StreamingMerge)
-    assert registration.leaf and registration.streaming_layer is None
-    trace = trace_calls(RepeatedMerge(), registry)
-    calls = [call for call in trace.calls if call.target == "merge"]
-    assert len(calls) == 2
-    assert calls[0].call_id != calls[1].call_id
-    assert all(call.registration.streaming_layer is None for call in calls)

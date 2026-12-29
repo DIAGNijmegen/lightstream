@@ -13,10 +13,38 @@ from lightstream.core.analytical_geometry.operators.base import (
     BackwardGeometry, ForwardGeometry, GeometryOperator, OperandDependency,
 )
 from lightstream.core.analytical_geometry.operators.sizing import TileRule
-from lightstream.core.analytical_geometry.rules import (
-    bilinear_dependency_loss, bilinear_geometry,
-)
 from lightstream.core.geometry import Lost
+
+
+def bilinear_geometry(source, scale):
+    """Find valid queries for the half-pixel map (j + 0.5) / scale - 0.5.
+
+    The logical output grid starts at index zero on the source grid. The
+    half-pixel offset affects which taps a query reads and its valid borders.
+    """
+    h, w = scale
+    lost = source.lost
+    return replace(
+        source, height=source.height * h, width=source.width * w,
+        stride=(source.stride[0] // h, source.stride[1] // w),
+        resampled=source.resampled or scale != (1, 1),
+        lost=Lost(lost.top * h + h // 2, lost.left * w + w // 2,
+                  lost.bottom * h + h // 2, lost.right * w + w // 2),
+    )
+
+
+def bilinear_dependency_loss(source, lost, scale):
+    """Return the input border outside the retained outputs' nonzero taps."""
+    def unused_border(output_lost, factor, extent):
+        # Floor the first query's input coordinate. Reflection gives the
+        # same formula for the far side. Clamp to model edge replication.
+        return min(extent - 1, max(0, (2 * output_lost + 1 - factor) // (2 * factor)))
+
+    h, w = scale
+    return Lost(unused_border(lost.top, h, source.height),
+                unused_border(lost.left, w, source.width),
+                unused_border(lost.bottom, h, source.height),
+                unused_border(lost.right, w, source.width))
 
 
 class InterpolationGeometry(GeometryOperator):

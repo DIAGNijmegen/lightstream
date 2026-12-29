@@ -4,9 +4,9 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.analytical_geometry import graph_cache, trace_geometry
+from lightstream import analyze_geometry
+from lightstream.core.analytical_geometry.cache import decode_analytical_cache
 from lightstream.core.geometry import Lost
-from lightstream.core.layers import StreamingMerge
 from lightstream.core.reducers import MeanReducer
 from tests.equivalence.engine_reference import compare_tiles
 
@@ -63,10 +63,13 @@ def test_analytical_mixed_stride_outputs_and_reducer(gpu, masked, height, width,
             mask[::5, ::3] = True
 
     if (height, width) == (26, 34):
-        cache = graph_cache(trace_geometry(model), 16, 16, report=None)
-        assert [tuple(stride[-2:].tolist()) for stride in cache["output_stride_per_output"]] == [(2, 2), (1, 1), (1, 1)]
-        assert cache["tile_output_lost_all"] == [Lost(1, 1, 0, 0), Lost(3, 3, 1, 1), Lost(3, 3, 1, 1)]
-        assert cache["required_input_alignment"] == (2, 2)
+        analysis = analyze_geometry(model)
+        cache = analysis.for_tile(16)
+        bound = decode_analytical_cache(cache, analysis._trace, analysis._calls, (16, 16), 3)
+        grids = bound.geometry.output_grids
+        assert [grid.stride for grid in grids] == [(2, 2), (1, 1), (1, 1)]
+        assert [grid.lost for grid in grids] == [Lost(1, 1, 0, 0), Lost(3, 3, 1, 1), Lost(3, 3, 1, 1)]
+        assert bound.geometry.required_input_alignment == (2, 2)
 
     def check_heads(engine, actual):
         assert tuple(actual) == ("coarse", "detail", "pooled")
@@ -91,37 +94,30 @@ def test_analytical_mixed_stride_outputs_and_reducer(gpu, masked, height, width,
 class ResampledGate(nn.Module):
     """Combine a strided feature grid with a gate sampled through average pooling."""
 
-    def __init__(self, wrapped):
+    def __init__(self):
         super().__init__()
         self.shallow = nn.Conv2d(3, 4, 3, stride=2, padding=1)
         self.deep = nn.Conv2d(4, 4, 3, stride=2, padding=1)
         self.pool = nn.AvgPool2d(2)
         self.resize_gate = nn.Upsample(scale_factor=4, mode="bilinear", align_corners=False)
         self.resize_output = nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False)
-        self.merge = StreamingMerge("multiply")
-        self.wrapped = wrapped
         self.register_buffer("fusion_weights", torch.tensor([1.0]))
 
     def forward(self, image):
         shallow = self.shallow(image)
         deep = self.deep(shallow)
         gate = self.resize_gate(self.pool(deep).sigmoid())
-        rectified = self.merge(shallow, gate) if self.wrapped else shallow * gate
+        rectified = shallow * gate
         fused = sum(self.fusion_weights[index] * value
                     for index, value in enumerate((self.resize_output(rectified.sigmoid()),)))
         return rectified, deep, fused.logit(eps=1e-6)
 
 
-def test_analytical_resampled_gate_module_and_operator_match(gpu):
-    """Compare wrapper geometry and all three differentiable gate outputs."""
+def test_analytical_resampled_gate_outputs_and_gradients(gpu):
+    """Check native merge geometry and all three differentiable gate outputs."""
     torch.manual_seed(42)
-    model = ResampledGate(wrapped=True).to(**gpu).eval()
-    cache = graph_cache(trace_geometry(model), 32, 32, report=None)
-    raw = graph_cache(trace_geometry(ResampledGate(wrapped=False).to(**gpu).eval()), 32, 32, report=None)
-    for field in ("tile_output_lost_all", "tile_gradient_lost", "analytical_input_dependency_lost"):
-        assert cache[field] == raw[field]
-    torch.testing.assert_close(cache["output_stride_per_output"], raw["output_stride_per_output"])
-    assert cache["required_input_alignment"] == (8, 8)
+    model = ResampledGate().to(**gpu).eval()
+    assert analyze_geometry(model).required_input_alignment == (8, 8)
 
     image = torch.randn(1, 3, 48, 56, **gpu)
 

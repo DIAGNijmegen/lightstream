@@ -11,7 +11,7 @@ from lightstream.core.analytical_geometry.operators.base import (
 from lightstream.core.analytical_geometry.operators.spatial.attention import (
     NeighborhoodAttentionGeometry,
 )
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 
 

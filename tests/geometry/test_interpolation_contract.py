@@ -5,7 +5,7 @@ import pytest
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
 from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 
 

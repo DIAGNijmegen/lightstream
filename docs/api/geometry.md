@@ -1,48 +1,10 @@
 # Operator registry and geometry
 
+The historical `trace_geometry`, cache builders and sizing helpers have been retired. Use `analyze_geometry` and its `for_tile()` method to inspect and bind a production plan. Models serialized with the removed `StreamingMerge` class need migration to native addition or multiplication before loading with this version.
+
 ## Choose the input extent
 
 Start with [`lightstream.analyze_geometry`](../modules/preparation.md#find-a-tile-before-preparing-the-engine) for minimum height, width and alignment. The [CNN walkthrough](../concepts/cnn_walkthrough.md#trim-the-interior) works out the borders by hand. Use [`tile_rule`](../developer_guide/extensions.md) to describe an extension's spatial requirements.
-
-## Experimental inspection helpers
-
-These historical analytical entry points use a different trace representation. Use the public [preparation factory](../modules/preparation.md) for a live engine. Keep a legacy inspection result separate from an installable analytical plan.
-
-::: lightstream.core.analytical_geometry.backward.graph_cache
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
-
-::: lightstream.core.analytical_geometry.backward.minimum_square_tile
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
-
-::: lightstream.core.analytical_geometry.backward.sequential_cache
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
-
-::: lightstream.core.analytical_geometry.graph.trace_geometry
-    options:
-        heading_level: 3
-        show_root_heading: true
-        show_root_full_path: false
-        show_source: false
-        show_signature_annotations: true
-        members: []
 
 Use a private registry when a model contains an unknown function or a module with a new spatial rule. The [external operator tutorial](../developer_guide/extensions.md) traces a composite, installs a leaf and reuses a saved size formula. The following metadata example registers a function in a local copy. It creates no model or image.
 
@@ -137,7 +99,7 @@ The tracer preserves call order and public paths. A binding can occur repeatedly
 
 The grid's height and width count positions. Its stride uses original input pixels. Its origin is twice the center coordinate, so an origin of one denotes a half-pixel shift. The four discarded margins are ordered top, left, bottom, right on that grid. An operator's forward rule returns a grid, immutable metadata and an input alignment pair. Its backward rule expresses the dependency in each input's units. These calculations are independent of tensor values. See [the worked intervals](../concepts/cnn_walkthrough.md#trim-the-interior).
 
-::: lightstream.core.analytical_geometry.rules.Spatial
+::: lightstream.core.analytical_geometry.spatial.Spatial
     options:
         heading_level: 3
         show_root_heading: true

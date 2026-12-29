@@ -6,7 +6,6 @@ from lightstream.core.layers import (
     StreamingChannelLayerNorm,
     StreamingConv2d,
     StreamingLayerScale,
-    StreamingMerge,
     StreamingUpsample2d,
 )
 
@@ -17,7 +16,6 @@ SUPPORTED_LAYER_CLASSES = {
     "StreamingChannelLayerNorm": StreamingChannelLayerNorm,
     "StreamingConv2d": StreamingConv2d,
     "StreamingLayerScale": StreamingLayerScale,
-    "StreamingMerge": StreamingMerge,
     "StreamingUpsample2d": StreamingUpsample2d,
 }
 
@@ -27,7 +25,6 @@ CONCRETE_LAYER_MODULES = {
     "StreamingChannelLayerNorm": "lightstream.core.layers.layer_norm",
     "StreamingConv2d": "lightstream.core.layers.conv",
     "StreamingLayerScale": "lightstream.core.layers.layer_scale",
-    "StreamingMerge": "lightstream.core.layers.merge",
     "StreamingUpsample2d": "lightstream.core.layers.upsample",
 }
 

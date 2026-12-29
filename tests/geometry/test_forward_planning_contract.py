@@ -215,7 +215,7 @@ def test_provider_grid_rejects_non_data_and_invalid_fields(changes, error):
 
 
 def test_provider_grid_rejects_spatial_subclass():
-    from lightstream.core.analytical_geometry.rules import Spatial
+    from lightstream.core.analytical_geometry.spatial import Spatial
 
     class ExtendedSpatial(Spatial):
         pass
@@ -262,7 +262,7 @@ class LegacySpatialCopy(GeometryOperator):
     version = 1
 
     def forward(self, context):
-        from lightstream.core.analytical_geometry.rules import Spatial
+        from lightstream.core.analytical_geometry.spatial import Spatial
 
         source = context.operands[0].grid
         changes = context.configuration or {}

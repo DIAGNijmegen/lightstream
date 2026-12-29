@@ -15,7 +15,7 @@ from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.requirements import derive_requirements
 from lightstream.core.defaults import default_registry, production_registry
 from lightstream.core.layers import (
-    ChannelLayerNorm, LayerScale, NeighborhoodAttention2D, StreamingMerge,
+    ChannelLayerNorm, LayerScale, NeighborhoodAttention2D,
 )
 
 
@@ -56,15 +56,14 @@ def test_binary_aliases_distinguish_branches_from_repeated_or_constant_inputs():
         operator.add, torch.add, operator.iadd, operator.mul, torch.mul,
     )]
     registrations.append(registry.resolve_method("mul"))
-    registrations.append(registry.resolve_module(StreamingMerge))
     for registration in registrations:
-        config = SimpleNamespace(mode="add") if registration.target is StreamingMerge else None
+        config = None
         provider = registration.geometry
         left, right = Operand("left"), Operand("right")
         branch = ForwardCall("join", "example", (left,), (("other", right),),
                              ("left", "right"), config, registration)
         assert provider.tile_rule(branch) == TileRule.merge()
-        additive = registration.target in (operator.add, operator.iadd, torch.add, StreamingMerge)
+        additive = registration.target in (operator.add, operator.iadd, torch.add)
         constant = 0 if additive else 2
         for other in (left, constant):
             single = ForwardCall("join", "example", (left, other), (),

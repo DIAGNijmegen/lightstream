@@ -10,7 +10,7 @@ from typing import Any
 
 from lightstream.core.geometry import Lost
 
-from .rules import Spatial
+from .spatial import Spatial
 
 
 def _require_data(value):

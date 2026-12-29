@@ -12,7 +12,7 @@ from lightstream.core.analytical_geometry.operators.pointwise import (
 from lightstream.core.analytical_geometry.operators.structural import (
     MergeGeometry, PermuteGeometry, reshape_constant,
 )
-from lightstream.core.analytical_geometry.rules import Spatial
+from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
 
 

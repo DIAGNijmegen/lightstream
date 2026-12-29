@@ -6,7 +6,7 @@ from torch import nn
 from lightstream import analyze_geometry
 from lightstream.core.analytical_geometry import cache
 from lightstream.core.analytical_geometry.binding import bind_calls
-from lightstream.core.analytical_geometry.graph import InvalidTileError
+from lightstream.core.analytical_geometry.errors import InvalidTileError
 from lightstream.core.analytical_geometry.operators.spatial.convolution import ConvolutionGeometry
 from lightstream.core.analytical_geometry.tracer import trace_calls
 from lightstream.core.defaults import production_registry
