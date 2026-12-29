@@ -2,8 +2,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lightstream.core.layers.streamingneighborhoodattention import NeighborhoodAttention2D
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.layers.neighborhood_attention import NeighborhoodAttention2D
+from lightstream.core.engine.streaming_engine import StreamingEngine
 
 
 @pytest.mark.cuda
@@ -127,7 +127,7 @@ def test_streaming_attention_residual_shifted_tiles_match_complete_input_gradien
     module = _AttentionResidual(channels)
     full_module = _AttentionResidual(channels)
     full_module.load_state_dict(module.state_dict())
-    streaming = StreamingCNN(module, tile_shape=(1, channels, 11, 13), copy_to_gpu=True, statistics_on_cpu=False)
+    streaming = StreamingEngine(module, tile_shape=(1, channels, 11, 13), copy_to_gpu=True, statistics_on_cpu=False)
 
     # Origins are y=(0, 5), x=(0, 6). Only the x origin shifts from its 7-pixel
     # step. Both columns can evaluate query x=9, owned by the first.
@@ -197,7 +197,7 @@ def test_attention_residual_replay_matches_fp64_window_adjoint():
         module = _AttentionResidual(3).double()
         scale = module.attention.attention.scale
         expected, input_gradient, terms = _residual_adjoint(image, original_upstream, scale)
-        streaming = StreamingCNN(
+        streaming = StreamingEngine(
             module, tile_shape=(1, 3, *tile), copy_to_gpu=True, statistics_on_cpu=False,
         )
         source = image.clone().requires_grad_()

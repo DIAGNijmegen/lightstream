@@ -5,7 +5,7 @@ import torch.nn as nn
 import pytest
 import torch
 
-from lightstream.core.scnn.utils import Box, Sides
+from lightstream.core.geometry import Box, Sides
 from lightstream.core.outputs import _flatten_output_structure
 from lightstream.core.layers import StreamingConv2d
 

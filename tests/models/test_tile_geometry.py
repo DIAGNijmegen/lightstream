@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 
 from lightstream import prepare_streaming
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from lightstream.models.testnet.segment import testnet_segment as build_testnet_segment
 
 
@@ -17,8 +17,8 @@ def require_cuda():
         pytest.fail("CUDA is required for tile alignment")
 
 
-def _assert_non_edge_starts_match_alignment(scnn: StreamingCNN) -> None:
-    align_h, align_w = scnn._compute_internal_alignment()
+def _assert_non_edge_starts_match_alignment(scnn: StreamingEngine) -> None:
+    align_h, align_w = scnn.required_input_alignment
     assert align_h > 1
     assert align_w > 1
     for input_y, input_x, sides in scnn._forward_state.tiles:
@@ -67,14 +67,10 @@ def test_internal_alignment_includes_pools_and_streaming_convs_for_testnet_segme
         std=[1, 1, 1],
     )
 
-    alignment = scnn._compute_internal_alignment()
+    alignment = scnn.required_input_alignment
     assert alignment == (8, 8)
 
-    valid_output_heights, valid_output_widths = scnn._compute_valid_output_sizes()
-    valid_input_height, valid_input_width = scnn._compute_valid_input_step(
-        valid_output_heights,
-        valid_output_widths,
-    )
+    valid_input_height, valid_input_width = scnn.inspect_image((1, 3, 224, 224)).step
     assert valid_input_height % alignment[0] == 0
     assert valid_input_width % alignment[1] == 0
 
@@ -98,15 +94,11 @@ def test_internal_alignment_keeps_resnet_encoder_upsampling_decoder_tile_phase()
         std=[1, 1, 1],
     )
 
-    alignment = scnn._compute_internal_alignment()
+    alignment = scnn.required_input_alignment
     assert alignment[0] >= 8
     assert alignment[1] >= 8
 
-    valid_output_heights, valid_output_widths = scnn._compute_valid_output_sizes()
-    valid_input_height, valid_input_width = scnn._compute_valid_input_step(
-        valid_output_heights,
-        valid_output_widths,
-    )
+    valid_input_height, valid_input_width = scnn.inspect_image((1, 3, 224, 224)).step
     assert valid_input_height % alignment[0] == 0
     assert valid_input_width % alignment[1] == 0
 

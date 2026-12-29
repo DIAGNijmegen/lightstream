@@ -96,7 +96,7 @@ def test_strided_convolution_replay_and_restoration():
     assert model[1].grad_lost == Lost(2, 2, 1, 1)
     assert model[0].grad_lost == Lost(1, 1, 0, 0)
     assert engine.required_input_alignment == (2, 2)
-    assert engine._compute_valid_input_step([3], [3]) == (6, 6)
+    assert engine.inspect_image((1, 3, 31, 37)).step == (6, 6)
     assert engine._compute_full_output_sizes(SimpleNamespace(shape=(1, 3, 31, 37))) == ([16], [19])
     engine.disable()
     assert model[0] is first and model[1] is second
@@ -198,14 +198,13 @@ def test_failure_after_install_removes_engine_hooks_and_restores_aliases(monkeyp
 def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
     """Cover both channel count and rectangular placement without a real forward."""
     from lightstream.core.analytical_geometry import cache as cache_api
-    from lightstream.core.scnn.scnn import StreamingCNN
 
     def reject(*args, **kwargs):
         pytest.fail("unexpected tensor forward or cold generation")
 
     monkeypatch.setattr(nn.Identity, "forward", reject)
     model = nn.Sequential(nn.Identity()).eval()
-    engine = StreamingCNN(model, tile_shape=shape, normalize_on_gpu=False)
+    engine = StreamingEngine(model, tile_shape=shape, normalize_on_gpu=False)
     assert engine._analytical_cache_generated and engine.tile_shape == shape
     image_shape = (1, shape[1], 29, 35)
     assert engine._compute_full_output_sizes(SimpleNamespace(shape=image_shape)) == ([29], [35])
@@ -218,10 +217,10 @@ def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
     assert warm.get_tile_cache() == plan
     assert warm.restore_analytical() is model
     with pytest.raises(ValueError):
-        StreamingCNN(model, tile_shape=(*shape[:2], shape[2] + 1, shape[3]),
+        StreamingEngine(model, tile_shape=(*shape[:2], shape[2] + 1, shape[3]),
                      state_dict=plan, cache_only=True)
     with pytest.raises(ValueError):
-        StreamingCNN(model, tile_shape=(shape[0], shape[1] + 1, *shape[2:]),
+        StreamingEngine(model, tile_shape=(shape[0], shape[1] + 1, *shape[2:]),
                      state_dict=plan, cache_only=True)
 
 

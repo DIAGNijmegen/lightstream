@@ -25,12 +25,13 @@ from lightstream.core.defaults import production_registry
 from lightstream.core.layers import (
     ChannelLayerNorm,
 )
-from lightstream.core.layers.streamingneighborhoodattention import (
+from lightstream.core.layers.neighborhood_attention import (
     NeighborhoodAttention2D,
     StreamingNeighborhoodAttention2D,
 )
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.scnn.utils import Box, Lost
+from lightstream.core.engine.planning import compute_valid_output_sizes
+from lightstream.core.engine.streaming_engine import StreamingEngine
+from lightstream.core.geometry import Box, Lost
 from lightstream.models.nat import (
     ConvDownsampler,
     NCHWNAT,
@@ -169,10 +170,8 @@ def _assert_close_with_diagnostics(
         starts = [(int(y), int(x)) for y, x, _ in streaming._forward_state.tiles]
         context.append(f"input_tile_starts={starts}")
 
-        valid_heights, valid_widths = streaming._compute_valid_output_sizes()
-        step_y, step_x = streaming._compute_valid_input_step(
-            valid_heights, valid_widths
-        )
+        valid_heights, valid_widths = compute_valid_output_sizes(streaming.geometry)
+        step_y, step_x = streaming.analytical_plan.geometry.safe_step
         rows = sorted({y for y, _ in starts})
         columns = sorted({x for _, x in starts})
 
@@ -265,19 +264,14 @@ def test_close_diagnostics_identify_parameter_cycle_and_error_scales():
 def test_close_diagnostics_keep_image_gradients_in_input_coordinates():
     class FakeStreaming:
         tile_shape = (1, 3, 10, 10)
-        geometry = SimpleNamespace(output_stride_per_output=[torch.tensor([1, 4, 4])])
+        geometry = SimpleNamespace(output_stride_per_output=[torch.tensor([1, 4, 4])],
+                                   tile_output_shapes=[(1, 1, 2, 2)],
+                                   tile_output_lost_all=[Lost(0, 0, 0, 0)])
+        analytical_plan = SimpleNamespace(geometry=SimpleNamespace(safe_step=(6, 6)))
         _forward_state = SimpleNamespace(
             tiles=[(y, x, None) for y in (0, 6, 8) for x in (0, 6, 8)]
         )
 
-        @staticmethod
-        def _compute_valid_output_sizes():
-            return [2], [2]
-
-        @staticmethod
-        def _compute_valid_input_step(valid_heights, valid_widths):
-            assert (valid_heights, valid_widths) == ([2], [2])
-            return 6, 6
 
     actual = torch.zeros(1, 1, 19, 19)
     expected = actual.clone()
@@ -891,7 +885,7 @@ def _trace_attention_tile_divergence(
         for (name, _), dense_gradient in zip(full_parameters.items(), dense_gradients[1:]):
             compare(f"parameter.{name}.sum", accumulated[name], dense_gradient, "all")
         if streaming_tile_shape is not None:
-            streaming = StreamingCNN(
+            streaming = StreamingEngine(
                 copy.deepcopy(model), tile_shape=streaming_tile_shape,
                 registry=registry, copy_to_gpu=True, statistics_on_cpu=False,
             )
@@ -1197,7 +1191,7 @@ def test_dilated_fixture_residue_envelope_and_shifted_final_crop(monkeypatch):
         assert provider.backward(call, result, queries).dependencies[0].lost == expected
 
     layer = NeighborhoodAttention2D(attention=_LocalNHWCBackend(kernel_size=3, dilation=2))
-    engine = StreamingCNN(layer, tile_shape=(1, 4, 9, 11), copy_to_gpu=False, registry=_parity_registry())
+    engine = StreamingEngine(layer, tile_shape=(1, 4, 9, 11), copy_to_gpu=False, registry=_parity_registry())
     assert isinstance(engine.stream_module, StreamingNeighborhoodAttention2D)
     assert engine.analytical_plan.geometry.minimum_tile_size == (6, 6)
     plan, heights, widths = engine._plan_image(SimpleNamespace(shape=(1, 4, 18, 21)))
@@ -1247,7 +1241,7 @@ def test_streaming_metadata_conversion_cache_and_restoration():
     image = torch.randn(2, 4, 11, 13, requires_grad=True)
     streaming_image = image.detach().clone().requires_grad_(True)
     reference = reference_module(image)
-    streaming = StreamingCNN(module, tile_shape=(2, 4, 7, 8), copy_to_gpu=True, statistics_on_cpu=False)
+    streaming = StreamingEngine(module, tile_shape=(2, 4, 7, 8), copy_to_gpu=True, statistics_on_cpu=False)
 
     assert isinstance(streaming.stream_module, StreamingNeighborhoodAttention2D)
     assert streaming.stream_module.stride == (1, 1)
@@ -1357,7 +1351,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
     # both halos.  Non-divisible image/query sizes exercise shifted final tiles.
     tile_hw = (query_shape[0] + 2 * radius, query_shape[1] + 2 * radius)
     assert image_shape[0] % query_shape[0] and image_shape[1] % query_shape[1]
-    streaming = StreamingCNN(
+    streaming = StreamingEngine(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
         registry=_parity_registry() if dilation == 2 else None,
@@ -1382,7 +1376,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
         manual_output, full_output, query_shape, radius, "manual output"
     )
     _assert_spatial_regions_match(
-        streaming_output, full_output, query_shape, radius, "StreamingCNN output"
+        streaming_output, full_output, query_shape, radius, "StreamingEngine output"
     )
 
     full_output.backward(upstream)
@@ -1391,7 +1385,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
     for execution, module in (
         ("full-frame", full_module),
         ("manual-tiled", manual_module),
-        ("StreamingCNN", streaming.stream_module),
+        ("StreamingEngine", streaming.stream_module),
     ):
         attention_parameters = dict(module.attention.named_parameters())
         assert _REL_POS_BIAS_PARAMETER in attention_parameters
@@ -1406,7 +1400,7 @@ def test_real_natten_full_manual_and_streaming_match_everywhere(
         full_input.grad,
         query_shape,
         radius,
-        "StreamingCNN input gradient",
+        "StreamingEngine input gradient",
     )
     _assert_named_parameter_state_matches(manual_module, full_module, attribute="grad")
     _assert_named_parameter_state_matches(
@@ -1480,7 +1474,7 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
     assert all(tile_hw[axis] - 2 * accumulated_radius > 0 for axis in range(2))
     assert all(image_shape[axis] % query_shape[axis] for axis in range(2))
 
-    streaming = StreamingCNN(
+    streaming = StreamingEngine(
         streaming_source,
         tile_shape=(batch, channels, *tile_hw),
         registry=_parity_registry() if second[1] == 2 else None,
@@ -1527,7 +1521,7 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
             full_output,
             query_shape,
             accumulated_radius,
-            f"cycle {cycle} StreamingCNN output",
+            f"cycle {cycle} StreamingEngine output",
         )
 
         full_output.backward(upstream)
@@ -1537,14 +1531,14 @@ def test_two_real_natten_layers_match_and_reset_unique_queries(
             full_input.grad,
             query_shape,
             accumulated_radius,
-            f"cycle {cycle} StreamingCNN input gradient",
+            f"cycle {cycle} StreamingEngine input gradient",
         )
         _assert_named_parameter_state_matches(
             streaming.stream_module, full_module, attribute="grad"
         )
 
         # backward() must reset both independent de-duplication trackers.  The
-        # next cycle then exercises the same StreamingCNN object from scratch.
+        # next cycle then exercises the same StreamingEngine object from scratch.
         for layer in streamed_layers:
             assert layer.input_loc is None
             assert (layer.seen_indices.y, layer.seen_indices.height) == (0, 0)
@@ -1614,7 +1608,7 @@ def test_shifted_final_tiles_sparse_query_gradients_match_full_frame(
         )
     )
     full_module = copy.deepcopy(base)
-    streaming = StreamingCNN(
+    streaming = StreamingEngine(
         copy.deepcopy(base),
         tile_shape=(batch, channels, *tile_shape),
         copy_to_gpu=True, statistics_on_cpu=False,
@@ -1687,7 +1681,7 @@ def test_channel_layer_norm_affine_gradients_keep_attention_halo_contributions()
         ),
     )
     full_module = copy.deepcopy(base)
-    streaming = StreamingCNN(
+    streaming = StreamingEngine(
         copy.deepcopy(base),
         tile_shape=(batch, channels, *tile_shape),
         copy_to_gpu=False, statistics_on_cpu=False,
@@ -1753,7 +1747,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     full_prefix = copy.deepcopy(prefix)
     tile_shape = (1, 3, 257, 261)
     image_shape = (339, 351)
-    streaming = StreamingCNN(prefix, tile_shape=tile_shape, copy_to_gpu=True, statistics_on_cpu=False)
+    streaming = StreamingEngine(prefix, tile_shape=tile_shape, copy_to_gpu=True, statistics_on_cpu=False)
 
     value = torch.randn(1, 3, *image_shape)
     expected = full_prefix(value)
@@ -1761,8 +1755,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     starts = [(y, x) for y, x, _ in streaming._forward_state.tiles]
     rows = sorted({y for y, _ in starts})
     columns = sorted({x for _, x in starts})
-    valid_heights, valid_widths = streaming._compute_valid_output_sizes()
-    step_y, step_x = streaming._compute_valid_input_step(valid_heights, valid_widths)
+    step_y, step_x = streaming.inspect_image(tuple(value.shape)).step
 
     assert len(rows) >= 2 and len(columns) >= 2
     assert rows[-1] != (len(rows) - 1) * step_y
@@ -1789,7 +1782,7 @@ def test_channel_norm_attention_halo_fp64_gradients(tile, height, width):
     full = nn.Sequential(ChannelLayerNorm(4), NeighborhoodAttention2D(
         attention=_LocalNHWCBackend(channels=4, kernel_size=3))).double().cuda().eval()
     streamed_model = copy.deepcopy(full)
-    engine = StreamingCNN(streamed_model, tile_shape=(1, 4, tile, tile), saliency=True,
+    engine = StreamingEngine(streamed_model, tile_shape=(1, 4, tile, tile), saliency=True,
                           copy_to_gpu=False, normalize_on_gpu=False, statistics_on_cpu=False)
     image = torch.randn(1, 4, height, width, device="cuda", dtype=torch.float64, requires_grad=True)
     tiled = image.detach().clone().requires_grad_()

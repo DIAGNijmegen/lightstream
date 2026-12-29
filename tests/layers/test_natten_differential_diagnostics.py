@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lightstream.core.layers import NeighborhoodAttention2D
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine
 from tests.layers.test_streamingneighborhoodattention import (
     _ExplicitFP64Attention,
     _make_natten,
@@ -164,7 +164,7 @@ def test_two_layer_same_tile_backward_contributions(natten_backend, kernel_size,
     for axis, query_extent in enumerate(query_shape):
         while image_shape[axis] % query_extent == 0:
             image_shape[axis] += 1
-    engine = StreamingCNN(
+    engine = StreamingEngine(
         copy.deepcopy(base), tile_shape=(1, 8, *tile_hw),
         copy_to_gpu=True, statistics_on_cpu=False,
     )

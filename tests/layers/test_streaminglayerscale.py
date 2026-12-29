@@ -97,7 +97,7 @@ class SmallLayerScaleNet(torch.nn.Module):
 
 @pytest.mark.cuda
 def test_scnn_layer_scale_forward_backward_parity():
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     torch.manual_seed(404)
     model = SmallLayerScaleNet().eval()
@@ -111,7 +111,7 @@ def test_scnn_layer_scale_forward_backward_parity():
     ref_output = reference(ref_image)
     torch.autograd.backward(ref_output, upstream_grad)
 
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         model,
         tile_shape=(1, 3, 8, 8),
         verbose=False,
@@ -157,7 +157,7 @@ class SmallLayerScaleReducerNet(torch.nn.Module):
 
 @pytest.mark.cuda
 def test_scnn_layer_scale_reducer_head_forward_backward_scale_gradient_parity():
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     torch.manual_seed(405)
     model = SmallLayerScaleReducerNet().eval()
@@ -171,7 +171,7 @@ def test_scnn_layer_scale_reducer_head_forward_backward_scale_gradient_parity():
     upstream_grad = torch.randn_like(ref_output)
     torch.autograd.backward(ref_output, upstream_grad)
 
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         model,
         tile_shape=(1, 3, 8, 8),
         verbose=False,
@@ -210,7 +210,7 @@ class SpatiallyDependentLayerScaleNet(torch.nn.Module):
 @pytest.mark.cuda
 def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles():
     """A pre-spatial scale must retain dependency gradients from tile halos."""
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     torch.manual_seed(406)
     model = SpatiallyDependentLayerScaleNet().eval()
@@ -219,7 +219,7 @@ def test_scnn_layer_scale_accumulates_spatial_dependencies_across_shifted_tiles(
 
     image_shape = (13, 14)
     tile_shape = (8, 9)
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         model,
         tile_shape=(1, 3, *tile_shape),
         verbose=False,

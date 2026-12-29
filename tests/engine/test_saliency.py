@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from lightstream import prepare_streaming
-from lightstream.core.scnn.utils import Box, Lost, Sides
+from lightstream.core.geometry import Box, Lost, Sides
 from lightstream.core.engine.saliency import backward_saliency_hook
 import copy
 import torch.nn as nn
@@ -80,7 +80,7 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles(gpu):
     image = torch.randn(1, 3, image_height, image_width, **gpu)
 
     streamed_output = scnn(image)
-    safe_height, safe_width = scnn._compute_internal_safe_input_step()
+    safe_height, safe_width = scnn.inspect_image(tuple(image.shape)).step
     assert image_height % safe_height
     assert image_width % safe_width
 

@@ -2,7 +2,7 @@ import torch.nn as nn
 from lightstream.core.reducers import MeanReducer
 from tests.engine.helpers import AllReducerHeadsNet, _make_streaming
 
-from lightstream.core.scnn.scnn import _resize_nearest_bool_mask
+from lightstream.core.engine.assembly import _resize_nearest_bool_mask
 import pytest
 import torch
 

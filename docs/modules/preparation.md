@@ -126,7 +126,7 @@ For a quick source check, use a small irregular rectangle and compare to an inde
 
 ## Public API
 
-The direct PyTorch engine also remains available through the historical `StreamingCNN` alias. Use the factory here when starting from a native model. A user-supplied registry controls exactly this preparation, including validation on a hit.
+The direct PyTorch engine is available as `lightstream.core.engine.StreamingEngine`. Use the factory here when starting from a native model. A user-supplied registry controls exactly this preparation, including validation on a hit.
 
 ::: lightstream.core.analytical_geometry.analysis.analyze_geometry
 

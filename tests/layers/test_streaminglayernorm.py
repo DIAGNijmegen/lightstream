@@ -41,9 +41,9 @@ def test_channel_layer_norm_still_normalizes_during_symbolic_installation():
     image = torch.randn(2, 3, 5, 7, dtype=torch.float64)
     expected = norm(image)
     assert not torch.allclose(expected, image)
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
-    engine = StreamingCNN(torch.nn.Sequential(norm), (2, 3, 5, 7), normalize_on_gpu=False)
+    engine = StreamingEngine(torch.nn.Sequential(norm), (2, 3, 5, 7), normalize_on_gpu=False)
     torch.testing.assert_close(engine(image), expected, rtol=1e-10, atol=1e-11)
     engine.release_slide_state()
     engine.disable()
@@ -52,7 +52,7 @@ def test_channel_layer_norm_still_normalizes_during_symbolic_installation():
 
 @pytest.mark.cpu_safe
 def test_layer_norm_binding_never_toggles_normalization_payloads():
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     class NoCalls(torch.nn.Module):
         def forward(self, image):
@@ -62,7 +62,7 @@ def test_layer_norm_binding_never_toggles_normalization_payloads():
     model.norm = ChannelLayerNorm(3)
     native = model.norm
     child = native.norm
-    engine = StreamingCNN(model, (1, 3, 8, 8))
+    engine = StreamingEngine(model, (1, 3, 8, 8))
     assert isinstance(model.norm, StreamingChannelLayerNorm)
     assert native.norm is child
     engine.disable()
@@ -121,7 +121,7 @@ def test_registered_channel_norm_owns_children_and_preserves_siblings():
 @pytest.mark.cpu_safe
 def test_analytical_setup_preserves_batch_norm_and_channel_layer_norm():
 
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     model = torch.nn.Sequential(
         torch.nn.Conv2d(3, 3, kernel_size=3, padding=1, bias=False),
@@ -134,7 +134,7 @@ def test_analytical_setup_preserves_batch_norm_and_channel_layer_norm():
         model[2].norm.weight.copy_(torch.tensor([1.5, 2.5, 3.5]))
         model[2].norm.bias.copy_(torch.tensor([-1.0, 0.0, 1.0]))
 
-    engine = StreamingCNN(model, (1, 3, 16, 16))
+    engine = StreamingEngine(model, (1, 3, 16, 16))
     engine.disable()
 
     torch.testing.assert_close(model[1].weight, torch.tensor([2.0, 3.0, 4.0]))
@@ -147,8 +147,8 @@ def test_analytical_setup_preserves_batch_norm_and_channel_layer_norm():
 @pytest.mark.cpu_safe
 def test_streaming_plan_keeps_channel_layer_norm():
 
-    from lightstream.core.scnn.scnn import StreamingCNN
-    from lightstream.core.scnn.utils import Lost
+    from lightstream.core.engine.streaming_engine import StreamingEngine
+    from lightstream.core.geometry import Lost
 
     model = torch.nn.Sequential(
         torch.nn.Conv2d(3, 3, kernel_size=3, padding=1, bias=False),
@@ -156,7 +156,7 @@ def test_streaming_plan_keeps_channel_layer_norm():
         torch.nn.Conv2d(3, 3, kernel_size=1, bias=False),
     ).eval()
 
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         model,
         tile_shape=(1, 3, 6, 6),
         verbose=False,
@@ -276,7 +276,7 @@ def test_streaming_channel_layer_norm_conversion_rejects_replaced_norm():
 
 @pytest.mark.cpu_safe
 def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
     from lightstream.core.geometry import Lost
 
     norm = ChannelLayerNorm(3)
@@ -285,7 +285,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
         torch.nn.Sequential(norm),
         torch.nn.Conv2d(3, 3, 3, padding=1),
     )
-    engine = StreamingCNN(model.eval(), (1, 3, 32, 32))
+    engine = StreamingEngine(model.eval(), (1, 3, 32, 32))
     installed = model[1][0]
     assert isinstance(installed, StreamingChannelLayerNorm)
     record = next(record for record in engine.analytical_plan.geometry.calls
@@ -296,11 +296,11 @@ def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
 
 @pytest.mark.cpu_safe
 def test_scnn_restores_channel_layer_norm_and_preserves_geometry():
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     norm = ChannelLayerNorm(3)
     model = torch.nn.Sequential(torch.nn.Conv2d(3, 3, 1, stride=4), norm).eval()
-    engine = StreamingCNN(model, (1, 3, 24, 24))
+    engine = StreamingEngine(model, (1, 3, 24, 24))
     planned = engine.get_tile_cache()
     installed = model[1]
     assert isinstance(installed, StreamingChannelLayerNorm)
@@ -352,7 +352,7 @@ def test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_bac
 @pytest.mark.cuda
 def test_streaming_channel_layer_norm_affine_grads_include_all_upstream_contributions():
     from lightstream.core.layers import StreamingChannelLayerNorm
-    from lightstream.core.scnn.utils import Box, Lost, Sides
+    from lightstream.core.geometry import Box, Lost, Sides
 
     torch.manual_seed(13)
     streaming = StreamingChannelLayerNorm(3, eps=1e-5, elementwise_affine=True)
@@ -441,9 +441,9 @@ class SmallChannelLayerNormNet(torch.nn.Module):
 
 
 def _make_channel_norm_scnn(model: torch.nn.Module, *, tile_size: int, saliency: bool = False):
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
-    return StreamingCNN(
+    return StreamingEngine(
         model,
         tile_shape=(1, 3, tile_size, tile_size),
         verbose=False,
@@ -654,9 +654,9 @@ def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     (native_output,) = native_features
     assert native_output.grad is not None
 
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
-    scnn = StreamingCNN(
+    scnn = StreamingEngine(
         model,
         tile_shape=(1, channels, *tile_shape),
         verbose=False,
@@ -799,7 +799,7 @@ def test_channel_norm_scale_fp64_tiled_gradients(tile, height, width, affine, bi
     """Independent full-image gradients include repeated seam contributions."""
     from copy import deepcopy
     from lightstream.core.layers import LayerScale
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     torch.manual_seed(533)
     norm = ChannelLayerNorm(4, eps=1e-4, elementwise_affine=affine)
@@ -815,7 +815,7 @@ def test_channel_norm_scale_fp64_tiled_gradients(tile, height, width, affine, bi
     original_child = model[1]
     params = dict(model.named_parameters())
     optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
-    engine = StreamingCNN(model, tile_shape=(1, 3, tile, tile), saliency=True,
+    engine = StreamingEngine(model, tile_shape=(1, 3, tile, tile), saliency=True,
                           copy_to_gpu=False, normalize_on_gpu=False, statistics_on_cpu=False)
     assert all(dict(engine.stream_module.named_parameters())[name] is p for name, p in params.items())
     assert all(any(p is item for group in optimizer.param_groups for item in group['params']) for p in params.values())
@@ -844,7 +844,7 @@ def test_channel_norm_scale_fp64_tiled_gradients(tile, height, width, affine, bi
 @pytest.mark.cuda
 def test_child_layer_norm_hooks_survive_install_replay_and_restore():
     """The retained child dispatches its hooks in forward and backward."""
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     child = ChannelLayerNorm(3).double().cuda()
     calls = []
@@ -852,7 +852,7 @@ def test_child_layer_norm_hooks_survive_install_replay_and_restore():
                child.norm.register_forward_hook(lambda module, args, output: calls.append("forward")),
                child.norm.register_full_backward_hook(lambda module, grad_input, grad_output: calls.append("backward"))]
     model = torch.nn.Sequential(child, torch.nn.Conv2d(3, 3, 3, padding=1, device="cuda", dtype=torch.float64)).eval()
-    engine = StreamingCNN(model, (1, 3, 8, 8), saliency=True, copy_to_gpu=False,
+    engine = StreamingEngine(model, (1, 3, 8, 8), saliency=True, copy_to_gpu=False,
                           normalize_on_gpu=False, statistics_on_cpu=False)
     image = torch.randn(1, 3, 13, 15, device="cuda", dtype=torch.float64, requires_grad=True)
     output = engine(image)
@@ -947,11 +947,11 @@ def test_spatial_layer_norm_is_rejected_before_installation():
 def test_trailing_channel_layer_norm_fp64_tiled_gradients(tile, height, width):
     """Native NHWC LayerNorm remains equivalent across shifted tile replay."""
     from copy import deepcopy
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine
 
     full = _TrailingChannelNormNet(3).double().cuda().eval()
     model = deepcopy(full)
-    engine = StreamingCNN(model, (1, 3, tile, tile), saliency=True, copy_to_gpu=False,
+    engine = StreamingEngine(model, (1, 3, tile, tile), saliency=True, copy_to_gpu=False,
                           normalize_on_gpu=False, statistics_on_cpu=False)
     image = torch.randn(1, 3, height, width, device="cuda", dtype=torch.float64, requires_grad=True)
     tiled = image.detach().clone().requires_grad_()
