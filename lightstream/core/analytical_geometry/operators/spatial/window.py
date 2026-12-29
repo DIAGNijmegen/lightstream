@@ -38,6 +38,9 @@ def window_geometry(source, kernel, stride, padding, dilation, channels):
         tuple(origins),
         Lost(losses[0][0], losses[1][0], losses[0][1], losses[1][1]),
         resampled=source.resampled,
+        phase=tuple(source.phase[i] + (dilation[i] * (kernel[i] - 1) - 2 * padding[i]
+                    - (int(stride[i] > 1) if dilation[i] * (kernel[i] - 1) % 2 else 0))
+                    * source.stride[i] for i in range(2)),
     )
 
 

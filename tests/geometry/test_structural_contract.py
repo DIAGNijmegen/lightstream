@@ -53,14 +53,16 @@ def test_repeated_and_scalar_bindings():
     assert [item.binding_id for item in add.backward(repeated, result, Lost(0, 0, 0, 0)).dependencies] == ["x"]
     scalar = call((), (("input", 0), ("other", Operand("x"))))
     assert add.forward(scalar).output == grid()
-    with pytest.raises(UnsupportedGeometryError, match="call_1.*broadcast"):
-        add.forward(call((Operand("x"), 2)))
+    for constant in (1, 2, 1.5, (4, 1, 1)):
+        assert add.forward(call((Operand("x"), constant))).output == grid()
+        assert add.forward(call((constant, Operand("x")))).output == grid()
     multiply = MergeGeometry("multiply")
     for constant in (3.0, (4, 1, 1), (1,)):
         assert multiply.forward(call((Operand("x"), constant))).output == grid()
     for constant in ((4, 16, 1), (2, 1, 1), (1, 1, 1, 1, 1)):
-        with pytest.raises(UnsupportedGeometryError, match="broadcast"):
-            multiply.forward(call((Operand("x"), constant)))
+        for provider in (add, multiply):
+            with pytest.raises(UnsupportedGeometryError, match="broadcast"):
+                provider.forward(call((Operand("x"), constant)))
 
 
 def test_incompatible_grid_is_actionable_and_resampled_rule_preserved():
@@ -73,6 +75,12 @@ def test_incompatible_grid_is_actionable_and_resampled_rule_preserved():
     resampled = replace(shifted, resampled=True)
     aligned = replace(context, operands=(bindings[0], SpatialOperand("y", resampled)))
     assert provider.forward(aligned).output.resampled
+    for operands in ((grid(), replace(resampled, phase=(2, 0))),
+                     (replace(resampled, phase=(2, 0)), grid())):
+        bad = replace(context, operands=tuple(SpatialOperand(name, value)
+                                             for name, value in zip(("x", "y"), operands)))
+        with pytest.raises(UnsupportedGeometryError, match="incompatible"):
+            provider.forward(bad)
     for changed in (replace(grid(), channels=5), replace(grid(), stride=(1, 2)),
                     replace(grid(), layout="NHWC"), replace(grid(), width=21)):
         with pytest.raises(UnsupportedGeometryError, match="incompatible"):
@@ -123,3 +131,26 @@ def test_permuted_grid_composes_with_channel_layer_norm_validator():
     channels_first = replace(norm_call, operands=(SpatialOperand("features", grid()),))
     with pytest.raises(UnsupportedGeometryError, match="norm_1.*channel axis"):
         norm.forward(channels_first)
+
+
+def test_decoder_skip_phase_from_even_pooling_and_odd_sizes():
+    from lightstream.core.analytical_geometry.errors import UnsupportedTileError
+    from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+    from lightstream.core.analytical_geometry.operators.spatial.window import window_geometry
+
+    provider = MergeGeometry("add")
+    for size in (10, 11):
+        source = Spatial(size, size, 4, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+        pooled = window_geometry(source, 2, 2, 0, 1, 4)
+        context = OperatorContext("resize", "up", (Operand("pooled"),), (),
+                                  (SpatialOperand("pooled", pooled),), ("nearest", 2, None))
+        resized = InterpolationGeometry().forward(context).output
+        assert resized.origin == (1, 1) and resized.phase == (0, 0)
+        for left, right in ((source, resized), (resized, source)):
+            merge = call((Operand("x"), Operand("y")),
+                         bindings=(SpatialOperand("x", left), SpatialOperand("y", right)))
+            if size == 10:
+                assert provider.forward(merge).output.phase == (0, 0)
+            else:
+                with pytest.raises(UnsupportedTileError, match="different tile extents"):
+                    provider.forward(merge)
