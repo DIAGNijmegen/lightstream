@@ -259,15 +259,7 @@ class _StreamingNeighborhoodAttentionFunction(torch.autograd.Function):
         return (input_gradient, None, None, None, None, None, *parameter_grads)
 
 
-# Explicit aliases make the layout contract discoverable and retain a short
-# spelling for model conversion code.
-NCHWNeighborhoodAttention2D = NeighborhoodAttention2D
-StreamingNeighborhoodAttention = StreamingNeighborhoodAttention2D
-
-
 __all__ = [
-    "NCHWNeighborhoodAttention2D",
     "NeighborhoodAttention2D",
-    "StreamingNeighborhoodAttention",
     "StreamingNeighborhoodAttention2D",
 ]

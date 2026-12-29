@@ -9,56 +9,45 @@ from tests.helpers.equivalence import Result, assert_equivalent
 
 
 @pytest.mark.cpu_safe
-@pytest.mark.parametrize("first", ["engine", "scnn"])
+@pytest.mark.parametrize("first", ["lightstream", "lightstream.core.engine"])
 def test_fresh_engine_import_order(first):
-    """Both lazy packages resolve the same historical class before any layer can run."""
+    """Cold imports remain lazy and resolve the engine without model execution."""
     import subprocess
     import sys
 
     script = """
 import sys
 from importlib import import_module
-
 import torch
 
-
 def reject_model_call(*args, **kwargs):
-    raise AssertionError("Engine imports must never execute a neural module")
-
+    raise AssertionError("Imports must not execute a neural module")
 
 torch.nn.Module.__call__ = reject_model_call
 torch.nn.Module._call_impl = reject_model_call
+first = sys.argv[1]
+package = import_module(first)
 implementation = "lightstream.core.engine.streaming_engine"
-first, second = sys.argv[1:]
-package = import_module("lightstream.core." + first)
 if implementation in sys.modules:
-    raise AssertionError("The package eagerly imported the streaming implementation")
-resolved = package.StreamingEngine
-other = import_module("lightstream.core." + second)
-from lightstream.core.scnn.scnn import StreamingCNN
+    raise AssertionError("Package eagerly loaded the engine")
+engine_package = import_module("lightstream.core.engine")
+resolved = engine_package.StreamingEngine
 from lightstream.core.engine.streaming_engine import StreamingEngine
-
-if not (resolved is other.StreamingEngine is StreamingCNN is StreamingEngine):
-    raise AssertionError("Supported paths loaded different engine classes")
+if resolved is not StreamingEngine:
+    raise AssertionError("Engine exports differ")
 """
-    second = "scnn" if first == "engine" else "engine"
-    subprocess.run([sys.executable, "-c", script, first, second], check=True, timeout=30)
+    subprocess.run([sys.executable, "-c", script, first], check=True, timeout=30)
 
 
 @pytest.mark.cpu_safe
-def test_engine_identity_and_historical_exports():
-    """Each supported entry point resolves to one directly composed class."""
-    from lightstream.core import engine, scnn
-    from lightstream.core.engine.assembly import _resize_nearest_bool_mask
-    from lightstream.core.scnn.scnn import StreamingCNN, _resize_nearest_bool_mask as historical_resize
+def test_engine_package_exports_implementation():
+    """The supported package resolves to the single composed engine class."""
+    from lightstream.core import engine
 
     assert StreamingEngine.__bases__ == (torch.nn.Module,)
-    assert engine.StreamingEngine is scnn.StreamingEngine is StreamingCNN is StreamingEngine
-    assert historical_resize is _resize_nearest_bool_mask
+    assert engine.StreamingEngine is StreamingEngine
     assert "StatisticsProbe" not in engine.__all__
     assert not hasattr(engine, "StatisticsProbe")
-    with pytest.raises(AttributeError):
-        getattr(scnn, "MissingEngine")
 
 
 @pytest.mark.cpu_safe

@@ -85,7 +85,7 @@ A layer can provide any subset. Avoid defining placeholders for scopes it ignore
 
 ## Built-in layers
 
-The following names come from `lightstream.core.layers`. Keep your native module until preparation chooses a replacement. `ChannelLayerNorm` reduces channels per position. [LayerScale](../modules/scnn.md#layerscale-for-discoverable-learned-scaling) broadcasts a learned multiplier. Native addition and multiplication are analyzed as spatial merges. Neighborhood attention accepts NCHW features and wraps a backend with NHWC inputs. Its compatibility names `NCHWNeighborhoodAttention2D` and `StreamingNeighborhoodAttention` refer to `NeighborhoodAttention2D` and `StreamingNeighborhoodAttention2D`, respectively.
+The following names come from `lightstream.core.layers`. Keep your native module until preparation chooses a replacement. `ChannelLayerNorm` reduces channels per position. [LayerScale](../modules/scnn.md#layerscale-for-discoverable-learned-scaling) broadcasts a learned multiplier. Native addition and multiplication are analyzed as spatial merges. Neighborhood attention accepts NCHW features and wraps a backend with NHWC inputs. Use `NeighborhoodAttention2D` and `StreamingNeighborhoodAttention2D` for these adapters.
 
 
 ::: lightstream.core.layers.conv.StreamingConv2d

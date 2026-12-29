@@ -22,12 +22,12 @@ The examples use the public packages. Generated entries use each symbol's defini
 | --- | --- |
 | `analyze_geometry` | `lightstream` and `lightstream.streaming` |
 | `prepare_streaming` | `lightstream` and `lightstream.streaming` |
-| `StreamingEngine` | `lightstream.core.engine`, `lightstream.core.engine.streaming_engine`, `lightstream.core.scnn` and `lightstream.core.scnn.scnn` |
-| `StreamingCNN` | Historical name in `lightstream.core.scnn.scnn` for `StreamingEngine` |
+| `StreamingEngine` | `lightstream.core.engine` and `lightstream.core.engine.streaming_engine` |
+| Historical imports | `lightstream.core.scnn` and `lightstream.core.layers.streaming*` have been removed. Use the supported packages above and `lightstream.core.layers`. |
 | `LightningStreamingModule` | `lightstream`, `lightstream.pl` and `lightstream.pl.module` |
 | `StreamingClassifier` | `lightstream`, `lightstream.pl` and `lightstream.pl.classification` |
 
-The package resolves these names lazily. Requesting the PyTorch factory alone does not require the Lightning adapter. Named model factories resolve through the matching family package. The [checkpoint migration notes](../modules/reducers.md#migration-and-checkpoints) cover older reducer names and state.
+The redundant attention names `NCHWNeighborhoodAttention2D` and `StreamingNeighborhoodAttention` are also removed; use `NeighborhoodAttention2D` and `StreamingNeighborhoodAttention2D`. Older pickled whole-model objects that reference removed modules may no longer load. In an environment with the old version, export a native model state dictionary, then recreate the model and load its weights before preparing it with the current API. The package resolves these names lazily. Requesting the PyTorch factory alone does not require the Lightning adapter. Named model factories resolve through the matching family package. The [checkpoint migration notes](../modules/reducers.md#migration-and-checkpoints) cover older reducer names and state.
 
 ## Where to go next
 

@@ -17,7 +17,7 @@ from lightstream.core.layers import (
     ChannelLayerNorm, LayerScale, StreamingChannelLayerNorm, StreamingConv2d,
     StreamingLayerScale, StreamingUpsample2d,
 )
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
 
 def _seen_indices_by_module(scnn: StreamingCNN):
@@ -39,7 +39,7 @@ def test_internal_alignment_combines_input_stride_with_local_pool_stride():
     """The pool samples every 64 encoder positions, each already eight pixels apart."""
     model = nn.Sequential(nn.Conv2d(3, 3, 1, stride=8), nn.AvgPool2d(64, stride=64))
     engine = StreamingCNN(model, (1, 3, 512, 512))
-    assert engine._compute_internal_alignment() == (512, 512)
+    assert engine.required_input_alignment == (512, 512)
 
 
 @pytest.mark.cpu_safe
@@ -54,7 +54,7 @@ def test_internal_alignment_uses_lcm_not_numerical_maximum():
             return self.quarter(image), self.sixth(image)
 
     engine = StreamingCNN(Parallel(), (1, 3, 24, 24))
-    assert engine._compute_internal_alignment() == (12, 12)
+    assert engine.required_input_alignment == (12, 12)
 
 
 @pytest.mark.cuda

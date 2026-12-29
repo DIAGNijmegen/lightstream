@@ -1,6 +1,6 @@
 """Common installation for the original four-pixel reducer fixtures."""
 
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
 
 def stream_head(model, *, batch):

@@ -747,7 +747,7 @@ class StreamingEngine(torch.nn.Module):
             # the output grid, while multiple heads share the forward step.
             if len(internal_grad_tensors) == 1:
                 plan, tiles = _single_head_traversal(
-                    self.geometry, self._compute_internal_alignment(),
+                    self.geometry, self.analytical_plan.geometry.required_input_alignment,
                     image, internal_grad_tensors, *self.tile_shape[-2:],
                     debug=self.debug_backward_tile_alignment,
                 )
@@ -805,22 +805,6 @@ class StreamingEngine(torch.nn.Module):
         sizes = self.analytical_plan.output_sizes(tuple(image.shape[-2:]))
         heights, widths = zip(*sizes)
         return list(heights), list(widths)
-
-    def _compute_internal_alignment(self):
-        """Return the common tile-origin period in input pixels."""
-        return self.analytical_plan.geometry.required_input_alignment
-
-    def _compute_valid_input_step(self, valid_output_heights, valid_output_widths):
-        """Use the step already aligned across all analytical payloads."""
-        return self.analytical_plan.geometry.safe_step
-
-    def _compute_internal_safe_input_step(self):
-        """Return the common replay-safe analytical step, in input pixels."""
-        return self.analytical_plan.geometry.safe_step
-
-    def _compute_valid_output_sizes(self):
-        """Return valid tile extents in each output head's pixels."""
-        return planning.compute_valid_output_sizes(self.geometry)
 
     def _register_input_saliency_hook(self):
         """Install the observer belonging to the current streaming model."""

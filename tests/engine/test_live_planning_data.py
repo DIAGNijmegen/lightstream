@@ -7,7 +7,7 @@ from lightstream.core.engine.planning import ImageInspection, ImageTilePlan, bin
 from lightstream.core.analytical_geometry.alignment import replay_alignment
 from lightstream.core.analytical_geometry.spatial import Spatial
 from lightstream.core.geometry import Lost
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 from torch import nn
 from lightstream.core.geometry import Sides, tile_grid
 
@@ -90,8 +90,8 @@ def test_strided_encoder_upsampling_decoder_sizes_and_alignment():
     engine = StreamingCNN(model, (1, 1, 12, 14))
     image = SimpleNamespace(shape=(1, 1, 25, 31))
     assert engine._compute_full_output_sizes(image) == ([26], [32])
-    assert engine._compute_internal_alignment() == (2, 2)
-    assert engine._compute_valid_input_step([10], [10]) == (8, 10)
+    assert engine.required_input_alignment == (2, 2)
+    assert engine.inspect_image((1, 1, 25, 31)).step == (8, 10)
 
 
 def test_output_sizes_use_the_actual_stride_provider():

@@ -10,7 +10,7 @@ from lightstream.core.defaults import production_registry
 from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 from lightstream.core.engine.planning import ModelTileGeometry
 from lightstream.core.engine.state import ForwardState
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 from lightstream.core.reducers import SumReducer, MeanReducer
 
 

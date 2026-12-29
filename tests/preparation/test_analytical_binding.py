@@ -96,7 +96,7 @@ def test_strided_convolution_replay_and_restoration():
     assert model[1].grad_lost == Lost(2, 2, 1, 1)
     assert model[0].grad_lost == Lost(1, 1, 0, 0)
     assert engine.required_input_alignment == (2, 2)
-    assert engine._compute_valid_input_step([3], [3]) == (6, 6)
+    assert engine.inspect_image((1, 3, 31, 37)).step == (6, 6)
     assert engine._compute_full_output_sizes(SimpleNamespace(shape=(1, 3, 31, 37))) == ([16], [19])
     engine.disable()
     assert model[0] is first and model[1] is second
@@ -198,7 +198,7 @@ def test_failure_after_install_removes_engine_hooks_and_restores_aliases(monkeyp
 def test_direct_full_shape_cold_strict_warm_and_placement(shape, monkeypatch):
     """Cover both channel count and rectangular placement without a real forward."""
     from lightstream.core.analytical_geometry import cache as cache_api
-    from lightstream.core.scnn.scnn import StreamingCNN
+    from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
     def reject(*args, **kwargs):
         pytest.fail("unexpected tensor forward or cold generation")

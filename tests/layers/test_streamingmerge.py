@@ -2,8 +2,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lightstream.core.layers.streamingneighborhoodattention import NeighborhoodAttention2D
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.layers.neighborhood_attention import NeighborhoodAttention2D
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
 
 @pytest.mark.cuda

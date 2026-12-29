@@ -3,10 +3,11 @@ import torch
 from copy import deepcopy
 
 from lightstream.core.constructor import StreamingConstructor
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.engine.planning import compute_valid_output_sizes
 from lightstream.core.layers import StreamingUpsample2d
-from lightstream.core.layers.streaminglayerscale import LayerScale, StreamingLayerScale
-from lightstream.core.scnn.utils import Box, Lost, Sides
+from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
+from lightstream.core.geometry import Box, Lost, Sides
 
 
 @pytest.mark.cuda
@@ -151,7 +152,7 @@ def _bound_resize(mode, factor):
 def test_bilinear_interpolation_plan_removes_one_output_position_per_edge():
     engine, layer = _bound_resize("bilinear", 2)
     assert layer.upsample_forward_output_lost == Lost(1, 1, 1, 1)
-    assert engine._compute_valid_output_sizes() == ([8], [8])
+    assert compute_valid_output_sizes(engine.geometry) == ([8], [8])
     assert engine.output_metadata[0]["shape"][-2:] == (10, 10)
 
 
@@ -162,7 +163,7 @@ def test_nearest_interpolation_has_no_extra_loss():
     )
     engine = StreamingCNN(model, (1, 3, 10, 14))
     assert engine.geometry.tile_output_lost_all == [Lost(0, 0, 0, 0)]
-    assert engine._compute_valid_output_sizes() == ([10], [14])
+    assert compute_valid_output_sizes(engine.geometry) == ([10], [14])
     assert model[1].upsample_forward_output_lost == Lost(0, 0, 0, 0)
 
 

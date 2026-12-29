@@ -1,8 +1,5 @@
 """Neighborhood attention backends and layout adapters."""
-from .neighborhood import (
-    NCHWNeighborhoodAttention2D, NeighborhoodAttention2D,
-    StreamingNeighborhoodAttention, StreamingNeighborhoodAttention2D,
-)
 
-__all__ = ["NCHWNeighborhoodAttention2D", "NeighborhoodAttention2D",
-           "StreamingNeighborhoodAttention", "StreamingNeighborhoodAttention2D"]
+from .neighborhood import NeighborhoodAttention2D, StreamingNeighborhoodAttention2D
+
+__all__ = ["NeighborhoodAttention2D", "StreamingNeighborhoodAttention2D"]

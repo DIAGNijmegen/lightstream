@@ -25,12 +25,13 @@ from lightstream.core.defaults import production_registry
 from lightstream.core.layers import (
     ChannelLayerNorm,
 )
-from lightstream.core.layers.streamingneighborhoodattention import (
+from lightstream.core.layers.neighborhood_attention import (
     NeighborhoodAttention2D,
     StreamingNeighborhoodAttention2D,
 )
-from lightstream.core.scnn.scnn import StreamingCNN
-from lightstream.core.scnn.utils import Box, Lost
+from lightstream.core.engine.planning import compute_valid_output_sizes
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
+from lightstream.core.geometry import Box, Lost
 from lightstream.models.nat import (
     ConvDownsampler,
     NCHWNAT,
@@ -169,10 +170,8 @@ def _assert_close_with_diagnostics(
         starts = [(int(y), int(x)) for y, x, _ in streaming._forward_state.tiles]
         context.append(f"input_tile_starts={starts}")
 
-        valid_heights, valid_widths = streaming._compute_valid_output_sizes()
-        step_y, step_x = streaming._compute_valid_input_step(
-            valid_heights, valid_widths
-        )
+        valid_heights, valid_widths = compute_valid_output_sizes(streaming.geometry)
+        step_y, step_x = streaming.analytical_plan.geometry.safe_step
         rows = sorted({y for y, _ in starts})
         columns = sorted({x for _, x in starts})
 
@@ -265,19 +264,14 @@ def test_close_diagnostics_identify_parameter_cycle_and_error_scales():
 def test_close_diagnostics_keep_image_gradients_in_input_coordinates():
     class FakeStreaming:
         tile_shape = (1, 3, 10, 10)
-        geometry = SimpleNamespace(output_stride_per_output=[torch.tensor([1, 4, 4])])
+        geometry = SimpleNamespace(output_stride_per_output=[torch.tensor([1, 4, 4])],
+                                   tile_output_shapes=[(1, 1, 2, 2)],
+                                   tile_output_lost_all=[Lost(0, 0, 0, 0)])
+        analytical_plan = SimpleNamespace(geometry=SimpleNamespace(safe_step=(6, 6)))
         _forward_state = SimpleNamespace(
             tiles=[(y, x, None) for y in (0, 6, 8) for x in (0, 6, 8)]
         )
 
-        @staticmethod
-        def _compute_valid_output_sizes():
-            return [2], [2]
-
-        @staticmethod
-        def _compute_valid_input_step(valid_heights, valid_widths):
-            assert (valid_heights, valid_widths) == ([2], [2])
-            return 6, 6
 
     actual = torch.zeros(1, 1, 19, 19)
     expected = actual.clone()
@@ -1761,8 +1755,7 @@ def test_first_nat_stage_shifted_tiles_preserve_downsampler_phase(natten_backend
     starts = [(y, x) for y, x, _ in streaming._forward_state.tiles]
     rows = sorted({y for y, _ in starts})
     columns = sorted({x for _, x in starts})
-    valid_heights, valid_widths = streaming._compute_valid_output_sizes()
-    step_y, step_x = streaming._compute_valid_input_step(valid_heights, valid_widths)
+    step_y, step_x = streaming.inspect_image(tuple(value.shape)).step
 
     assert len(rows) >= 2 and len(columns) >= 2
     assert rows[-1] != (len(rows) - 1) * step_y

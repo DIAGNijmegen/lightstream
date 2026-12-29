@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch import nn
 
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 
 
 pytestmark = pytest.mark.cuda

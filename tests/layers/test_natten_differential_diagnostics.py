@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lightstream.core.layers import NeighborhoodAttention2D
-from lightstream.core.scnn.scnn import StreamingCNN
+from lightstream.core.engine.streaming_engine import StreamingEngine as StreamingCNN
 from tests.layers.test_streamingneighborhoodattention import (
     _ExplicitFP64Attention,
     _make_natten,

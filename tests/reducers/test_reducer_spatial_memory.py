@@ -10,8 +10,8 @@ from lightstream.core.engine.assembly import OutputAssembly
 from lightstream.core.engine.state import ForwardState
 from lightstream.core.reducers import MeanReducer, SumReducer
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.core.scnn.utils import Box
-from lightstream.core.layers.streamingneighborhoodattention import StreamingNeighborhoodAttention2D
+from lightstream.core.geometry import Box
+from lightstream.core.layers.neighborhood_attention import StreamingNeighborhoodAttention2D
 
 
 @pytest.mark.cuda
