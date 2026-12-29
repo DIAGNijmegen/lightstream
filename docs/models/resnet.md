@@ -30,7 +30,7 @@ The feature extractor contains the stem through `layer4`. Pool the stitched resu
 
 The named factories below accept the matching torchvision `weights` enum. Requesting `ResNet18_Weights.DEFAULT` can download a checkpoint. Pass architecture options through `model_kwargs`. Keep checkpoint preprocessing consistent with [the data guide](../tutorials/dataloading.md).
 
-The named builders construct BatchNorm in training mode by default. Keeping a module during installation still requires its analytical rule to accept the mode. If setup reports unfrozen BatchNorm, use the explicit split and `.eval()` above before preparation. Switching modes after a failed factory call is too late. Evaluation mode keeps fixed statistics and still allows weight gradients. Reapply it to BatchNorm after any recursive `train()` call.
+The named builders create BatchNorm in training mode. Preparation switches these layers to evaluation, fixes their tracked statistics and freezes their affine parameters. A parent training request keeps them fixed and warns once per engine. With no weights, the running means start at zero and the variances at one. Use the same statistics and frozen affine parameters in the untiled comparison. Disabling restores the original mode and gradient flags.
 
 For one dense decoder or several pooled scores, see [segmentation models](../tutorials/segmentation.md). See [feature extractor options](convnext.md) for other model families.
 
