@@ -127,3 +127,11 @@ def test_resampling_phase_checks_even_windows_and_shifted_lattices():
     for operands in (("up", "shift"), ("shift", "up")):
         with pytest.raises(ValueError, match="incompatible"):
             _solve(*calls, _call("join", TileRule.merge(), *operands))
+
+
+def test_even_stride_one_windows_cancel_before_residual_merge():
+    calls = (_call("first", TileRule.window(2), "image"),
+             _call("second", TileRule.window(2, padding=1), "first"))
+    for operands in (("image", "second"), ("second", "image")):
+        result = _solve(*calls, _call("join", TileRule.merge(), *operands))
+        result.check((10, 10))

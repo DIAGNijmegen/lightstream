@@ -51,3 +51,17 @@ def test_lattice_phase_separates_even_centers_from_whole_cell_shifts():
     assert pooled.origin == (1, 1)
     assert decimated.phase == pooled.phase == (0, 0)
     assert shifted.phase == (2, 2)
+    wide = window_geometry(source, 4, 2, 0, 1, 1)
+    assert wide.phase == (2, 2)
+    padded = window_geometry(source, 2, 1, 1, 1, 1)
+    assert padded.phase == (-1, -1)
+
+
+def test_even_windows_preserve_cancelling_half_cell_shifts():
+    source = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    first = window_geometry(source, 2, 1, 0, 1, 1)
+    second = window_geometry(first, 2, 1, 1, 1, 1)
+    assert (first.height, first.width, first.origin) == (9, 9, (1, 1))
+    assert first.phase == (1, 1)
+    assert (second.height, second.width, second.origin) == (10, 10, (0, 0))
+    assert second.phase == source.phase

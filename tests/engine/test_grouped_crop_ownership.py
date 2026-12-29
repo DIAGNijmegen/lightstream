@@ -1,17 +1,30 @@
 """Grouped reducer crops cover shifted image edges exactly once."""
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
+from lightstream.core.analytical_geometry.alignment import replay_alignment
+from lightstream.core.analytical_geometry.rules import Spatial
 from lightstream.core.engine.planning import ImageTilePlan
-from lightstream.core.geometry import claim_output_region, tile_grid
+from lightstream.core.geometry import Lost, claim_output_region, tile_grid
 
 
 @pytest.mark.cuda
 def test_grouped_crop_claims_shifted_tiles_once_in_both_passes():
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for grouped reducer ownership")
     height, width = 23, 25
-    rows, columns = tile_grid(height, width, 10, 10, 4, 4)
-    plan = ImageTilePlan(height, width, 10, 10, 4, 4, rows, columns, (1, 1))
+    first = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(3, 3, 0, 0))
+    second = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(0, 0, 3, 3))
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("a", "b"),
+                               reducer_groups=((0, 1),), required_input_alignment=(1, 1))
+    common = Lost(3, 3, 3, 3)
+    alignment, step = replay_alignment(geometry, (common, common))
+    assert step == (4, 4)
+    rows, columns = tile_grid(height, width, 10, 10, *step)
+    plan = ImageTilePlan(height, width, 10, 10, *step, rows, columns, alignment)
     tiles = list(plan)
     assert (tiles[-1][0], tiles[-1][1]) == (13, 15)
     for _phase in ("forward", "backward"):
