@@ -449,7 +449,7 @@ Old whole-module pickles can refer to removed module paths. In an isolated check
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py
 ```
 
-The process checks should load the public engine and its implementation in either supported order. Verify that import is lazy, the two names resolve to one class and both replay helpers share one image record. A stale dependency on a deleted path, an unexpected eager network call or a missing output diagnostic needs investigation. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
+Expect four passes and ten CUDA deselections. Resolve the engine once via its package export first and once from its implementation first. Verify that import is lazy, the two names resolve to one class and both replay helpers share one image record. A stale dependency on a deleted path, an unexpected eager network call or a missing output diagnostic needs investigation. These cases use imports, metadata and synthetic buffers. Check [engine composition on CUDA](#engine-composition-on-cuda) for real forward and backward calls.
 
 ### Specialized layers
 
@@ -958,6 +958,14 @@ python -m mkdocs build --strict --site-dir ../lightstream-check-site
 
 Look for a new wheel and source archive in `../lightstream-check-artifacts` and a successful strict build with `../lightstream-check-site/index.html`. Check command exit codes to avoid mistaking older artifacts for a successful build. Neither command publishes anything. For an optional browser preview run `python -m mkdocs serve` and stop it with Ctrl+C.
 
+To check the installed package, use an empty temporary environment with the supported PyTorch dependencies. Install the newly built wheel using its exact path. From a directory outside the source checkout, use the same interpreter for this import control.
+
+```sh
+python -I -c "from importlib.util import find_spec; from lightstream import analyze_geometry, prepare_streaming; from lightstream.core.engine import StreamingEngine; from lightstream.core.engine.streaming_engine import StreamingEngine as InstalledEngine; assert StreamingEngine is InstalledEngine; assert find_spec('lightstream.core.scnn') is None; assert find_spec('lightstream.core.layers.streamingconv') is None; print(StreamingEngine.__module__)"
+```
+
+Expect the engine implementation path. An import failure points to a missing dependency or omitted package. A positive lookup for a retired module means a shim or an older distribution is still present. Record the wheel filename and interpreter path with the result.
+
 Open the tiling guide and follow the CNN walkthrough link. Expect a clean build and readable diagrams. Check the successive widths 30, 28 and 26, the shifted final crop and the sum of input contributions across a seam. On a CUDA allocation only, after the section 3 preflight, run the first Python block in `docs/concepts/cnn_walkthrough.md` followed by the cache block in the same interpreter. Expect FP64 parity on the full image and both gradient paths. A missing CUDA device leaves this comparison open.
 
 ### Strict site and data examples
@@ -988,7 +996,7 @@ Expect strict cache reuse and a (1, 4, 67, 83) output, a completed optimizer ste
 
 ### Follow the engine lifecycle
 
-After the strict site build in section 5, use the [execution diagram](docs/architecture/index.md) to find preparation, the delayed backward pass and reducer release. Follow the [API index](docs/api/index.md) to the supported names, including the legacy engine alias. Look for an empty page, a stale cache argument, an incorrect unit or an unresolved cross-reference. The [import controls](#engine-composition-and-public-aliases) exercise lazy resolution and alias identity.
+After the strict site build in section 5, use the [execution diagram](docs/architecture/index.md) to find preparation, the delayed backward pass and reducer release. Follow the [API index](docs/api/index.md) to the supported names, including the direct engine export and the migration notes. Look for an empty page, a stale cache argument, an incorrect unit or an unresolved cross-reference. The [import controls](#engine-composition-and-supported-imports) exercise lazy resolution and shared engine identity.
 ### Owner tutorial checks
 
 Use the strict site command above. Verify links and captions on the [quickstart](docs/getting_started/quickstart.md), [training guide](docs/tutorials/classification.md) and [segmentation example](docs/tutorials/segmentation.md). Use a separate interpreter for each Python block. In a CUDA allocation pass the section 3 preflight first. Stop if unavailable. Expect one tiled prediction of shape `(1, 1, 67, 83)`, and one replay. Verify one optimizer step in the training tutorial. The Lightning example should reach `global_step == 1`. The masked segmenter returns a dense map and a scalar head.

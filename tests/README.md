@@ -100,7 +100,7 @@ See [input gradient capture](../MANUAL_CHECKS.md#input-gradient-capture) for sal
 
 See [reducer masks and shared gradients](../MANUAL_CHECKS.md#reducer-masks-and-shared-gradients) for fully masked payloads and reducer gradient accumulation across domains.
 
-See [engine composition and public aliases](../MANUAL_CHECKS.md#engine-composition-and-public-aliases) for public compatibility paths, plan installation and restoration.
+See [engine composition and supported imports](../MANUAL_CHECKS.md#engine-composition-and-supported-imports) for lazy engine resolution, shared state and restoration.
 
 See [specialized layers](../MANUAL_CHECKS.md#specialized-layers) for operator geometry and explicit device selection for layer controls.
 
