@@ -134,3 +134,19 @@ def test_inspection_windows_follow_actual_tile_origin_not_nominal_edge_snap():
     assert (y, x) == (5, 5)
     assert view.windows(y, x, sides) == ((2, 2, 5, 5), (6, 6, 11, 11))
     assert ImageTilePlan.head_output_window(y, x, (2, 2), (3, 3), sides, (6, 6)) == (3, 3)
+
+    # Alignment can snap the final start past the last full-tile position.
+    # These two internal heads also represent a two-payload reducer group.
+    short_plan = ImageTilePlan(11, 11, 6, 6, 4, 4, 3, 3, (4, 4))
+    short_view = ImageInspection(
+        plan=short_plan, output_sizes=((11, 11), (11, 11)),
+        strides=((1, 1), (1, 1)), losses=((1, 1, 1, 1), (2, 2, 2, 2)),
+        tile_output_sizes=(
+            ((6, 6), ((6, 6), (6, 6))),
+            ((3, 3), ((3, 3), (3, 3))),
+        ),
+    )
+    first, *_, last = tuple(short_plan)
+    assert first[:2] == (0, 0) and last[:2] == (8, 8)
+    assert short_view.windows(*first) == ((0, 0, 5, 5), (0, 0, 4, 4))
+    assert short_view.windows(*last) == ((9, 9, 11, 11), (10, 10, 11, 11))

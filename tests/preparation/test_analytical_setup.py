@@ -516,3 +516,63 @@ def test_preparation_reuses_transaction_work_and_retraces_cache_hits(monkeypatch
                                  _tile_shape=(1, 3, 4, 4))
     assert counts == dict(trace=1, bind=1, fingerprint=1, requirements=1, decode=0)
     assert direct.analytical_plan.geometry == first.analytical_plan.geometry
+
+
+def test_custom_provider_metadata_rejected_cold_and_in_serialized_cache(monkeypatch):
+    """Reject live provider metadata and forged cache fields without tensor forwards."""
+    from dataclasses import replace
+
+    from lightstream.core.analytical_geometry.cache import _digest
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.core.defaults import production_registry
+
+    class Provider(PointwiseGeometry):
+        version = 1
+
+        def __init__(self, malformed):
+            super().__init__()
+            self.malformed = malformed
+
+        def cache_fingerprint(self):
+            return ("custom-metadata",)
+
+        def forward(self, context):
+            result = super().forward(context)
+            metadata = object() if self.malformed else ("valid",)
+            return replace(result, size_metadata=metadata)
+
+    def registry(malformed):
+        result = production_registry()
+        result.register_module(nn.Identity, geometry=Provider(malformed), leaf=True,
+                               module_configuration=lambda module: (), replace=True)
+        return result
+
+    installs = []
+    class Engine:
+        def __init__(self, saved):
+            self.analytical_cache = saved
+        def restore_analytical(self):
+            pass
+    def install(cls, model, tile, trace, bound, saved, **options):
+        installs.append(True)
+        return Engine(saved)
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
+
+    with pytest.raises(TypeError, match="metadata must contain only data"):
+        _prepare_analytical(SymbolicOnly(), 4, registry=registry(True))
+    assert not installs
+
+    saved = _prepare_analytical(SymbolicOnly(), 4, registry=registry(False)).analytical_cache
+    payload = list(saved["plan"])
+    records = list(payload[0])
+    record = list(records[0])
+    record[4] = record[4] + (("forged", 1),)
+    records[0] = tuple(record)
+    payload[0] = tuple(records)
+    payload = tuple(payload)
+    corrupted = dict(saved, plan=payload,
+                     digest=_digest((saved["schema"], saved["fingerprint"], payload)))
+    with pytest.raises(ValueError, match="metadata"):
+        _prepare_analytical(SymbolicOnly(), 4, registry=registry(False),
+                            supplied_cache=corrupted, cache_only=True)
+    assert installs == [True]
