@@ -44,6 +44,7 @@ class OperatorRegistration:
     leaf: bool = False
     include_subclasses: bool = False
     streaming_layer: type | None = None
+    module_configuration: Any = None
 
     @property
     def cache_identity(self) -> tuple:
@@ -79,9 +80,11 @@ class OperatorRegistry:
         return result
 
     def _insert(self, kind, targets, geometry, *, leaf=False,
-                include_subclasses=False, streaming_layer=None, replace=False):
+                include_subclasses=False, streaming_layer=None, module_configuration=None, replace=False):
         if geometry is None:
             raise ValueError("A geometry provider is required")
+        if module_configuration is not None and not callable(module_configuration):
+            raise TypeError("module_configuration must be callable")
         mapping = getattr(self, f"_{kind}s")
         targets = tuple(targets)
         if not targets:
@@ -107,7 +110,7 @@ class OperatorRegistry:
                     raise ValueError(f"Ambiguous {kind} cache identity: {_identity(target)}")
         for target in targets:
             mapping[target] = OperatorRegistration(kind, target, geometry, leaf,
-                                                   include_subclasses, streaming_layer)
+                                                   include_subclasses, streaming_layer, module_configuration)
 
     def _register(self, kind, targets, geometry, **options):
         if geometry is None:
@@ -117,17 +120,21 @@ class OperatorRegistry:
             return decorator
         self._insert(kind, targets, geometry, **options)
 
-    def register_module(self, target, geometry=None, *, leaf=False, include_subclasses=False, replace=False):
-        """Register one module type, or decorate its zero-argument provider."""
-        return self._register("module", (target,), geometry, leaf=leaf,
-                              include_subclasses=include_subclasses, replace=replace)
+    def register_module(self, target, geometry=None, *, leaf=False, include_subclasses=False, module_configuration=None, replace=False):
+        """Register one module type, or decorate its zero-argument provider.
 
-    def register_modules(self, *targets, geometry, leaf=False, include_subclasses=False, replace=False):
+        ``module_configuration`` may describe the module's geometry options
+        using deterministic, data-only values. It is called during preparation.
+        """
+        return self._register("module", (target,), geometry, leaf=leaf,
+                              include_subclasses=include_subclasses, module_configuration=module_configuration, replace=replace)
+
+    def register_modules(self, *targets, geometry, leaf=False, include_subclasses=False, module_configuration=None, replace=False):
         """Register several module types atomically with the same provider."""
         if geometry is None:
             raise ValueError("A geometry provider is required")
         return self._register("module", targets, geometry, leaf=leaf,
-                              include_subclasses=include_subclasses, replace=replace)
+                              include_subclasses=include_subclasses, module_configuration=module_configuration, replace=replace)
 
     def register_function(self, target, geometry=None, *, replace=False):
         """Register an exact function target, or decorate its provider."""
@@ -150,7 +157,7 @@ class OperatorRegistry:
         return self._register("method", targets, geometry, replace=replace)
 
     def register_streaming_layer(self, layer=None, geometry=None, *, leaf=False,
-                                 include_subclasses=False, replace=False):
+                                 include_subclasses=False, module_configuration=None, replace=False):
         """Register a specialized class using its native ``reference_type``.
 
         With ``layer`` omitted, return a decorator for the specialized class.
@@ -161,7 +168,7 @@ class OperatorRegistry:
             target = getattr(cls, "reference_type", None)
             self._insert("module", (target,), geometry, leaf=leaf,
                          include_subclasses=include_subclasses,
-                         streaming_layer=cls, replace=replace)
+                         streaming_layer=cls, module_configuration=module_configuration, replace=replace)
             return cls
         if geometry is None:
             raise ValueError("A geometry provider is required for a streaming layer")

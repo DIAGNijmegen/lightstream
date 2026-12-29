@@ -87,7 +87,8 @@ class PrivatePointwise(PointwiseGeometry):
 def _registry(revision):
     registry = production_registry()
     provider = PrivatePointwise(revision)
-    registry.register_module(nn.Identity, geometry=provider, leaf=True, replace=True)
+    registry.register_module(nn.Identity, geometry=provider, leaf=True,
+                             module_configuration=lambda module: (), replace=True)
     return registry, provider
 
 

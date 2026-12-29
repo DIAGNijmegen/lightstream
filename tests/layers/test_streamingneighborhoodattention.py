@@ -413,6 +413,62 @@ def test_natten_tf32_diagnostic_restores_previous_setting(initial):
     assert backend.enabled is initial
 
 
+@contextmanager
+def _temporarily_set_natten_gemm(backend, enabled):
+    """Select the NATTEN GEMM route and restore its previous setting on exit."""
+    previous = backend.is_gemm_na_enabled()
+    try:
+        backend.use_gemm_na(enabled)
+        if backend.is_gemm_na_enabled() != enabled:
+            raise AssertionError("NATTEN GEMM route did not match the requested setting")
+        yield
+    finally:
+        backend.use_gemm_na(previous)
+
+
+@pytest.fixture(autouse=True)
+def _natten_diagnostic_gemm_route(request):
+    """Optionally scope the NATTEN GEMM route to a real-backend parity test."""
+    route = os.environ.get("LIGHTSTREAM_NATTEN_GEMM_ROUTE")
+    if request.node.get_closest_marker("natten") is None or route is None:
+        yield
+        return
+    if route not in {"on", "off"}:
+        pytest.fail("LIGHTSTREAM_NATTEN_GEMM_ROUTE must be on or off")
+
+    backend = request.getfixturevalue("natten_backend")
+    previous = backend.is_gemm_na_enabled()
+    enabled = route == "on"
+    with _temporarily_set_natten_gemm(backend, enabled):
+        print(f"NATTEN_GEMM_DIAGNOSTIC: enabled={enabled}, previous={previous}")
+        yield
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("initial", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_natten_gemm_diagnostic_restores_previous_setting(initial, enabled):
+    class FakeBackend:
+        def __init__(self, value):
+            self.enabled = value
+
+        def is_gemm_na_enabled(self):
+            return self.enabled
+
+        def use_gemm_na(self, value):
+            self.enabled = value
+
+    backend = FakeBackend(initial)
+    with _temporarily_set_natten_gemm(backend, enabled):
+        assert backend.enabled is enabled
+    assert backend.enabled is initial
+    with pytest.raises(RuntimeError, match="diagnostic failure"):
+        with _temporarily_set_natten_gemm(backend, enabled):
+            assert backend.enabled is enabled
+            raise RuntimeError("diagnostic failure")
+    assert backend.enabled is initial
+
+
 class _LocalNHWCBackend(nn.Module):
     """Small differentiable stand-in used to test the adapter without NATTEN."""
 
@@ -1055,7 +1111,10 @@ class _ParityAttentionGeometry(NeighborhoodAttentionGeometry):
 def _parity_registry():
     registry = production_registry()
     registry.register_streaming_layer(
-        StreamingNeighborhoodAttention2D, geometry=_ParityAttentionGeometry(), leaf=True, replace=True,
+        StreamingNeighborhoodAttention2D, geometry=_ParityAttentionGeometry(), leaf=True,
+        module_configuration=lambda module: (module.kernel_size, module.dilation,
+                                             module.stride, module.padding),
+        replace=True,
     )
     return registry
 
