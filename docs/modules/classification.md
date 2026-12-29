@@ -44,7 +44,7 @@ The root package and `lightstream.pl` expose the same classifier and adapter cla
 
 ## Follow one training step
 
-1. The adapter binds the execution device and precision at the Lightning start hooks. For training, its epoch-start hook freezes normalization layers.
+1. The adapter binds the execution device and precision at the Lightning start hooks. The engine freezes BatchNorm during preparation and keeps it fixed when Lightning requests training mode.
 2. The classifier unpacks an image and a target. It streams the image and makes the stitched feature tensor a leaf for the classification head.
 3. It divides the loss by the accumulation interval and differentiates the head. `StreamingClassifier.backward_streaming` accepts this scaled loss, the image and the stitched features. It passes the feature gradient to the engine. The base adapter's method instead accepts an image, the public gradient and an optional mask.
 4. The classifier averages available gradients across distributed workers and steps and clears the optimizer at the configured batch boundary. Its template uses AdamW. The training hook returns the scaled loss tensor.

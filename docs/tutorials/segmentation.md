@@ -98,7 +98,7 @@ The TestNet decoder is available from `lightstream.models`. Its factory accepts 
 | `SSHRSpatial` | Four native-scale logits and a fused logit map | The deepest stride is 32 and local pooling spans eight deep cells. Check the full alignment and select a sufficiently large tile. |
 | `SSHR` | Five pooled scores | Each terminal mean uses FP64 accumulation and mask resizing. |
 
-Use the names `streaming_wss` and `streaming_sshr` for the terminal reducer variants. The WSS and SSHR encoders contain BatchNorm. Build an evaluation-mode native model before preparation, as in [the ResNet guide](../models/resnet.md), and check the graph's registered operations. The named wrappers build their own encoders and can encounter training-mode validation before returning. For WSS, choose `weights=None` to avoid downloading weights. For dense supervision choose the spatial variant so the decoder maps remain visible.
+Use the names `streaming_wss` and `streaming_sshr` for the terminal reducer variants. The WSS and SSHR encoders contain BatchNorm. Supply tracked running statistics as described in [the ResNet guide](../models/resnet.md). Preparation freezes those buffers and the affine parameters for both factory and native model inputs. For WSS, choose `weights=None` to avoid downloading weights. For dense supervision choose the spatial variant so the decoder maps remain visible.
 
 The SSHR wrapper forwards `reducer_accumulator_dtype`, but the model currently constructs each mean with `torch.float64`. WSS passes the requested precision to all four reducers. Both wrappers accept the strings `resnet18`, `resnet34`, `resnet50` and `resnet101` at the encoder boundary. Only the two smaller encoders match the current WSS decoder channel counts.
 
