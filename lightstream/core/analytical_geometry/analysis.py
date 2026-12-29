@@ -40,6 +40,11 @@ class GeometryAnalysis:
         return self.requirements.minimum_tile_size
 
     @property
+    def minimum_square_tile_size(self):
+        """Return the exact smallest legal square extent in input pixels."""
+        return self.requirements.minimum_square_tile_size
+
+    @property
     def required_input_alignment(self):
         """Return the common replay-origin period in input pixels."""
         return self.requirements.required_input_alignment

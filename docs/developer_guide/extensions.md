@@ -461,3 +461,13 @@ Changing the provider type also changes its identity. As a separate diagnostic, 
 ## Contribute a recipe
 
 Keep the rule near its operator family and its contract checks under `tests/geometry/` or `tests/extensions/`. Link your example from the [custom model tutorial](../tutorials/custom_models.md) and [preparation guide](../modules/preparation.md). Describe device requirements and expected results, then check relative links, code fences and headings with `python -m mkdocs build --strict`. Coordinate navigation additions in `mkdocs.yml` with the site maintainer. See the [contributor checklist](contributing.md) for the documentation preview and example checks.
+
+Providers may add independently proven constraints on the original input tile
+using `rule.with_input_constraints(minimum=(height, width), multiple=(height, width))`.
+Both are positive integers in input pixels. These constraints apply to tile
+extents, not replay origins or intermediate grids. They must be necessary and
+sufficient together with the stages for every tile; unsupported or coupled
+constraints cannot be declared this way. Composition combines lower bounds by
+maximum and multiples by least common multiple. Include the resulting rule's
+`fingerprint()` in provider or module cache identity whenever its settings
+can vary.

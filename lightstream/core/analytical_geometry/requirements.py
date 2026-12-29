@@ -38,6 +38,12 @@ class TileRequirements:
     tile_multiple: tuple[int, int]
     limits: tuple[AxisLimit, AxisLimit]
 
+    @property
+    def minimum_square_tile_size(self):
+        """Return the least square satisfying both independent axes."""
+        unit = lcm(*self.tile_multiple)
+        return _ceil(max(self.minimum_tile_size), unit) * unit
+
     def check(self, tile):
         """Check both dimensions before allocating the concrete plan."""
         if (type(tile) is not tuple or len(tile) != 2 or
@@ -78,10 +84,13 @@ class TileRequirements:
                 f"The preceding aligned {name} {preceding} falls below the required input extent {limit.minimum}."
                 if preceding else f"There is no smaller positive aligned {name}."
             )
+            detail = (f"{limit.path} at {limit.call_id} declares a minimum input extent of {limit.minimum}."
+                      if limit.count == 0 else
+                      f"{limit.path} at {limit.call_id} needs {limit.count} usable positions from "
+                      f"index {limit.first} at stride {limit.stride}.")
             lines.append(
                 f"{name}: minimum {minimum} input pixels, replay period {period}, tile multiple {unit}. "
-                f"{limit.path} at {limit.call_id} needs {limit.count} usable positions from "
-                f"index {limit.first} at stride {limit.stride}. {blocker}"
+                f"{detail} {blocker}"
             )
         if geometry is not None:
             lines.extend(_replay_lines(geometry))
@@ -246,6 +255,11 @@ def _axis(calls, image, heads, paths, groups, axis):
                 stops[operand] = (stop, owner)
     lower, reason = stops[image]
     lower = max(period, lower)
+    for call, rule in calls:
+        if rule.input_minimum[axis] > lower:
+            lower = rule.input_minimum[axis]
+            reason = AxisLimit(call.target, call.call_id, 0, 0, 1, lower)
+        unit = lcm(unit, rule.input_multiple[axis])
     return _ceil(lower, unit) * unit, period, unit, replace(reason, minimum=lower)
 
 

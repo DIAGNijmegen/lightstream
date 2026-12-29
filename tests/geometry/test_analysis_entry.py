@@ -43,6 +43,7 @@ def test_repeated_rectangles_use_one_concrete_plan_each(monkeypatch):
     analysis = analyze_geometry(_model)
     assert counts == {"tile_rule": 1, "forward": 0, "backward": 0, "output_size": 0}
     assert analysis.minimum_tile_size == (3, 5)
+    assert analysis.minimum_square_tile_size == 5
     assert analysis.required_input_alignment == analysis.tile_multiple == (1, 1)
     assert "height" in analysis.explain() and "width" in analysis.explain()
     with pytest.raises(InvalidTileError, match="width 4 requires at least 5"):

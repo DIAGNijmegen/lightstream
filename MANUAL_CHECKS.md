@@ -314,7 +314,7 @@ For the public tile-independent API and the retained square report, use FX proxi
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_analysis_entry.py tests/geometry/test_legacy_minimum.py tests/geometry/test_minimum_evidence.py -p no:cacheprovider
 ```
 
-Expect 15 passes. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
+Expect 16 passes. The grouped resampled example needs 6 by 9 pixels and a square of side 12. For the padded 3 by 5 convolution, reject width 4 before planning. Accept exactly 3 by 5 and produce a 1 by 1 step. A 2560 square must cause just one concrete plan, as must a small valid tile. Warm reuse must rebind the model and reject a swapped rectangle. The legacy report should give 12 even when the initial hint is one billion. The six tiny grid checks compare each side of the minimum with concrete provider geometry. The two independent heads must limit height and width separately. The bilinear skip needs 4 by 4 and its 10 by 12 plan should step by 8 by 10. Expect one rule declaration across all three bindings and a single forward and backward geometry call per valid request. A larger tile must add no probes.
 
 Check the analytical rule and minimum controls on data only.
 
@@ -322,7 +322,7 @@ Check the analytical rule and minimum controls on data only.
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_tile_rule_contract.py tests/geometry/test_tile_requirements.py -p no:cacheprovider
 ```
 
-Expect 24 passes. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
+Expect 34 passes. Malformed bounds must be rejected before propagation. Independent tile multiples of 10 and 6 must produce a minimum square of 30 even when both origins can advance by one. Check that the sizing rules accept cancelling half-cell shifts and reject a shifted skip. A 3 by 5 padded window needs at least 3 by 5 pixels. A stride-two point sample accepts an odd input, while a resampled branch must use its declared period. Look for an error naming the offending call if a provider has no sizing rule.
 
 For registered window, pooling, pointwise, merge, attention and resize sizing rules, inspect metadata only.
 
@@ -356,7 +356,7 @@ Expect 22 passes and zero skips in temporary directories. The analytical plan sh
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_local_controls.py tests/extensions/test_custom_sizing.py
 ```
 
-Expect 3 passes and zero skips. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
+Expect four passes and zero skips. The custom square must rebind a fresh provider and reject a changed constraint at the same provider version. For the three padded convolutions, check interior widths 30, 28, 26 and step 26 over [3, 29). The custom extension must add one row and two columns after a cache hit on two different rectangles and discard that padding at interior seams. The window checks use formulas only. No optional backend is needed.
 
 Check the external sizing contract and its cache identity independently.
 
@@ -364,7 +364,7 @@ Check the external sizing contract and its cache identity independently.
 python -m pytest -ra -v -m cpu_safe tests/extensions/test_custom_sizing.py tests/extensions/test_sizing_declaration.py -p no:cacheprovider
 ```
 
-Expect three metadata passes. The two configurations require 5 by 13 and 7 by 9. A forward-only callback must name the missing rule. The private extension selection in section 3 still needs CUDA.
+Expect four metadata passes. The original configurations require 5 by 13 and 7 by 9. The constrained provider needs an 8 by 12 rectangle and a smallest square of side 12. Its rebound size rule must reproduce an 8 by 13 output for a 7 by 11 input. A forward-only callback must name the missing rule. The private extension selection in section 3 still needs CUDA.
 
 ### Analytical setup and installation
 

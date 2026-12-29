@@ -112,6 +112,8 @@ C03 adds lifecycle and FP64 cases in `tests/engine/test_frozen_batch_norm.py` an
 
 C04 extends `tests/layers/test_normalization_contract.py` so the earlier pre-installation child-hook rejection now checks hook retention and reference restoration. Unsupported child overrides and spatial normalization retain rejection controls. The LayerNorm, LayerScale and attention tests add shifted gradients, halo contributions, shared children and mixed-precision checks. Obsolete location plumbing has no assertion on numerical behavior.
 
+C05 adds square minimality and composition in `tests/geometry/test_tile_requirements.py`, provider rebinding in `tests/extensions/test_custom_sizing.py` and an assertion on the existing public analysis. Rectangular and replay-origin checks remain active.
+
 T40W pairs repeated FX capture of an indexed buffer with `tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match`. Preserve the initial geometry inspection, strict binding to a separate live model, all three outputs and the input, parameter and SGD comparisons.
 
 T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolated file handling and recovery of stored data. Existing assertions remain in place.

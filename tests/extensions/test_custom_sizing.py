@@ -89,3 +89,42 @@ def test_external_size_rule_round_trips_and_rebinds():
     changed = trace(revised)
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, changed, bind_calls(changed), (4, 5), 3, config)
+
+
+class ConstrainedBorder(ExtraBorder):
+    def __init__(self, minimum=(7, 11), multiple=(4, 6)):
+        super().__init__()
+        self.minimum, self.multiple = minimum, multiple
+
+    def tile_rule(self, call):
+        return super().tile_rule(call).with_input_constraints(self.minimum, self.multiple)
+
+    def cache_fingerprint(self):
+        return ("constrained-border", self.version, self.minimum, self.multiple)
+
+
+def test_constrained_sizing_survives_strict_cache_round_trip():
+    registry = default_registry()
+    registry.register_module(External, geometry=ConstrainedBorder(), leaf=True)
+    trace = trace_calls(External(), registry)
+    calls = bind_calls(trace)
+    requirements = derive_requirements(calls, trace.image, trace.heads, trace.paths,
+                                       trace.head_groups)
+    assert requirements.minimum_tile_size == (8, 12)
+    assert requirements.minimum_square_tile_size == 12
+    encoded = encode_analytical_cache(trace, calls, (12, 12), 3, lambda call: ())
+    registry2 = default_registry()
+    registry2.register_module(External, geometry=ConstrainedBorder(), leaf=True)
+    fresh = trace_calls(External(), registry2)
+    rebound = decode_analytical_cache(encoded, fresh, bind_calls(fresh), (12, 12), 3, lambda call: ())
+    assert rebound.requirements.tile_multiple == (4, 6)
+    assert rebound.output_sizes((7, 11)) == ((8, 13),)
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(encoded, trace, calls, (12, 18), 3, lambda call: ())
+
+    for minimum, multiple in [((8, 11), (4, 6)), ((7, 11), (3, 6))]:
+        changed_registry = default_registry()
+        changed_registry.register_module(External, geometry=ConstrainedBorder(minimum, multiple), leaf=True)
+        changed = trace_calls(External(), changed_registry)
+        with pytest.raises(ValueError, match="fingerprint"):
+            decode_analytical_cache(encoded, changed, bind_calls(changed), (12, 12), 3, lambda call: ())
