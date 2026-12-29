@@ -13,6 +13,7 @@ from lightstream import analyze_geometry, prepare_streaming
 model = nn.Sequential(nn.Conv2d(3, 4, (3, 5), padding=(1, 2))).cuda().eval()
 analysis = analyze_geometry(model)
 print(analysis.minimum_tile_size)  # (3, 5)
+print(analysis.minimum_square_tile_size)  # 5
 print(analysis.explain())
 tile = (64, 96)
 cache = analysis.for_tile(tile, report=print)

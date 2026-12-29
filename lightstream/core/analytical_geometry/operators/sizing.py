@@ -1,6 +1,7 @@
 """Immutable local tile declarations for analytical geometry providers."""
 
 from dataclasses import astuple, dataclass, fields
+from math import lcm
 
 
 _PARAMETERS = {
@@ -66,11 +67,15 @@ class TileRule:
     """
 
     stages: tuple[Stage, ...]
+    input_minimum: tuple[int, int] = (1, 1)
+    input_multiple: tuple[int, int] = (1, 1)
 
     def __post_init__(self):
         if (type(self.stages) is not tuple or not self.stages
                 or any(type(stage) is not Stage for stage in self.stages)):
             raise ValueError("TileRule requires a nonempty tuple of Stage records")
+        object.__setattr__(self, "input_minimum", _pair("input_minimum", self.input_minimum))
+        object.__setattr__(self, "input_multiple", _pair("input_multiple", self.input_multiple))
 
     @classmethod
     def identity(cls):
@@ -112,8 +117,21 @@ class TileRule:
         """Append all stages of another rule in forward order."""
         if type(other) is not TileRule:
             raise TypeError("then expects a TileRule")
-        return TileRule(self.stages + other.stages)
+        return TileRule(self.stages + other.stages,
+                        tuple(max(a, b) for a, b in zip(self.input_minimum, other.input_minimum)),
+                        tuple(lcm(a, b) for a, b in zip(self.input_multiple, other.input_multiple)))
+
+    def with_input_constraints(self, minimum=1, multiple=1):
+        """Add exact independent constraints in original input-tile pixels.
+
+        Providers must prove these constraints are necessary and sufficient
+        in addition to the declared stages, for every legal tile extent.
+        They do not constrain replay origins or intermediate grid sizes.
+        """
+        return self.then(TileRule((Stage("identity"),), _pair("input_minimum", minimum),
+                                  _pair("input_multiple", multiple)))
 
     def fingerprint(self) -> tuple:
         """Return a versioned tuple of ordered stage data for cache identity."""
-        return ("TileRule", 1, tuple(astuple(stage) for stage in self.stages))
+        return ("TileRule", 2, tuple(astuple(stage) for stage in self.stages),
+                self.input_minimum, self.input_multiple)

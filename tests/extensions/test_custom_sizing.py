@@ -89,3 +89,28 @@ def test_external_size_rule_round_trips_and_rebinds():
     changed = trace(revised)
     with pytest.raises(ValueError, match="fingerprint"):
         decode_analytical_cache(cache, changed, bind_calls(changed), (4, 5), 3, config)
+
+
+class ConstrainedBorder(ExtraBorder):
+    def tile_rule(self, call):
+        return super().tile_rule(call).with_input_constraints((7, 11), (4, 6))
+
+    def cache_fingerprint(self):
+        return ("constrained-border", self.version, (7, 11), (4, 6))
+
+
+def test_constrained_sizing_survives_strict_cache_round_trip():
+    registry = default_registry()
+    registry.register_module(External, geometry=ConstrainedBorder(), leaf=True)
+    trace = trace_calls(External(), registry)
+    calls = bind_calls(trace)
+    requirements = derive_requirements(calls, trace.image, trace.heads, trace.paths,
+                                       trace.head_groups)
+    assert requirements.minimum_tile_size == (8, 12)
+    assert requirements.minimum_square_tile_size == 12
+    encoded = encode_analytical_cache(trace, calls, (12, 12), 3, lambda call: ())
+    rebound = decode_analytical_cache(encoded, trace, calls, (12, 12), 3, lambda call: ())
+    assert rebound.requirements.tile_multiple == (4, 6)
+    assert rebound.output_sizes((7, 11)) == ((8, 13),)
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(encoded, trace, calls, (12, 18), 3, lambda call: ())

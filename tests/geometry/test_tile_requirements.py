@@ -135,3 +135,45 @@ def test_even_stride_one_windows_cancel_before_residual_merge():
     for operands in (("image", "second"), ("second", "image")):
         result = _solve(*calls, _call("join", TileRule.merge(), *operands))
         result.check((10, 10))
+
+
+def test_square_minimum_combines_independent_bounds_and_multiples():
+    rule = TileRule.window(1, stride=(2, 3)).with_input_constraints(
+        minimum=(7, 11), multiple=(4, 6)
+    )
+    result = _solve(_call("custom", rule, "image"))
+    assert result.required_input_alignment == (2, 3)
+    assert result.minimum_tile_size == (8, 12)
+    assert result.tile_multiple == (4, 6)
+    assert result.minimum_square_tile_size == 12
+    result.check((12, 12))
+    for size in range(1, 12):
+        with pytest.raises(InvalidTileError):
+            result.check((size, size))
+    assert rule.fingerprint() != TileRule.window(1, stride=(2, 3)).fingerprint()
+
+
+def test_composed_input_constraints_remain_independent_of_origins():
+    rule = TileRule.identity().with_input_constraints((5, 7), (2, 3)).then(
+        TileRule.window(1).with_input_constraints((9, 4), (5, 2))
+    )
+    result = _solve(_call("composed", rule, "image"))
+    assert result.minimum_tile_size == (10, 12)
+    assert result.tile_multiple == (10, 6)
+    assert result.required_input_alignment == (1, 1)
+    assert result.minimum_square_tile_size == 30
+    result.check((30, 30))
+    with pytest.raises(InvalidTileError):
+        result.check((29, 29))
+
+def test_grouped_asymmetric_resampled_square():
+    calls = (_call("down", TileRule.window(1, stride=(2, 3)), "image"),
+             _call("up", TileRule.upsample((2, 3)), "down"),
+             _call("wide", TileRule.window((1, 7), padding=(0, 3)), "up"),
+             _call("high", TileRule.window((5, 1), padding=(2, 0)), "up"))
+    result = _solve(*calls, heads=("wide", "high"), groups=((0, 1),))
+    size = result.minimum_square_tile_size
+    result.check((size, size))
+    for smaller in range(1, size):
+        with pytest.raises(InvalidTileError):
+            result.check((smaller, smaller))
