@@ -5,6 +5,13 @@ from dataclasses import dataclass, replace
 from lightstream.core.geometry import Lost
 
 
+class _OmittedPhase(tuple):
+    """Legacy default, numerically zero until resolved at a provider boundary."""
+
+
+_OMITTED_PHASE = _OmittedPhase((0, 0))
+
+
 @dataclass(frozen=True)
 class Spatial:
     """Describe a feature grid and the invalid border on that grid.
@@ -24,7 +31,7 @@ class Spatial:
     lost: Lost
     layout: str = "NCHW"
     resampled: bool = False
-    phase: tuple = (0, 0)
+    phase: tuple = _OMITTED_PHASE
 
 
 def pair(value):

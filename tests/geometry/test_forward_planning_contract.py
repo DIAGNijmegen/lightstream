@@ -254,3 +254,90 @@ def test_provider_cannot_mutate_another_call_or_input_grid():
     assert plan.calls[0].inputs[0].lost.left == 0
     assert plan.calls[1].inputs[0].lost.left == 0
     assert plan.output_grids[1].lost.left == 0
+
+
+class LegacySpatialCopy(GeometryOperator):
+    """Reconstruct the pre-phase fields like an existing external provider."""
+
+    version = 1
+
+    def forward(self, context):
+        from lightstream.core.analytical_geometry.rules import Spatial
+
+        source = context.operands[0].grid
+        changes = context.configuration or {}
+        fields = dict(height=source.height, width=source.width, channels=source.channels,
+                      stride=source.stride, origin=source.origin, lost=source.lost,
+                      layout=source.layout, resampled=source.resampled)
+        fields.update(changes)
+        return ForwardGeometry(Spatial(**fields))
+
+    def backward(self, context, forward, output_lost):
+        raise AssertionError("forward planning must not invoke backward")
+
+
+class PhaseWindow(LegacySpatialCopy):
+    def forward(self, context):
+        from lightstream.core.analytical_geometry.operators.spatial.window import window_geometry
+
+        source = context.operands[0].grid
+        return ForwardGeometry(window_geometry(source, 2, 1, context.configuration, 1,
+                                               source.channels))
+
+
+def phase_call(name, source, provider, configuration=None):
+    return ForwardCall(name, name, (Operand(source),), (), (source,), configuration,
+                       registration(provider))
+
+
+@pytest.mark.parametrize("paddings", [(0, 1), (1, 0)])
+def test_legacy_copy_preserves_cancelling_window_phases_through_skip(paddings):
+    first = phase_call("first", "image", PhaseWindow(), paddings[0])
+    copy = phase_call("copy", "first", LegacySpatialCopy())
+    second = phase_call("second", "copy", PhaseWindow(), paddings[1])
+    for operands in (("image", "second"), ("second", "image")):
+        merge = ForwardCall("merge", "add", tuple(Operand(name) for name in operands),
+                            (), operands, None, registration(MergeGeometry("add")))
+        plan = build((first, copy, second, merge), ("merge",))
+        assert plan.calls[1].output.phase == plan.calls[0].output.phase
+        assert plan.output_grids[0].phase == (0, 0)
+        assert replace(plan).output_grids[0].phase == (0, 0)
+
+
+def test_legacy_copy_does_not_hide_real_phase_shift():
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+
+    shift = phase_call("shift", "image", LegacySpatialCopy(), {"origin": (2, 0), "resampled": True,
+                                                                "phase": (2, 0)})
+    copy = phase_call("copy", "shift", LegacySpatialCopy())
+    for operands in (("image", "copy"), ("copy", "image")):
+        merge = ForwardCall("merge", "add", tuple(Operand(name) for name in operands),
+                            (), operands, None, registration(MergeGeometry("add")))
+        with pytest.raises(UnsupportedGeometryError, match="incompatible"):
+            build((shift, copy, merge), ("merge",))
+
+
+@pytest.mark.parametrize("changes", [{"stride": (2, 2)}, {"resampled": True}])
+def test_legacy_copy_rejects_ambiguous_resampling(changes):
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+
+    with pytest.raises(UnsupportedGeometryError, match="explicit phase"):
+        build((phase_call("scaled", "image", LegacySpatialCopy(), changes),))
+
+
+def test_legacy_copy_infers_origin_displacement_and_preserves_explicit_phase():
+    shifted = phase_call("shifted", "image", LegacySpatialCopy(), {"origin": (2, -1)})
+    explicit = phase_call("explicit", "shifted", LegacySpatialCopy(), {"phase": (7, -3)})
+    plan = build((shifted, explicit), ("explicit",))
+    assert plan.calls[0].output.phase == (2, -1)
+    assert plan.output_grids[0].phase == (7, -3)
+
+
+def test_legacy_multi_input_result_requires_explicit_phase():
+    from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
+
+    copy = phase_call("copy", "image", LegacySpatialCopy())
+    multi = ForwardCall("multi", "legacy", (Operand("image"), Operand("copy")), (),
+                        ("image", "copy"), None, registration(LegacySpatialCopy()))
+    with pytest.raises(UnsupportedGeometryError, match="explicit phase"):
+        build((copy, multi), ("multi",))

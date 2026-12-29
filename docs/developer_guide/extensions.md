@@ -221,6 +221,16 @@ A missing declaration raises `UnsupportedGeometryError` with the target, call ID
 
 The one-tap window uses kernel 1, padding 0 and dilation 1. Its local stride is two positions on the source grid. The new grid's stride and alignment use input-image pixels. On a unit grid the doubled origin stays zero. All four losses are counted in positions on the grid they describe. Reverse propagation records the enclosing source range, including the gaps between selected taps. Ordinary indexing autograd sends zeros to those gaps.
 
+When constructing a `Spatial` grid, explicitly carry or calculate `phase` in
+doubled input-pixel coordinates. For a unary operation that keeps stride and
+resampling unchanged, an omitted phase is inferred from the source phase and
+the change in origin. This preserves legacy providers that reconstruct grids.
+For resampling, stride changes or multiple spatial operands, return an explicit
+phase; the planner cannot safely infer it. `dataclasses.replace` retains the
+source phase unless you override it. Update your provider cache fingerprint if
+you change its phase formula. Existing analytical caches use a new schema and
+must be regenerated when the cache schema changes.
+
 The graph supplies stable binding IDs. This provider accepts exactly one spatial operand. For a rule with several operands, resolve references from `context.args` and `context.kwargs` with `context.resolve`. Account for repeated uses, positional order and literal constants. Emit a dependency for each distinct spatial binding. Never route a dependency to a number.
 
 `size_metadata` holds the tuple `(2,)`. The runtime calls `output_size` with full-image height and width pairs in operand order. Do not retain the FX context, input tensors or a closure in metadata. A warm plan resolves a live provider from the new registry and supplies the same tuple. See [the window arithmetic](../tiling_systems.md#find-the-valid-interior) for more general receptive fields.
