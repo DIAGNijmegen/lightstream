@@ -92,7 +92,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         try:
             engine = _prepare_analytical(model, tile_size, cache_path, supplied_cache,
                                         registry=registry, constructor_options=constructor_options,
-                                        _defer_publish=True,
+                                        _defer_publish=True, _defer_commit=True,
                                         _callback_state=entry[1] if entry[0] else None)
             message[0] = {"cache": engine.analytical_cache}
         except Exception as error:
@@ -106,7 +106,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
             peer_options = dict(constructor_options)
             peer_options.pop("cache_only", None)
             engine = _prepare_analytical(model, tile_size, supplied_cache=message[0]["cache"],
-                                         registry=registry, cache_only=True,
+                                         registry=registry, cache_only=True, _defer_commit=True,
                                          constructor_options=peer_options)
         except Exception as error:
             failure = _rank_error(rank, "preparation", error)
@@ -124,12 +124,15 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
     failures = [item for item in failures + publication if item]
     if failures:
         rollback_messages = []
-        try:
-            if engine is not None:
+        if engine is not None:
+            try:
                 engine.restore_analytical()
+            except Exception as error:
+                rollback_messages.append(_rank_error(rank, "installation rollback", error))
+            try:
                 engine._batch_norm_policy.restore(failed=True)
-        except Exception as error:
-            rollback_messages.append(_rank_error(rank, "installation rollback", error))
+            except Exception as error:
+                rollback_messages.append(_rank_error(rank, "BatchNorm rollback", error))
         try:
             if entry[0]:
                 _restore_callback_state(entry[1])
@@ -143,6 +146,7 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         torch.distributed.all_gather_object(rollback_errors, rollback)
         raise RuntimeError("Analytical preparation failed: " + "; ".join(
             failures + [item for item in rollback_errors if item]))
+    engine._batch_norm_policy.commit()
     return engine
 
 
@@ -196,12 +200,15 @@ def _prepare_analytical(model, tile_size, *args, **kwargs):
     """Apply the fixed BatchNorm policy around the complete preparation transaction."""
     from lightstream.core.engine.batch_norm import FrozenBatchNorm
 
+    defer_commit = kwargs.pop("_defer_commit", False)
     policy = FrozenBatchNorm(model)
     try:
         if kwargs.get("_callback_state") is not None:
             kwargs["_callback_state"] = _capture_callback_state(model)
         engine = _prepare_analytical_impl(model, tile_size, *args, _batch_norm_policy=policy, **kwargs)
         engine._batch_norm_policy = policy
+        if not defer_commit:
+            policy.commit()
         return engine
     except BaseException:
         policy.restore(failed=True)
@@ -307,6 +314,7 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
             raise
         if before:
             _restore_callback_state(state)
+            _batch_norm_policy.refresh_buffers()
         restored_trace = trace_calls(model, registry) if before else trace
         restored_calls = bind_calls(restored_trace) if before else calls
         if analytical_fingerprint(restored_trace, restored_calls, tile, channels) != prepared_key:

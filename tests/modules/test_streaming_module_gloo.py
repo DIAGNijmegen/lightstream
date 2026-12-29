@@ -192,3 +192,36 @@ def test_two_process_lightning_gloo_cuda_prediction(tmp_path):
     assert [row["output_shape"] for row in rows] == [[1, 2, 16, 16]] * 2
     assert [row["installs"] for row in rows] == [1, 1]
     assert [row["writes"] for row in rows] == [1, 0]
+
+
+@pytest.mark.cpu_safe
+@pytest.mark.parametrize("bad_rank", [0, 1])
+def test_frozen_batch_norm_peer_failure_restores_both_ranks(tmp_path, bad_rank):
+    """One invalid rank fails collectively and restores each original gradient."""
+    path = tmp_path / "batch-norm.json"
+    rows = _run_lightning_pair(f"bn-invalid-{bad_rank}", path, tmp_path)
+    assert rows[0]["error"] == rows[1]["error"]
+    assert all(f"Rank {bad_rank}" in row["error"] and "running_var" in row["error"]
+               and row["restored"] and row["bn_restored"] for row in rows), rows
+    assert not path.exists()
+
+
+@pytest.mark.cpu_safe
+def test_frozen_batch_norm_distributed_commit_releases_gradients(tmp_path):
+    """Both ranks commit the fixed policy after successful publication."""
+    path = tmp_path / "batch-norm.json"
+    rows = _run_lightning_pair("bn-success", path, tmp_path)
+    assert all(row["error"] is None and row["bn_committed"] for row in rows), rows
+    assert path.exists()
+
+
+@pytest.mark.cpu_safe
+def test_frozen_batch_norm_publication_failure_restores_both_ranks(tmp_path):
+    """A failure after both installations restores the original gradients."""
+    path = tmp_path / "batch-norm.json"
+    rows = _run_lightning_pair("bn-write-failure", path, tmp_path)
+    assert rows[0]["error"] == rows[1]["error"]
+    assert all("injected primary publication failure" in row["error"]
+               and row["restored"] and row["bn_restored"] for row in rows), rows
+    assert [row["installs"] for row in rows] == [1, 1]
+    assert not path.exists()

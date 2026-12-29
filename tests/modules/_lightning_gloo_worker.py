@@ -42,10 +42,11 @@ class PrivateGeometry(PointwiseGeometry):
 class Backbone(nn.Module):
     """Permit symbolic analysis only, except on the dedicated CUDA pair."""
 
-    def __init__(self, predict, counts):
+    def __init__(self, predict, counts, batch_norm=False):
         super().__init__()
         self.conv = nn.Conv2d(3, 2, 3, padding=1)
         self.activation = nn.Identity()
+        self.norm = nn.BatchNorm2d(2) if batch_norm else nn.Identity()
         self.predict = predict
         # Keep diagnostics outside the restored module tree. Rollback
         # deliberately restores scalar attributes and registration dictionaries.
@@ -60,7 +61,7 @@ class Backbone(nn.Module):
         elif not self.predict or not image.is_cuda:
             self.record("probes")
             raise AssertionError("tensor probe or CPU model execution")
-        return self.activation(self.conv(image))
+        return self.norm(self.activation(self.conv(image)))
 
 
 class Predictor(LightningStreamingModule):
@@ -92,7 +93,7 @@ def observe(stage, rank, counts):
         counts["writes"] += 1
         if rank:
             raise AssertionError("peer wrote disk cache")
-        if stage == "write-failure":
+        if stage in ("write-failure", "bn-write-failure"):
             raise OSError("injected primary publication failure")
         return save(store, cache)
 
@@ -138,7 +139,13 @@ def main():
         with torch.device("cuda"):
             source = Backbone(True, counts)
     else:
-        source = Backbone(False, counts)
+        source = Backbone(False, counts, batch_norm=stage.startswith("bn-"))
+    bn_gradient = None
+    if stage.startswith("bn-"):
+        bn_gradient = torch.ones_like(source.norm.weight)
+        source.norm.weight.grad = bn_gradient
+        if stage == f"bn-invalid-{rank}":
+            source.norm.running_var[0] = -1
     original = source.conv
     weight = original.weight
     # Change provider identity on both ranks to force regeneration before
@@ -216,6 +223,11 @@ def main():
             row["cache_digest"] = engine.get_tile_cache()["digest"]
             row["provider"] = engine.analytical_plan.providers[-1] is provider
             row["installed"] = isinstance(source.conv, StreamingConv2d)
+            if stage.startswith("bn-"):
+                row["bn_committed"] = (not source.norm.training
+                                       and not source.norm.weight.requires_grad
+                                       and source.norm.weight.grad is None
+                                       and not engine._batch_norm_policy.gradients)
     except Exception as error:
         row["error"] = f"{type(error).__name__}: {error}"
         row["traceback"] = traceback.format_exc()
@@ -224,6 +236,9 @@ def main():
             dist.destroy_process_group()
     row.update(counts, propagations=provider.propagations,
                restored=source.conv is original and source.conv.weight is weight)
+    if stage.startswith("bn-"):
+        row["bn_restored"] = (source.norm.training and source.norm.weight.requires_grad
+                              and source.norm.weight.grad is bn_gradient)
     Path(directory, f"{stage}-rank-{rank}.json").write_text(json.dumps(row), encoding="utf-8")
 
 

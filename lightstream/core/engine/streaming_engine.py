@@ -227,6 +227,24 @@ class StreamingEngine(torch.nn.Module):
             layer for layer in self.stream_module.modules() if _is_backward_streaming_module(layer)
         )
 
+    def _apply(self, fn, recurse=True):
+        """Permit controlled moves only while no image is awaiting replay."""
+        policy = getattr(self, "_batch_norm_policy", None)
+        if policy is not None and policy.active:
+            self._forward_state.check_available()
+            policy.guard()
+        result = super()._apply(fn, recurse=recurse)
+        reference = next(self.stream_module.parameters(), None)
+        if reference is None:
+            reference = next(self.stream_module.buffers(), None)
+        if reference is not None:
+            self.device = reference.device
+            if reference.is_floating_point() or reference.is_complex():
+                self.dtype = reference.dtype
+        if policy is not None and policy.active:
+            policy.refresh_buffers()
+        return result
+
     def train(self, mode=True):
         """Propagate mode while keeping prepared BatchNorm modules frozen."""
         super().train(mode)
@@ -257,6 +275,8 @@ class StreamingEngine(torch.nn.Module):
             raise
         try:
             self._bind_lifecycle()
+            if policy is not None:
+                policy.commit()
         except BaseException:
             self.disable()
             if policy is not None:
@@ -496,7 +516,16 @@ class StreamingEngine(torch.nn.Module):
         """
         policy = getattr(self, "_batch_norm_policy", None)
         if policy is not None:
-            policy.guard()
+            moved = policy.guard(allow_buffer_change=self._forward_state.phase == "idle")
+            if moved:
+                reference = next(self.stream_module.parameters(), None)
+                if reference is None:
+                    reference = next(self.stream_module.buffers(), None)
+                self.device = reference.device
+                if reference.is_floating_point() or reference.is_complex():
+                    self.dtype = reference.dtype
+                self.mean = self.mean.to(device=self.device, dtype=self.dtype)
+                self.std = self.std.to(device=self.device, dtype=self.dtype)
         validate_image_shape(image.shape, self.tile_shape[1])
         if self._bindings is None:
             raise RuntimeError("Enable the streaming engine before forwarding an image")
