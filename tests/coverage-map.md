@@ -108,6 +108,8 @@ C01 extends the geometry and cache controls with grouped steps, sampling phase, 
 
 C02 extends the registry and cache fingerprint controls in `tests/preparation/` with decorator isolation, native Tanh, external activation reuse and configuration rejection. Existing provider version and rebinding checks retain their assertions.
 
+C03 adds lifecycle and FP64 cases in `tests/engine/test_frozen_batch_norm.py` and `tests/equivalence/test_frozen_batch_norm.py` and extends the two-rank preparation controls. The FP64 helper requires each trainable gradient and checks that frozen parameters have no gradient.
+
 T40W pairs repeated FX capture of an indexed buffer with `tests/engine/test_analytical_multi_output.py::test_analytical_resampled_gate_module_and_operator_match`. Preserve the initial geometry inspection, strict binding to a separate live model, all three outputs and the input, parameter and SGD comparisons.
 
 T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolated file handling and recovery of stored data. Existing assertions remain in place.
