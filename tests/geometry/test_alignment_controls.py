@@ -231,6 +231,11 @@ def test_resampled_group_allows_origin_difference_but_not_stride_difference():
                                reducer_groups=((0, 1),), required_input_alignment=(2, 2))
     assert replay_alignment(geometry, (first.lost, second.lost)) == ((2, 2), (8, 8))
     from dataclasses import replace
+    for grids in ((first, replace(second, phase=(2, 0))),
+                  (replace(second, phase=(2, 0)), first)):
+        geometry.output_grids = grids
+        with pytest.raises(ValueError, match="phases"):
+            replay_alignment(geometry, (first.lost, second.lost))
     geometry.output_grids = (first, replace(second, stride=(1, 2)))
     with pytest.raises(ValueError, match="stride"):
         replay_alignment(geometry, (first.lost, second.lost))
@@ -281,3 +286,28 @@ def test_resampling_requires_aligned_physical_extents_and_bounded_request():
         build_bounded_plan(factory, (11, 12), (10, 12))
     with pytest.raises(InvalidTileError):
         factory((1, 1))
+
+
+def test_opposite_group_losses_limit_both_axes_and_round_to_period():
+    first = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(3, 3, 0, 0))
+    second = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(0, 0, 3, 3))
+    common = Lost(3, 3, 3, 3)
+    geometry = SimpleNamespace(output_grids=(first, second), output_paths=("a", "b"),
+                               reducer_groups=((0, 1),), required_input_alignment=(1, 1))
+    assert replay_alignment(geometry, (common, common)) == ((1, 1), (4, 4))
+    geometry.required_input_alignment = (3, 3)
+    assert replay_alignment(geometry, (common, common)) == ((3, 3), (3, 3))
+    geometry.required_input_alignment = (5, 5)
+    with pytest.raises(ValueError, match="no positive aligned replay step"):
+        replay_alignment(geometry, (common, common))
+    from dataclasses import replace
+    geometry.output_grids = (replace(first, stride=(2, 2)), replace(second, stride=(2, 2)))
+    geometry.required_input_alignment = (3, 3)
+    assert replay_alignment(geometry, (common, common)) == ((6, 6), (6, 6))
+    with pytest.raises(ValueError, match="no positive aligned replay step"):
+        replay_alignment(geometry, (Lost(5, 5, 5, 5),) * 2)
+    geometry.output_grids = (first, second)
+    # Independent outputs retain their own seven-position interiors.
+    geometry.reducer_groups = ((0,), (1,))
+    geometry.required_input_alignment = (1, 1)
+    assert replay_alignment(geometry, (first.lost, second.lost)) == ((1, 1), (7, 7))

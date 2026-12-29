@@ -184,6 +184,8 @@ The controlled `tests/layers/test_natten_weighted_value_diagnostic.py` check fee
 
 For the real-NATTEN parity cases in `tests/layers/test_streamingneighborhoodattention.py`, set `LIGHTSTREAM_NATTEN_DISABLE_TF32=1` to disable NATTEN GEMM TF32 per test and restore the previous setting even after a failure. Combine it with `LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1` to scope both NATTEN and PyTorch precision policies. Run with `-s` to record the active NATTEN setting. Neither option changes parity tolerances.
 
+For backend-route comparisons in the real-NATTEN parity tests, set `LIGHTSTREAM_NATTEN_GEMM_ROUTE=on` or `off`; the previous NATTEN GEMM setting is restored after each test. Combine this with the NATTEN TF32 and PyTorch IEEE controls, and record `NATTEN_ROUTE` and `NATTEN_DETAIL` output. The bounded FP64 oracle in `tests/layers/test_natten_fp64_routes.py` explicitly indexes dilation residues and compares full and tiled outputs and gradients, including first-layer parameters. Its exact asymmetric-bias control must pass before interpreting the oracle. Some hardware or NATTEN builds may not support the non-GEMM route; report such failures rather than treating them as parity results.
+
 ### Examples and reports
 
 The shared gradient CLI resolves `auto` to CPU if CUDA is unavailable. For owner diagnostics use explicit `--device cuda` after preflight. The example scripts can build a network before transferring it. Optional reference attention requires the separate compatible backend. The fixed-tensor checks above import reporting helpers without invoking the model runner.

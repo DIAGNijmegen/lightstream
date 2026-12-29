@@ -105,3 +105,33 @@ def test_missing_rule_names_the_call_instead_of_sampling_it():
     call = _call("unknown", None, "image")
     with pytest.raises(UnsupportedGeometryError, match="unknown.*tile_rule"):
         _solve(call)
+
+
+def test_resampling_phase_checks_even_windows_and_shifted_lattices():
+    # Both k=1 decimation and even k=2 pooling are anchored at index zero.
+    for kernel in (1, 2):
+        calls = (_call("down", TileRule.window(kernel, stride=2), "image"),
+                 _call("up", TileRule.upsample(2), "down"))
+        for operands in (("image", "up"), ("up", "image")):
+            analysis = _solve(*calls, _call("join", TileRule.merge(), *operands))
+            analysis.check((10, 10))
+            with pytest.raises(InvalidTileError):
+                analysis.check((9, 9))
+
+    # A valid window removes two cells; appending both cells at the end
+    # restores the extent but leaves the leading lattice shifted by one cell.
+    shift = TileRule.window(3).then(TileRule.border(after=2))
+    calls = (_call("down", TileRule.window(1, stride=2), "image"),
+             _call("up", TileRule.upsample(2), "down"),
+             _call("shift", shift, "up"))
+    for operands in (("up", "shift"), ("shift", "up")):
+        with pytest.raises(ValueError, match="incompatible"):
+            _solve(*calls, _call("join", TileRule.merge(), *operands))
+
+
+def test_even_stride_one_windows_cancel_before_residual_merge():
+    calls = (_call("first", TileRule.window(2), "image"),
+             _call("second", TileRule.window(2, padding=1), "first"))
+    for operands in (("image", "second"), ("second", "image")):
+        result = _solve(*calls, _call("join", TileRule.merge(), *operands))
+        result.check((10, 10))
