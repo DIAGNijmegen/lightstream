@@ -61,7 +61,7 @@ Use the [integration report](planning/refactor/verification.md) to compare the h
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-Expect six passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The example file checks missing gradients, name mapping and a synthetic optimizer step. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
+Expect eleven passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The eight metadata cases check missing gradients, name mapping, a synthetic optimizer step, disconnected heads, three accumulator configurations and default gate registration. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
 
 For a larger check, use section 5 for artifacts, the strict site and three data examples. Sections 3 and 4 require owner hardware. Record model parity, documentation and timing separately.
 
@@ -798,6 +798,10 @@ python -m pytest -ra -v -m cuda tests/engine/test_engine_config_cache.py::test_b
 ```
 
 Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record the skip separately.
+
+### How to read an example result
+
+The six tiling scripts use a separate reference. Use `--strict` to propagate an out-of-tolerance result. The NAT gradient path also tests each configured tolerance and its SGD update. For the other gradient scripts, review the printed discrepancies even if the exit code is zero. A missing connected gradient or a failed masked SSHR support check should stop the command. An intentionally disconnected branch must agree on both paths. Keep numerical acceptance with Stephan.
 
 ### Full manual example inventory
 
