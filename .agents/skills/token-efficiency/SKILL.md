@@ -5,6 +5,8 @@ description: Use for Lightstream delegation, model verification, bounded reviews
 
 # Efficient delegation
 
+**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Send only the assigned C card, relevant contract lines, ownership and evidence delta. Check shared paths before dispatch. The listener is offline until fresh authorization. Avoid repeated status reads or full-suite requests.
+
 ## Model check before work
 
 - Check available model IDs once. For implementation and routine independent review, explicitly set `model="gpt-6.1-terra"`, `fork_turns="none"` and low reasoning effort. Use medium for demanding changes. A task name sets no model. Keep Sol for coordination, final review and genuinely difficult independent reviews. Record the reason for an explicit Sol reviewer. Never silently substitute Sol for Terra.

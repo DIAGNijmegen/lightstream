@@ -352,7 +352,8 @@ def test_fresh_external_provider_is_rebound_without_propagation():
 
     def make(trap):
         registry = default_registry()
-        registry.register_module(nn.Identity, geometry=Provider(trap), leaf=True, replace=True)
+        registry.register_module(nn.Identity, geometry=Provider(trap), leaf=True,
+                                 module_configuration=lambda module: (), replace=True)
         trace = trace_calls(nn.Sequential(nn.Identity()), registry)
         return trace, bind_calls(trace)
 

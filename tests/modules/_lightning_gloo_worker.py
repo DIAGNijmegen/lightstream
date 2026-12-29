@@ -150,7 +150,8 @@ def main():
         revision += 1
     provider = PrivateGeometry(revision)
     registry = production_registry()
-    registry.register_module(nn.Identity, geometry=provider, leaf=True, replace=True)
+    registry.register_module(nn.Identity, geometry=provider, leaf=True,
+                             module_configuration=lambda module: (), replace=True)
 
     def build():
         if stage == f"builder-{rank}":

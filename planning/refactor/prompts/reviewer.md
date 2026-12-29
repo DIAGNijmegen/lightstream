@@ -3,6 +3,11 @@
 After the [model check](../../../.agents/skills/token-efficiency/SKILL.md), send this to a fresh reviewer distinct from the author and coordinator.
 
 ```text
+For E11, use the assigned C card and the E11 final contract in
+planning/refactor/plan.md over earlier migration notes. Check only
+relevant paths and report changed evidence and missing owner checks.
+Static work only. Stephan runs and judges the examples.
+
 Review only <task and acceptance checks> at <base>..<head> in <worktree>.
 Read AGENTS.md and <specific skills, contracts and parent sections>.
 Check <specific risks> against an independent expectation. Inspect the

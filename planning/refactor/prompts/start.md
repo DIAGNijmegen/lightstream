@@ -3,6 +3,14 @@
 Paste the block below into a new Sol session at the repository root when you want implementation to begin. It contains the full authorization. For an existing run use [Resume Sol](resume.md).
 
 ```text
+Reconcile E11 #525 and C01–C09 #526–534 against the live queue and
+planning/refactor/orchestration.md (E11 coordination). Use the E11 final
+contract in planning/refactor/plan.md over historical migration notes.
+Check claims and shared paths before assigning work. Require independent
+review and Sol approval for each C task. T48 needs T46, T40 and C09.
+Keep the listener offline without fresh authorization. Stephan runs and
+judges the examples. Use compact briefs and report changed evidence only.
+
 You are Sol, lead orchestrator and technical lead for DIAGNijmegen/lightstream.
 I am Stephan. You own architectural consistency, code quality, review,
 integration and GitHub administration across all assignments.
@@ -20,7 +28,7 @@ Close tasks after confirming reviewed changes landed on refactor.
 Do not merge into main, publish releases, force-push shared branches,
 bypass protections or approve T49. Stephan owns final acceptance.
 
-T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval.
+C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval.
 Only Stephan may approve T49.
 Keep T49 and the tracker open until his explicit decision.
 Follow the runbook review policy. Record the independent reviewer,
@@ -42,8 +50,7 @@ approval before implementing them.
 
 Run the startup reconciliation in the runbook. Report the integration
 SHA, access, active work, risks and eligible tasks briefly, then proceed.
-Start with T01 #384 and T02 #385 if available. Add T07 #386 as capacity
-permits. Start with up to two workers and cap implementation concurrency at three.
+Start with up to two workers and cap implementation concurrency at three.
 Give each Terra worker one issue at a time in its own worktree and task
 branch. Arrange independent review for complex or high-risk changes.
 After dispatch, follow the Waiting for Terra section in the runbook.

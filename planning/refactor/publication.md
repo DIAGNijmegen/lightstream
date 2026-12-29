@@ -4,9 +4,11 @@
 
 The initial publication from [461c308](https://github.com/DIAGNijmegen/lightstream/commit/461c30828acbd1d1f5cc4dff6492cbca14c4281b) included one tracker, ten epics, 49 tasks, 59 parent links, 78 native dependencies and [23 labels](labels.yaml). Use the existing objects. GitHub holds live state. The [runbook](orchestration.md) covers reconciliation.
 
+With [E11](issues/E11.md) the local index covers 11 epics, 58 tasks, 70 cards including the tracker, 69 parent links and 88 direct dependencies.
+
 ## Views and status
 
-The added [agent review queue](https://github.com/DIAGNijmegen/lightstream/issues?q=is%3Aopen+label%3Aneeds%3Aagent-review) covers seven tasks. The open Human review view is reserved for T49. T08 retains its historical label.
+The added [agent review queue](https://github.com/DIAGNijmegen/lightstream/issues?q=is%3Aopen+label%3Aneeds%3Aagent-review) includes C01–C09 and the original review tasks. The open Human review view is reserved for T49. T08 retains its historical label.
 
 [Workflow](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) · [Ready](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) · [Blocked backlog](https://github.com/orgs/DIAGNijmegen/projects/79/views/4) · [Active claims](https://github.com/orgs/DIAGNijmegen/projects/79/views/5) · [Human review](https://github.com/orgs/DIAGNijmegen/projects/79/views/6) · [Epic progress](https://github.com/orgs/DIAGNijmegen/projects/79/views/7)
 
@@ -85,3 +87,13 @@ Use the stable ID for the local card and the linked number for GitHub. Issue num
 | [T47](issues/T47.md) | [#428](https://github.com/DIAGNijmegen/lightstream/issues/428) | Delete measured geometry and obsolete conversion dispatch |
 | [T48](issues/T48.md) | [#431](https://github.com/DIAGNijmegen/lightstream/issues/431) | Verify the integrated branch and prepare release evidence |
 | [T49](issues/T49.md) | [#432](https://github.com/DIAGNijmegen/lightstream/issues/432) | Review integration evidence and approve completion |
+| [E11](issues/E11.md) | [#525](https://github.com/DIAGNijmegen/lightstream/issues/525) | Consolidate analytical streaming and restore the example workflows |
+| [C01](issues/C01.md) | [#526](https://github.com/DIAGNijmegen/lightstream/issues/526) | Correct grouped reducer steps and native merge geometry |
+| [C02](issues/C02.md) | [#527](https://github.com/DIAGNijmegen/lightstream/issues/527) | Make registration authoritative for geometry and cache identity |
+| [C03](issues/C03.md) | [#528](https://github.com/DIAGNijmegen/lightstream/issues/528) | Keep BatchNorm statistics and affine parameters frozen throughout streaming |
+| [C04](issues/C04.md) | [#529](https://github.com/DIAGNijmegen/lightstream/issues/529) | Remove unused LayerNorm and LayerScale state while protecting native gradients |
+| [C05](issues/C05.md) | [#530](https://github.com/DIAGNijmegen/lightstream/issues/530) | Expose the exact minimum square tile through the production analysis API |
+| [C06](issues/C06.md) | [#531](https://github.com/DIAGNijmegen/lightstream/issues/531) | Retire StreamingMerge and the proof-of-concept analytical evaluator |
+| [C07](issues/C07.md) | [#532](https://github.com/DIAGNijmegen/lightstream/issues/532) | Reuse validated analytical preparation results and simplify engine ownership |
+| [C08](issues/C08.md) | [#533](https://github.com/DIAGNijmegen/lightstream/issues/533) | Restore all shipped comparison examples and public factories |
+| [C09](issues/C09.md) | [#534](https://github.com/DIAGNijmegen/lightstream/issues/534) | Remove historical imports and finish test and documentation migration |

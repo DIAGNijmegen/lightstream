@@ -1111,7 +1111,10 @@ class _ParityAttentionGeometry(NeighborhoodAttentionGeometry):
 def _parity_registry():
     registry = production_registry()
     registry.register_streaming_layer(
-        StreamingNeighborhoodAttention2D, geometry=_ParityAttentionGeometry(), leaf=True, replace=True,
+        StreamingNeighborhoodAttention2D, geometry=_ParityAttentionGeometry(), leaf=True,
+        module_configuration=lambda module: (module.kernel_size, module.dilation,
+                                             module.stride, module.padding),
+        replace=True,
     )
     return registry
 

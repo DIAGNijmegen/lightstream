@@ -37,6 +37,11 @@ class PointwiseGeometry(GeometryOperator):
     def __init__(self, validate=None):
         self.validate = validate
 
+    @property
+    def geometry_independent(self):
+        """Whether this exact unvalidated provider needs no module options."""
+        return type(self) is PointwiseGeometry and self.validate is None
+
     def tile_rule(self, call):
         """Preserve both spatial axes, including for channel-only linear maps."""
         return TileRule.identity()
