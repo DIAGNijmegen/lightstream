@@ -180,7 +180,8 @@ def test_public_and_constructor_private_registry_delegate(monkeypatch):
             return ("private",)
 
     registry = production_registry()
-    registry.register_module(nn.Identity, geometry=CustomProvider(), leaf=True, replace=True)
+    registry.register_module(nn.Identity, geometry=CustomProvider(), leaf=True,
+                             module_configuration=lambda module: (), replace=True)
     captured = []
     class Engine:
         def restore_analytical(self):
@@ -229,7 +230,8 @@ def test_private_registry_change_rejects_stale_supplied_cache_without_mutation(m
 
     def registry(value):
         result = production_registry()
-        result.register_module(nn.Identity, geometry=CustomProvider(value), leaf=True, replace=True)
+        result.register_module(nn.Identity, geometry=CustomProvider(value), leaf=True,
+                               module_configuration=lambda module: (), replace=True)
         return result
     class Engine:
         def __init__(self, cache):

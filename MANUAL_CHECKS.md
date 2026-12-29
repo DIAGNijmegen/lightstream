@@ -125,7 +125,7 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 python planning/refactor/validate.py
 ```
 
-Expect 13 passes (8 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
+Expect 14 passes (9 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
 
 ### Planning and model geometry without a forward pass
 
@@ -338,7 +338,7 @@ Expect seven passes. The stride-six example with upsampling needs a 12 by 12 inp
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py -p no:cacheprovider
 ```
 
-Expect 25 passes and zero skips. Symbolic tracing uses metadata only. Both lifted-buffer controls should reuse the strict plan after a new capture or a model copy. A mismatch at `nodes[2]` on those controls blocks evidence for the saliency gate. Changing a real buffer path or dtype must still invalidate the cache. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
+Expect 30 passes and zero skips. A stateless external activation must reuse a strict plan across registry copies. A changed geometry option must invalidate it. Reject an absent configuration for a dependent operator and reject declarations returning `None`. Symbolic tracing uses metadata only. Both lifted-buffer controls should reuse the strict plan after a new capture or a model copy. A mismatch at `nodes[2]` on those controls blocks evidence for the saliency gate. Changing a real buffer path or dtype must still invalidate the cache. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
 
 The three indexed-buffer cases use metadata only. Inspect geometry before encoding on an independent copy and rebinding to the live model. After a successful or failed trace, the original model must keep its own attributes and module identities. A matching fresh trace must accept the strict plan. A changed graph must still fail validation.
 
