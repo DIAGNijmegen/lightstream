@@ -1,6 +1,6 @@
 # Integrated refactor evidence
 
-**Current scope.** The audited E11 base and outstanding checks are in the [integration checkpoint](#e11-integration-checkpoint). Historical receipts below apply only to their stated revisions and selections; they do not establish current parity.
+**Current scope.** Start with the [E12 evidence supplement](#e12-evidence-supplement) for the revisions after the closed [E11 integration checkpoint](#e11-integration-checkpoint). Historical receipts below apply only to their stated revisions and selections; they do not establish current parity.
 
 **Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
 
@@ -322,7 +322,9 @@ For all examples retain first mismatch and tile origin, loss and gradient detail
 
 The [T40 disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) preserves five real NATTEN parity failures with both TF32 controls off: one dilated layer and four two-layer cases. Their exact owner logs and revision must be reconciled before attributing a cause. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds route diagnostics, not a fix. On the owner's compatible CUDA host, after the strict smoke, use [the known-index control and on/off route procedure](../../MANUAL_CHECKS.md#investigate-the-five-attention-parity-failures); compare full-frame and tiled FP64 outputs, inputs and named gradients, recording unavailable routes separately. Route backend or precision differences to attention; geometry phase or sizing to geometry; seam ownership and replay to engine; stale identity to preparation; extension failures to registry/provider; documentation build or import failures to docs/migration. Rerun the same narrow case after a correction and retain both receipts. Original thresholds and assertions remain intact.
 
-## E12 evidence supplement — 2026-12-30
+## E12 evidence supplement
+
+30 December 2026
 
 This supplement audits the integrated source at [ef0cad6](https://github.com/DIAGNijmegen/lightstream/commit/ef0cad6), after F01–F07. It does not replace the closed T48 receipt at `bf31bcb` or turn earlier results into results for this revision. The PR conversation links below contain the final Sol approval; F01 and F03–F05 also have the required independent Terra verdict. F02, F06 and F07 received Sol review. F08 itself requires independent review and Sol approval on its final SHA.
 
@@ -368,7 +370,7 @@ For exact commands, options and default dimensions follow the linked matrix. Com
 
 ### Open NATTEN discrepancies
 
-The [T40 owner disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) remains open with both TF32 controls off: one dilated single-layer case and four two-layer cases. The diagnostic source identifies the latter by `(kernel, second dilation)` as `(3, 1)`, `(7, 1)`, `(3, 2)` and `(7, 2)`; these four and the dilated single-layer discrepancy remain five separate findings. Reconcile the original owner logs and revision before attributing causes. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds diagnostics, not a correction.
+The [T40 owner disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) remains open with both TF32 controls off: one single-layer case with kernel size 3 and dilation 2 and four two-layer cases. The diagnostic source identifies the latter by `(kernel, second dilation)` as `(3, 1)`, `(7, 1)`, `(3, 2)` and `(7, 2)`; these four and the dilated single-layer discrepancy remain five separate findings. Reconcile the original owner logs and revision before attributing causes. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds diagnostics, not a correction.
 
 Keep hypotheses distinct: layer math or relative-bias indexing; backend route or precision; numerical accumulation order; assembly/ownership and replay of contributions; and geometry phase, border or tile sizing. None is established by the reported failures. After the owner CUDA preflight and strict smoke, the [documented known-index control and route procedure](../../MANUAL_CHECKS.md#investigate-the-five-attention-parity-failures) compare on/off routes against FP64, recording outputs, input and named gradients, first mismatch and unavailable routes. A skipped control or matching references does not resolve the original findings. Retain original thresholds and receipts; no automatic rerun or performance claim is authorized.
 
