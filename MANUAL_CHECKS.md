@@ -657,6 +657,16 @@ python -m pytest -ra -v -m cuda tests/preparation/test_analytical_setup_cuda.py
 
 Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls. The separate `preparation` listener group selects these same four cases. Check issue #373 before running. A laptop without CUDA can skip this selection. The `full` group excludes it.
 
+### Factory preparation on CUDA
+
+Run section 3 preflight on one GPU with torchvision installed. Use random initialization and an empty in-memory cache for the cold call. The tests forbid convolution forwards. No slide data, pretrained weights or attention backend is needed.
+
+```sh
+python -m pytest -ra -v -m cuda tests/models/test_factory_preparation.py
+```
+
+Expect five passes without skips. Check frozen BatchNorm in ResNet, WSS and SSHR, four masked reducers in WSS and five in SSHR, and both TestNet gates. Strict reuse should bind a fresh ResNet and TestNet to their own layers. A missing leaf configuration, an unexpected network call or a changed cache on strict reuse is a preparation failure. See the [example commands](examples/tiling/README.md) for separate manual comparisons.
+
 ### Public contracts on CUDA
 
 Run the section 3 preflight in the project environment on one GPU. Stop if preflight fails.
