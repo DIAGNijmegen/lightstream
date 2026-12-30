@@ -276,7 +276,7 @@ def test_streaming_channel_layer_norm_conversion_rejects_replaced_norm():
         StreamingChannelLayerNorm.from_reference(module, None)
 
 @pytest.mark.cpu_safe
-def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
+def test_streaming_engine_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
     from lightstream.core.engine.streaming_engine import StreamingEngine
     from lightstream.core.geometry import Lost
 
@@ -296,7 +296,7 @@ def test_scnn_converts_nested_channel_layer_norm_and_binds_its_replay_grid():
 
 
 @pytest.mark.cpu_safe
-def test_scnn_restores_channel_layer_norm_and_preserves_geometry():
+def test_streaming_engine_restores_channel_layer_norm_and_preserves_geometry():
     from lightstream.core.engine.streaming_engine import StreamingEngine
 
     norm = ChannelLayerNorm(3)
@@ -532,12 +532,12 @@ def _assert_channel_norm_scnn_parity(elementwise_affine: bool):
 
 
 @pytest.mark.cuda
-def test_scnn_channel_layer_norm_forward_backward_parity():
+def test_streaming_engine_channel_layer_norm_forward_backward_parity():
     _assert_channel_norm_scnn_parity(elementwise_affine=True)
 
 
 @pytest.mark.cuda
-def test_scnn_channel_layer_norm_elementwise_affine_false_forward_backward_parity():
+def test_streaming_engine_channel_layer_norm_elementwise_affine_false_forward_backward_parity():
     _assert_channel_norm_scnn_parity(elementwise_affine=False)
 
 
@@ -623,7 +623,7 @@ def _shifted_norm_diagnostics(reference, image, upstream, native_grad, replay_gr
 
 @pytest.mark.cuda
 @pytest.mark.usefixtures("_shifted_norm_ieee_fp32")
-def test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
+def test_streaming_engine_pointwise_after_channel_layer_norm_shifted_overlap_gradients():
     """Pointwise replay gives non-owned overlap positions zero upstream gradient."""
     torch.manual_seed(303)
     channels, output_channels = 4, 3

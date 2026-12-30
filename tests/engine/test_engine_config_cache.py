@@ -245,7 +245,7 @@ def test_batch_norm_checkpoint_state_is_restored_and_does_not_affect_tile_cache(
 
 
 @pytest.mark.cuda
-def test_scnn_repeated_forward_backward_cycles_and_cached_plan_reset_state():
+def test_streaming_engine_repeated_forward_backward_cycles_and_cached_plan_reset_state():
     if not torch.cuda.is_available():
         pytest.fail("CUDA is required for cached convolution replay")
     torch.manual_seed(5)

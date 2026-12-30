@@ -11,6 +11,8 @@ Tests are grouped by the part of Lightstream they exercise:
 
 The [comparison runner](../examples/tiling/README.md) shares diagnostic window reporting across the CNN and ResNet examples. The data-only case checks dense crops, a shifted last row and a reduced output. The CUDA cases exercise replay and gradients. See [the owner commands](../MANUAL_CHECKS.md#example-gradient-diagnostics).
 
+Engine integration tests now use the `test_streaming_engine_` prefix in place of `test_scnn_`; their assertions and device markers are unchanged. The baseline inventory retains historical names. Use the current selectors in the coverage map and revision guide.
+
 The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) links each definition to its current selector or retirement reason. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
 
 Stephan owns collection and execution except for the [explicitly authorized Sol listener](../planning/refactor/interactive-gpu.md). Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.

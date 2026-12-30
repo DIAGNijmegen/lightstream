@@ -36,6 +36,6 @@ For one dense decoder or several pooled scores, see [segmentation models](../tut
 
 ## Factory reference
 
-Put the reference network in evaluation mode before preparing it. The compatibility factory can still request leaves that have analytical rules. A keep list cannot authorize training-mode batch statistics or establish geometry for an unknown layer.
+Preparation fixes BatchNorm statistics and affine parameters. For a custom boundary, register an analytical rule with `leaf=True`; the retired keep-list option is not supported.
 
 See the [ResNet factory signatures](../api/models.md#resnet) for the split helper and all three depths.

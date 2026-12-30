@@ -154,7 +154,7 @@ class ValueLogitsHeadNet(nn.Module):
         return reduced, value, logits
 
 
-def test_scnn_forward_all_reducer_heads_parity():
+def test_streaming_engine_forward_all_reducer_heads_parity():
     torch.manual_seed(7)
     model = AllReducerHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -172,7 +172,7 @@ def test_scnn_forward_all_reducer_heads_parity():
     assert torch.allclose(streamed_mean, expected_mean, atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_forward_mixed_reducer_non_reducer_heads_parity():
+def test_streaming_engine_forward_mixed_reducer_non_reducer_heads_parity():
     torch.manual_seed(11)
     model = MixedHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 10, 12, device="cuda", dtype=torch.float64)
@@ -190,7 +190,7 @@ def test_scnn_forward_mixed_reducer_non_reducer_heads_parity():
     assert torch.allclose(streamed["reduced"], expected["reduced"], atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_forward_border_tiles_parity_small_image_large_tile():
+def test_streaming_engine_forward_border_tiles_parity_small_image_large_tile():
     torch.manual_seed(3)
     model = MixedHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 3, 4, device="cuda", dtype=torch.float64)
@@ -206,7 +206,7 @@ def test_scnn_forward_border_tiles_parity_small_image_large_tile():
     assert torch.allclose(streamed["reduced"], expected["reduced"], atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_backward_reducer_replay_consumed_debug_mode():
+def test_streaming_engine_backward_reducer_replay_consumed_debug_mode():
     torch.manual_seed(23)
     model = AllReducerHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -222,7 +222,7 @@ def test_scnn_backward_reducer_replay_consumed_debug_mode():
     scnn.backward(image, grad)
 
 
-def test_scnn_backward_structure_mismatch_error():
+def test_streaming_engine_backward_structure_mismatch_error():
     torch.manual_seed(29)
     model = MixedHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 6, 7, device="cuda", dtype=torch.float64)
@@ -236,7 +236,7 @@ def test_scnn_backward_structure_mismatch_error():
         scnn.backward(image, wrong_grad)
 
 
-def test_scnn_backward_reducer_head_gradient_shape_mismatch_error():
+def test_streaming_engine_backward_reducer_head_gradient_shape_mismatch_error():
     torch.manual_seed(31)
     model = MixedHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 8, 9, device="cuda", dtype=torch.float64)
@@ -253,7 +253,7 @@ def test_scnn_backward_reducer_head_gradient_shape_mismatch_error():
         scnn.backward(image, wrong_grad)
 
 
-def test_scnn_backward_requires_forward_for_reducer_heads():
+def test_streaming_engine_backward_requires_forward_for_reducer_heads():
     torch.manual_seed(41)
     model = AllReducerHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -275,14 +275,14 @@ def test_scnn_backward_requires_forward_for_reducer_heads():
         ("mean_head.1", ReducerAdapter),
     ],
 )
-def test_scnn_converts_reducer_heads_to_streaming_types(head_module_name, expected_streaming_type):
+def test_streaming_engine_converts_reducer_heads_to_streaming_types(head_module_name, expected_streaming_type):
     model = AllReducerHeadsNet().double().cuda().eval()
     scnn = _make_streaming(model, tile_size=4)
     assert isinstance(scnn.stream_module.get_submodule(head_module_name), expected_streaming_type)
 
 
 @pytest.mark.parametrize("learnable_r", [False, True])
-def test_scnn_gem_conversion_forward_backward_parity(learnable_r):
+def test_streaming_engine_gem_conversion_forward_backward_parity(learnable_r):
     torch.manual_seed(53 if learnable_r else 47)
     model = GeMHeadNet(learnable_r=learnable_r).double().cuda().eval()
     reference = GeMHeadNet(learnable_r=learnable_r).double().cuda().eval()
@@ -327,7 +327,7 @@ def test_scnn_gem_conversion_forward_backward_parity(learnable_r):
         assert torch.allclose(stream_grads["gem_head.1.r"], reference.gem_head[1].r.grad, atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_shared_r_gem_reducers_forward_backward_parity():
+def test_streaming_engine_shared_r_gem_reducers_forward_backward_parity():
     torch.manual_seed(59)
     model = SharedRGeMNet().double().cuda().eval()
     reference = SharedRGeMNet().double().cuda().eval()
@@ -393,7 +393,7 @@ def test_scnn_shared_r_gem_reducers_forward_backward_parity():
                                rtol=1e-9, atol=1e-11)
 
 
-def test_scnn_mixed_head_reducer_mapping_stable():
+def test_streaming_engine_mixed_head_reducer_mapping_stable():
     torch.manual_seed(61)
     model = MixedHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 13, 9, device="cuda", dtype=torch.float64)
@@ -415,7 +415,7 @@ def test_scnn_mixed_head_reducer_mapping_stable():
     assert torch.allclose(stream_second["reduced"], expected["reduced"], atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_multi_input_reducer_forward_odd_borders_with_mask_parity():
+def test_streaming_engine_multi_input_reducer_forward_odd_borders_with_mask_parity():
     torch.manual_seed(101)
     model = ValueLogitsHeadNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 13, device="cuda", dtype=torch.float64)
@@ -433,7 +433,7 @@ def test_scnn_multi_input_reducer_forward_odd_borders_with_mask_parity():
     assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_multi_input_reducer_backward_positional_input_parity_streaming_vs_nonstreaming():
+def test_streaming_engine_multi_input_reducer_backward_positional_input_parity_streaming_vs_nonstreaming():
     torch.manual_seed(103)
     model = ValueLogitsHeadNet().double().cuda().eval()
     reference = ValueLogitsHeadNet().double().cuda().eval()
@@ -484,7 +484,7 @@ def test_ngwp_passthrough_preserves_two_input_payload_order():
     assert streaming._last_output is installed_payload[0]
 
 
-def test_scnn_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_parity():
+def test_streaming_engine_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_parity():
     torch.manual_seed(137)
     model = NGWPMultiHeadNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -507,7 +507,7 @@ def test_scnn_four_ngwp_heads_regenerate_eight_tensor_tile_payload_and_forward_p
         assert torch.allclose(actual, wanted, atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_four_ngwp_heads_backward_replay_gradient_parity_for_both_inputs():
+def test_streaming_engine_four_ngwp_heads_backward_replay_gradient_parity_for_both_inputs():
     torch.manual_seed(139)
     model = NGWPMultiHeadNet().double().cuda().eval()
     reference = NGWPMultiHeadNet().double().cuda().eval()
@@ -544,7 +544,7 @@ def test_scnn_four_ngwp_heads_backward_replay_gradient_parity_for_both_inputs():
             ), name
 
 
-def test_scnn_single_input_reducers_compatibility_unchanged():
+def test_streaming_engine_single_input_reducers_compatibility_unchanged():
     torch.manual_seed(107)
     model = AllReducerHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 7, 15, device="cuda", dtype=torch.float64)
@@ -563,7 +563,7 @@ def test_scnn_single_input_reducers_compatibility_unchanged():
     assert torch.allclose(streamed_mean, expected_mean, atol=1e-11, rtol=1e-9)
 
 
-def test_scnn_releases_slide_references_after_backward():
+def test_streaming_engine_releases_slide_references_after_backward():
     scnn = _make_streaming(AllReducerHeadsNet().double().cuda().eval(), tile_size=4)
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
     mask = torch.ones(9, 11, dtype=torch.bool, device="cuda")
@@ -579,7 +579,7 @@ def test_scnn_releases_slide_references_after_backward():
     assert all(reducer.state.output_size is None and reducer.state.statistics is None for reducer in scnn._streaming_reducers)
 
 
-def test_scnn_releases_slide_references_after_inference_forward():
+def test_streaming_engine_releases_slide_references_after_inference_forward():
     scnn = _make_streaming(AllReducerHeadsNet().double().cuda().eval(), tile_size=4)
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
     mask = torch.ones(9, 11, dtype=torch.bool, device="cuda")
@@ -594,7 +594,7 @@ def test_scnn_releases_slide_references_after_inference_forward():
     assert all(reducer.state.output_size is None and reducer.state.statistics is None for reducer in scnn._streaming_reducers)
 
 
-def test_scnn_reuses_unchanged_input_transfer_for_backward(monkeypatch):
+def test_streaming_engine_reuses_unchanged_input_transfer_for_backward(monkeypatch):
     scnn = _make_streaming(AllReducerHeadsNet().double().cuda().eval(), tile_size=4)
     scnn.copy_to_gpu = True
     # Only the source is staged on the host. Every convolution uses CUDA.
@@ -615,7 +615,7 @@ def test_scnn_reuses_unchanged_input_transfer_for_backward(monkeypatch):
     assert len(transfers) == 1
 
 
-def test_scnn_multi_input_reducer_failure_on_shape_mismatch():
+def test_streaming_engine_multi_input_reducer_failure_on_shape_mismatch():
     torch.manual_seed(109)
     model = ValueLogitsHeadNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 9, device="cuda", dtype=torch.float64)
@@ -635,7 +635,7 @@ def test_scnn_multi_input_reducer_failure_on_shape_mismatch():
         )
 
 
-def test_scnn_multi_input_reducer_failure_on_input_order_mismatch():
+def test_streaming_engine_multi_input_reducer_failure_on_input_order_mismatch():
     torch.manual_seed(113)
     model = ValueLogitsHeadNet().double().cuda().eval()
     scnn = _make_streaming(model, tile_size=4)
@@ -663,7 +663,7 @@ def test_fused_attention_gem_adapter_captures_all_inputs():
         torch.testing.assert_close(actual, source, rtol=0, atol=0)
 
 
-def test_scnn_fused_attention_gem_six_payloads_produce_one_public_head():
+def test_streaming_engine_fused_attention_gem_six_payloads_produce_one_public_head():
     torch.manual_seed(131)
     model = FusedAttentionGeMHeadNet().double().cuda().eval()
     image = torch.rand(1, 3, 9, 11, device="cuda", dtype=torch.float64) + 0.05

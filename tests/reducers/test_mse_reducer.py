@@ -168,7 +168,7 @@ class _MSEHead(nn.Module):
 
 
 @pytest.mark.parametrize("use_softmax", [False, True])
-def test_scnn_shifted_tiles_forward_and_backward(use_softmax):
+def test_streaming_engine_shifted_tiles_forward_and_backward(use_softmax):
     torch.manual_seed(179)
     x = torch.randn(1, 3, 5, 7, dtype=torch.float64)
     upstream = torch.randn(1, 2, 1, 1, dtype=torch.float64)

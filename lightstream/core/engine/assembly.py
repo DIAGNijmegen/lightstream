@@ -294,7 +294,7 @@ class OutputAssembly:
         Returns
         -------
         list of int
-            Measured output indices with reducer auxiliary slots excluded.
+            Flattened output indices with reducer auxiliary slots excluded.
         """
         reducer_aux_indices = self._reducer_aux_indices()
         return [idx for idx in range(len(self.geometry.tile_output_shapes)) if idx not in reducer_aux_indices]
@@ -350,7 +350,7 @@ class OutputAssembly:
         Parameters
         ----------
         outputs : sequence of torch.Tensor or None
-            Stitching buffers in flattened statistics-output order.
+            Stitching buffers in flattened tile-output order.
         public_indices : iterable of int
             Flattened public head indices to check.
 
@@ -413,7 +413,7 @@ class OutputAssembly:
         Parameters
         ----------
         flat_outputs : sequence of torch.Tensor
-            Outputs from the first sampled tile in statistics-output order.
+            Outputs from the first tile in flattened tile-output order.
             Identity matches adapter inputs and outputs to slots.
 
         Notes
@@ -470,14 +470,14 @@ class OutputAssembly:
         image : torch.Tensor
             NCHW image supplying the batch size.
         output_heights, output_widths : sequence of int
-            Full spatial dimensions for each measured head.
+            Full spatial dimensions for each output head.
         result_device : torch.device
             Destination device for stitched buffers.
 
         Returns
         -------
         list of torch.Tensor or None
-            Mutable slots indexed by flattened statistics output.
+            Mutable slots indexed by flattened tile output.
         callable
             Allocator to invoke after reducer head discovery so it can exclude
             reducer-backed and auxiliary slots.
@@ -568,7 +568,7 @@ class OutputAssembly:
         Parameters
         ----------
         head_idx : int
-            Flattened statistics head index.
+            Flattened tile-output index.
         tile_input_y, tile_input_x : int
             Tile origin in full input pixels.
         sides : Sides
