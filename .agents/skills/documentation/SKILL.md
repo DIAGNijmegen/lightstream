@@ -5,6 +5,8 @@ description: Use for Lightstream MkDocs pages, geometry walkthroughs, extension 
 
 # Lightstream documentation
 
+**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Document registry leaf boundaries instead of keep overrides, fixed BatchNorm, current reference conversion, retired methods and numerical verdicts. Distinguish the historical T48 record from F08 evidence. Stephan alone approves T49.
+
 **[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Document direct and decorator registration, exact minimum sizing, frozen BatchNorm, channel-only normalization, retired imports and serialization implications. Provide runnable factory and example commands for Stephan with prerequisites and device limits. Require CUDA for NATTEN and prevent neighborhood attention CPU fallback.
 
 Read [the specification](../../../planning/refactor/plan.md) §9. Verify signatures on the integration branch.

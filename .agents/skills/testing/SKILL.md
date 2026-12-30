@@ -5,6 +5,8 @@ description: Use to migrate or review Lightstream tests, CI selection, inventory
 
 # Lightstream testing
 
+**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Cover real public preparation through FX, fresh and strict cache paths and changed configuration. Mocks alone cannot establish factory behavior. Migrate saliency and layer assertions before retiring helpers. Record selector changes for Sol. Keep full examples manual.
+
 **[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Cover grouped crops, raw merges, exact sizing, registry invalidation, pinned BatchNorm and channel gradients. Preserve meaningful assertions when retiring wrapper tests. Record dispositions and report selector changes to Sol. Keep full comparison examples outside pytest and CI for Stephan.
 
 For migration, locate affected entries in [the inventory](../../../planning/refactor/test-inventory.md) by file or symbol. Track each affected old file and function, expected outcome, device, destination and disposition. A parametrized definition may cover several guarantees.

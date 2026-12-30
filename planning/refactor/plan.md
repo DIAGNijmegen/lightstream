@@ -4,6 +4,17 @@ Approved specification for `refactor`, originally based on `e17d3c7`. The layout
 
 Lightstream should let a reader follow a model from PyTorch to streamed predictions and gradients. A contributor should be able to add an ordinary activation with one registration and verify it against PyTorch. The refactor must preserve the analytical mathematics, streaming behavior and performance of supported configurations.
 
+## E12 corrections
+
+[Post-T48 review, #545](issues/E12.md) supersedes conflicting examples and compatibility instructions below. The baseline is `bf31bcb`. Keep E11 behavior except for these explicit corrections. Findings from static review still need owner verification.
+
+- **F01 and F02.** Retire `add_keep_modules`, `add_modules_to_keep()` and `_extra_leaves` throughout setup, constructors, factories, tests and guidance. The measured generator used to substitute identities. FX leaf selection belongs to the registry. Use `leaf=True` with appropriate geometry and cache configuration for custom boundaries. Preserve strict identity on fresh and cached preparation. Exercise real public factories without downloads or model forwards. Keep ReLU, Sigmoid and Tanh on the shared pointwise rule.
+- **BatchNorm.** Stephan supplies suitable running statistics and a tile size, optionally setting eval and freezing himself. Streaming preparation still enforces fixed statistics and affine parameters, warns once on conflicting training requests and preserves gradients through inputs. No special tile calculation or changes to other normalization. Keep C03 guards and restoration. Simplify only where equivalent protection is demonstrated.
+- **F03 and F04.** Use `from_reference` and `to_reference` for specialized layers. Retire duplicated historical conversions and the direct legacy saliency hook after moving callers and assertions. Preserve optimizer identity, specialized backward behavior, live location data and backend adapters.
+- **F05.** Skip diagnostic traversal when debug logging is disabled. Reuse trusted bound data where safe. Maintain strict validation for external and changed inputs, FX tracing on hits and exact tile order.
+- **F06 and F07.** Distinguish diagnostic REVIEW from numerical PASS. Preserve failures, strict exit codes and original thresholds. Keep examples manual. Improve touched code, test descriptions and MkDocs within these boundaries. Defer broad assembly splits, metadata redesign and new spatial or multi-input features.
+- **F08.** Supplement the T48 record with actual revisions, owner evidence and missing checks. Preserve the five unresolved NATTEN discrepancies until supported conclusions are available. Only Stephan approves T49.
+
 ## E11 final contract
 
 [Consolidation and examples, #525](issues/E11.md) governs final behavior wherever earlier migration steps, sketches or issue cards differ. Keep the existing public preparation workflow, specialized gradients, optimizer bindings and supported multi-input and multi-output behavior. The following retirements are deliberate.

@@ -1,6 +1,6 @@
 # Working on Lightstream
 
-For refactor work, [E11](planning/refactor/issues/E11.md) and its [final contract](planning/refactor/plan.md#e11-final-contract) supersede earlier migration assumptions. Follow [E11 coordination](planning/refactor/orchestration.md#e11-coordination). The listener is offline until a fresh authorized handoff. Stephan alone runs and judges the manual examples. Their device choices do not grant agents permission to run models.
+For refactor work, [E12 corrections](planning/refactor/plan.md#e12-corrections) take precedence over earlier migration instructions. Keep the remaining E11 contract. Follow [E12 coordination](planning/refactor/orchestration.md#e12-coordination) and the [assigned F card](planning/refactor/issues/E12.md). Retire keep-module overrides, preserve automatic BatchNorm freezing and keep the listener offline. Stephan judges examples. F08 supplements the closed T48 before T49.
 
 Lightstream runs PyTorch models over overlapping tiles. Each final output position has one owner. Input gradients can receive contributions from several tiles.
 
@@ -12,7 +12,7 @@ For authorized delegation, reviews across agents, long sessions or usage audits,
 
 ## Refactor entry point
 
-C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. Follow the [review policy](planning/refactor/orchestration.md#review-policy) for evidence, escalation and branch protections.
+F01, F03–F05, F08, C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. Follow the [review policy](planning/refactor/orchestration.md#review-policy) for evidence, escalation and branch protections.
 
 For this refactor use the runbook. Consult the [tutorial](planning/refactor/tutorial.md) when needed. On every authorized start or resume, reconcile [tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373), live dependencies, PRs and the current `refactor` revision before dispatch. The [prompts](planning/refactor/prompts/start.md) are templates. Only act on the role and permissions the user actually grants.
 

@@ -17,6 +17,8 @@ The [specification](plan.md) controls technical requirements. File names and iss
 | D11 | [E11](plan.md#e11-final-contract) supersedes transitional imports and parallel geometry paths | One provider contract supports native merges, exact sizing and cache validation |
 | D12 | Freeze BatchNorm statistics and affine parameters while streaming. Retain channel-only LayerNorm and LayerScale gradients | Tile-local statistics change results. Upstream gradients remain necessary |
 | D13 | Stephan judges manual examples on supported devices. Require CUDA for NATTEN | Keep comparisons accessible without changing agent permissions |
+| D14 | [E12](plan.md#e12-corrections) retires keep-module overrides and duplicate layer and saliency entry points | Rebuilding a leaf registration can discard its cache configuration. Keep automatic BatchNorm enforcement |
+| D15 | Reserve PASS for checked numerical criteria and mark diagnostic-only output REVIEW | Finiteness alone cannot establish equivalence. Stephan judges examples and owns T49 |
 
 ## Revisiting a decision
 

@@ -2,7 +2,7 @@
 
 [Start here](README.md) · [Tracker](issues/R00.md) · [Dependency data](dependencies.yaml)
 
-Ready means no declared prerequisites. E11 was added after the initial publication. Check the [live queue](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) and [issue index](publication.md). Follow the [runbook](orchestration.md) before assigning work.
+Ready means no declared prerequisites. E11 and E12 were added after the initial publication. Check the [live queue](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) and [issue index](publication.md). Follow the [runbook](orchestration.md) before assigning work.
 
 ## E01 · Establish the CPU reference and audit existing coverage
 
@@ -101,7 +101,7 @@ Ready means no declared prerequisites. E11 was added after the initial publicati
 |---|---|---|
 | [T47](issues/T47.md) | Delete measured geometry and obsolete conversion dispatch | T37, T38, T39 |
 | [T48](issues/T48.md) | Verify the integrated branch and prepare release evidence | T46, T40, C09 |
-| [T49](issues/T49.md) | Review integration evidence and approve completion | T48 |
+| [T49](issues/T49.md) | Review integration evidence and approve completion | T48, F08 |
 
 ## E11 · Consolidate analytical streaming and restore the example workflows
 
@@ -117,14 +117,27 @@ Ready means no declared prerequisites. E11 was added after the initial publicati
 | [C08](issues/C08.md) | Restore all shipped comparison examples and public factories | C07 |
 | [C09](issues/C09.md) | Remove historical imports and finish test and documentation migration | C08 |
 
+## E12 · Finish registry migration, remove legacy helpers and reconcile release evidence
+
+| Task | Deliverable | Direct prerequisites |
+|---|---|---|
+| [F01](issues/F01.md) | Retire keep-module overrides and preserve registered cache identity | Ready |
+| [F02](issues/F02.md) | Cover public factory preparation and restore affected example paths | F01 |
+| [F03](issues/F03.md) | Consolidate specialized layer conversion on the reference interface | Ready |
+| [F04](issues/F04.md) | Migrate saliency checks and remove the legacy direct hook | Ready |
+| [F05](issues/F05.md) | Avoid eager tile diagnostics and redundant trusted binding | Ready |
+| [F06](issues/F06.md) | Distinguish diagnostic comparisons from numerical passes | F02 |
+| [F07](issues/F07.md) | Simplify touched engine and layer code and finish migration guidance | F03, F04, F05 |
+| [F08](issues/F08.md) | Reconcile post-T48 evidence and prepare Stephan’s final decision | F06, F07 |
+
 ## Earliest possible waves
 
 Each wave assumes all earlier work has landed. Dispatch as soon as direct prerequisites clear. Shared paths and available runners may limit concurrency.
 
-- **1** [T01](issues/T01.md), [T02](issues/T02.md), [T07](issues/T07.md), [C01](issues/C01.md), [C02](issues/C02.md), [C03](issues/C03.md), [C04](issues/C04.md)
-- **2** [T03](issues/T03.md), [T04](issues/T04.md), [C05](issues/C05.md)
-- **3** [T05](issues/T05.md), [T06](issues/T06.md), [C06](issues/C06.md)
-- **4** [T08](issues/T08.md), [T24](issues/T24.md), [T31](issues/T31.md), [C07](issues/C07.md)
+- **1** [T01](issues/T01.md), [T02](issues/T02.md), [T07](issues/T07.md), [C01](issues/C01.md), [C02](issues/C02.md), [C03](issues/C03.md), [C04](issues/C04.md), [F01](issues/F01.md), [F03](issues/F03.md), [F04](issues/F04.md), [F05](issues/F05.md)
+- **2** [T03](issues/T03.md), [T04](issues/T04.md), [C05](issues/C05.md), [F02](issues/F02.md), [F07](issues/F07.md)
+- **3** [T05](issues/T05.md), [T06](issues/T06.md), [C06](issues/C06.md), [F06](issues/F06.md)
+- **4** [T08](issues/T08.md), [T24](issues/T24.md), [T31](issues/T31.md), [C07](issues/C07.md), [F08](issues/F08.md)
 - **5** [T10](issues/T10.md), [T11](issues/T11.md), [T14](issues/T14.md), [T15](issues/T15.md), [T16](issues/T16.md), [T17](issues/T17.md), [T30](issues/T30.md), [C08](issues/C08.md)
 - **6** [T12](issues/T12.md), [T13](issues/T13.md), [T26](issues/T26.md), [T27](issues/T27.md), [T28](issues/T28.md), [C09](issues/C09.md)
 - **7** [T09](issues/T09.md), [T25](issues/T25.md)

@@ -1,6 +1,6 @@
 # Boundaries for parallel work
 
-[E11](plan.md#e11-final-contract) defines the final boundaries. The T-series sequence below describes migration. C02 owns registration and identity, C05–C06 own analytical sizing and provider math, C07 owns preparation reuse and replay, and C09 removes temporary shims after C08 migrates examples.
+[E12 corrections](plan.md#e12-corrections) retire measured-era keep overrides and duplicate conversions. The registry owns leaf boundaries, streaming preparation owns BatchNorm enforcement and Stephan owns numerical verdicts. [E11](plan.md#e11-final-contract) otherwise defines the final boundaries. The T-series sequence below describes migration. C02 owns registration and identity, C05–C06 own analytical sizing and provider math, C07 owns preparation reuse and replay, and C09 removes temporary shims after C08 migrates examples.
 
 See [specification §§2–7](plan.md) for contracts. The following map identifies the owner to consult before changing a shared boundary.
 

@@ -20,7 +20,7 @@ The start and resume prompts authorize implementation, GitHub updates and review
 ## First session
 
 1. Give Sol the start prompt. Check its first report for the current branch SHA, GitHub access, active claims, automatic CI triggers and available delegation tools.
-2. Sol checks the [Ready view](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) against the full project and actual integration evidence. Use [E11 coordination](orchestration.md#e11-coordination) for #525–534. Check C01–C04 for available work and T40 for overlapping edits. T48 waits for T46, T40 and C09.
+2. Sol checks the [Ready view](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) against the full project and actual integration evidence. Use [E12 coordination](orchestration.md#e12-coordination) for #545–553. Prioritize F01. Check live prerequisites, claims and shared files before adding any other assignment. T49 waits for both the closed T48 and the new F08 evidence.
 3. Sol creates separate worktrees and supplies the task, acceptance criteria, reviewer, test expectations and relevant skills to each worker. If Sol cannot select Terra, use the manual workflow above. Avoid opening two workers in the same checkout.
 4. Terra returns a commit, static findings and proposed owner checks. Sol reviews the diff, arranges independent review where required, opens or updates the PR against `refactor`, confirms the reviewed diff landed and records the SHA and pending owner checks.
 5. Inspect the first PRs for readable code, meaningful tests and understandable docs. Ask Sol to keep concurrency low if the review queue grows.

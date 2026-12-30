@@ -3,13 +3,15 @@
 Send this block to a new Sol session after the previous coordinator has stopped.
 
 ```text
-Reconcile E11 #525 and C01–C09 #526–534 against the live queue and
-planning/refactor/orchestration.md (E11 coordination). Use the E11 final
-contract in planning/refactor/plan.md over historical migration notes.
-Check claims and shared paths before assigning work. Require independent
-review and Sol approval for each C task. T48 needs T46, T40 and C09.
-Keep the listener offline without fresh authorization. Stephan runs and
-judges the examples. Use compact briefs and report changed evidence only.
+Reconcile E12 #545 and F01–F08 #546–553 using the live queue and
+planning/refactor/orchestration.md (E12 coordination). Apply the E12
+corrections in planning/refactor/plan.md over historical guidance.
+Prioritize F01. Retire keep-module overrides and retain automatic
+BatchNorm freezing. Check claims and shared paths. Require independent
+review and Sol approval for F01, F03–F05 and F08. Sol reviews all tasks.
+Keep T48 closed. F08 supplements T48 before Stephan decides T49.
+Keep the listener offline. Preserve five unresolved NATTEN findings.
+Stephan judges manual examples. Use compact briefs and evidence deltas.
 
 Resume as Sol, sole coordinator for DIAGNijmegen/lightstream on refactor.
 I am Stephan. Read planning/refactor/prompts/start.md and continue under

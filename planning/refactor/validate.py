@@ -24,10 +24,11 @@ def validate():
     manifest = yaml.safe_load(read(HERE / "dependencies.yaml"))
     labels = yaml.safe_load(read(HERE / "labels.yaml"))
     issues = manifest["issues"]
-    tasks = {key: row for key, row in issues.items() if key.startswith(("T", "C"))}
+    tasks = {key: row for key, row in issues.items() if key.startswith(("T", "C", "F"))}
     root = manifest["root"]
-    epics = {f"E{i:02}" for i in range(1, 12)}
+    epics = {f"E{i:02}" for i in range(1, 13)}
     task_ids = {f"T{i:02}" for i in range(1, 50)} | {f"C{i:02}" for i in range(1, 10)}
+    task_ids.update(f"F{i:02}" for i in range(1, 9))
     require(root == "R00" and set(issues) == epics | {root} | task_ids,
             "Unexpected tracker, epic or task IDs")
     require(set((HERE / "issues").glob("*.md")) ==
@@ -56,7 +57,7 @@ def validate():
         if key not in tasks:
             require(not deps and (key == root or parent == root), key)
             children = [k for k, item in issues.items() if item["parent"] == key]
-            listed = re.findall(r"^[-|] (?:\[ \] )?\[([TEC]\d{2})", card, re.M)
+            listed = re.findall(r"^[-|] (?:\[ \] )?\[([TECF]\d{2})", card, re.M)
             require(children and sorted(listed) == sorted(children), f"Children of {key}")
             if key in epics:
                 require(f"[{key} · {row['title']}]({key}.md)" in tracker, f"Tracker {key}")
@@ -74,7 +75,7 @@ def validate():
             ("Directly unblocks", [k for k, v in tasks.items() if key in v["blocked_by"]]),
         ]:
             line = next(s for s in card.splitlines() if s.startswith(f"**{field}**"))
-            require(re.findall(r"\[([TC]\d+)\]", line) == expected, f"{key} {field}")
+            require(re.findall(r"\[([TCF]\d+)\]", line) == expected, f"{key} {field}")
         dep_text = ", ".join(deps) or "Ready"
         for page, prefix in [(backlog, "issues/"), (read(HERE / issues[parent]["file"]), "")]:
             entry = f"| [{key}]({prefix}{key}.md) | {row['title']} | {dep_text} |"
@@ -98,7 +99,14 @@ def validate():
         if key.startswith("C"):
             require(issues[key]["parent"] == "E11" and "needs:agent-review" in issues[key]["labels"],
                     f"E11 review policy for {key}")
+    require(set(graph["T49"]) == {"T48", "F08"}, "T49 evidence")
+    for key in (k for k in tasks if k.startswith("F")):
+        independent = key in {"F01", "F03", "F04", "F05", "F08"}
+        require(tasks[key]["parent"] == "E12" and
+                ("needs:agent-review" in tasks[key]["labels"]) == independent,
+                f"E12 review policy for {key}")
     checkpoints = {
+        "F08": {f"F{i:02}" for i in range(1, 8)},
         "T04": {"T02"},
         "T22": {"T03", "T21", "T29", "T30", "T36"},
         "T32": {"T23", "T31"},
@@ -112,9 +120,9 @@ def validate():
     require(len(waves) == max(depths.values()), "Missing or extra waves")
     for number, (label, line) in enumerate(waves, 1):
         expected = sorted(k for k, depth in depths.items() if depth == number)
-        listed = re.findall(r"\[([TC]\d+)\]\(issues/\1\.md\)", line)
+        listed = re.findall(r"\[([TCF]\d+)\]\(issues/\1\.md\)", line)
         require(int(label) == number and sorted(listed) == expected, f"Wave {number}")
-    starts = re.findall(r"^\| \[([TC]\d+)\]", read(HERE / "README.md"), re.M)
+    starts = re.findall(r"^\| \[([TCF]\d+)\]", read(HERE / "README.md"), re.M)
     require(sorted(starts) == sorted(ready), "Initial candidates disagree")
 
     pages = list(HERE.rglob("*.md")) + [ROOT / "AGENTS.md"]

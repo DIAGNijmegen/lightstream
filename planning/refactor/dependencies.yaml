@@ -363,7 +363,7 @@ issues:
     title: "Review integration evidence and approve completion"
     file: issues/T49.md
     parent: "E10"
-    blocked_by: ["T48"]
+    blocked_by: ["T48","F08"]
     labels: ["type:verification","area:integration","risk:high","priority:P1","needs:human-review"]
   E11:
     title: "Consolidate analytical streaming and restore the example workflows"
@@ -425,3 +425,57 @@ issues:
     parent: "E11"
     blocked_by: ["C08"]
     labels: ["type:cleanup","area:integration","priority:P1","risk:high","needs:agent-review"]
+  E12:
+    title: "Finish registry migration, remove legacy helpers and reconcile release evidence"
+    file: issues/E12.md
+    parent: "R00"
+    blocked_by: []
+    labels: ["type:epic","area:integration","priority:P0"]
+  F01:
+    title: "Retire keep-module overrides and preserve registered cache identity"
+    file: issues/F01.md
+    parent: "E12"
+    blocked_by: []
+    labels: ["type:refactor","area:registry","priority:P0","risk:high","needs:agent-review"]
+  F02:
+    title: "Cover public factory preparation and restore affected example paths"
+    file: issues/F02.md
+    parent: "E12"
+    blocked_by: ["F01"]
+    labels: ["type:test","area:integration","priority:P0","risk:medium"]
+  F03:
+    title: "Consolidate specialized layer conversion on the reference interface"
+    file: issues/F03.md
+    parent: "E12"
+    blocked_by: []
+    labels: ["type:cleanup","area:layers","priority:P1","risk:high","needs:agent-review"]
+  F04:
+    title: "Migrate saliency checks and remove the legacy direct hook"
+    file: issues/F04.md
+    parent: "E12"
+    blocked_by: []
+    labels: ["type:cleanup","area:engine","priority:P1","risk:high","needs:agent-review"]
+  F05:
+    title: "Avoid eager tile diagnostics and redundant trusted binding"
+    file: issues/F05.md
+    parent: "E12"
+    blocked_by: []
+    labels: ["type:refactor","area:engine","priority:P1","risk:high","needs:agent-review"]
+  F06:
+    title: "Distinguish diagnostic comparisons from numerical passes"
+    file: issues/F06.md
+    parent: "E12"
+    blocked_by: ["F02"]
+    labels: ["type:refactor","area:integration","priority:P1","risk:medium"]
+  F07:
+    title: "Simplify touched engine and layer code and finish migration guidance"
+    file: issues/F07.md
+    parent: "E12"
+    blocked_by: ["F03","F04","F05"]
+    labels: ["type:cleanup","area:docs","priority:P2","risk:medium"]
+  F08:
+    title: "Reconcile post-T48 evidence and prepare Stephan’s final decision"
+    file: issues/F08.md
+    parent: "E12"
+    blocked_by: ["F06","F07"]
+    labels: ["type:verification","area:integration","priority:P1","risk:high","needs:agent-review"]

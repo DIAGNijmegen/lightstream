@@ -4,11 +4,11 @@
 
 The initial publication from [461c308](https://github.com/DIAGNijmegen/lightstream/commit/461c30828acbd1d1f5cc4dff6492cbca14c4281b) included one tracker, ten epics, 49 tasks, 59 parent links, 78 native dependencies and [23 labels](labels.yaml). Use the existing objects. GitHub holds live state. The [runbook](orchestration.md) covers reconciliation.
 
-With [E11](issues/E11.md) the local index covers 11 epics, 58 tasks, 70 cards including the tracker, 69 parent links and 88 direct dependencies.
+With [E12](issues/E12.md) the index covers 12 epics, 66 tasks, 79 cards including the tracker, 78 parent links and 96 direct dependencies.
 
 ## Views and status
 
-The added [agent review queue](https://github.com/DIAGNijmegen/lightstream/issues?q=is%3Aopen+label%3Aneeds%3Aagent-review) includes C01–C09 and the original review tasks. The open Human review view is reserved for T49. T08 retains its historical label.
+The added [agent review queue](https://github.com/DIAGNijmegen/lightstream/issues?q=is%3Aopen+label%3Aneeds%3Aagent-review) includes F01, F03–F05, F08, C01–C09 and the original review tasks. The open Human review view is reserved for T49. T08 retains its historical label.
 
 [Workflow](https://github.com/orgs/DIAGNijmegen/projects/79/views/2) · [Ready](https://github.com/orgs/DIAGNijmegen/projects/79/views/3) · [Blocked backlog](https://github.com/orgs/DIAGNijmegen/projects/79/views/4) · [Active claims](https://github.com/orgs/DIAGNijmegen/projects/79/views/5) · [Human review](https://github.com/orgs/DIAGNijmegen/projects/79/views/6) · [Epic progress](https://github.com/orgs/DIAGNijmegen/projects/79/views/7)
 
@@ -97,3 +97,12 @@ Use the stable ID for the local card and the linked number for GitHub. Issue num
 | [C07](issues/C07.md) | [#532](https://github.com/DIAGNijmegen/lightstream/issues/532) | Reuse validated analytical preparation results and simplify engine ownership |
 | [C08](issues/C08.md) | [#533](https://github.com/DIAGNijmegen/lightstream/issues/533) | Restore all shipped comparison examples and public factories |
 | [C09](issues/C09.md) | [#534](https://github.com/DIAGNijmegen/lightstream/issues/534) | Remove historical imports and finish test and documentation migration |
+| [E12](issues/E12.md) | [#545](https://github.com/DIAGNijmegen/lightstream/issues/545) | Finish registry migration, remove legacy helpers and reconcile release evidence |
+| [F01](issues/F01.md) | [#546](https://github.com/DIAGNijmegen/lightstream/issues/546) | Retire keep-module overrides and preserve registered cache identity |
+| [F02](issues/F02.md) | [#547](https://github.com/DIAGNijmegen/lightstream/issues/547) | Cover public factory preparation and restore affected example paths |
+| [F03](issues/F03.md) | [#548](https://github.com/DIAGNijmegen/lightstream/issues/548) | Consolidate specialized layer conversion on the reference interface |
+| [F04](issues/F04.md) | [#549](https://github.com/DIAGNijmegen/lightstream/issues/549) | Migrate saliency checks and remove the legacy direct hook |
+| [F05](issues/F05.md) | [#550](https://github.com/DIAGNijmegen/lightstream/issues/550) | Avoid eager tile diagnostics and redundant trusted binding |
+| [F06](issues/F06.md) | [#551](https://github.com/DIAGNijmegen/lightstream/issues/551) | Distinguish diagnostic comparisons from numerical passes |
+| [F07](issues/F07.md) | [#552](https://github.com/DIAGNijmegen/lightstream/issues/552) | Simplify touched engine and layer code and finish migration guidance |
+| [F08](issues/F08.md) | [#553](https://github.com/DIAGNijmegen/lightstream/issues/553) | Reconcile post-T48 evidence and prepare Stephan’s final decision |

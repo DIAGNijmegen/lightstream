@@ -5,6 +5,8 @@ description: Use for Lightstream streamed-versus-PyTorch output, gradient, salie
 
 # Lightstream numerical equivalence
 
+**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Use REVIEW for diagnostic-only differences. Require explicit satisfied criteria for PASS. Preserve failures and strict exit behavior. Track five NATTEN discrepancies separately until owner evidence resolves them. No listener or retries.
+
 **[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Use identical frozen BatchNorm on both paths. Compare input and trainable channel parameter gradients across shifted seams and repeated contributions. Record unexplained discrepancies for Stephan. He judges shipped examples separately. Pending evidence cannot justify replacing specialized gradients.
 
 Write tests without executing them. Follow the [execution policy](../../../planning/refactor/orchestration.md#execution-policy). Never run neural networks on CPU, especially NATTEN. Build the oracle from an independent unmodified model. Use identical input values, weights, mode, precision and upstream gradients. Preserve parameter sharing within each copy.

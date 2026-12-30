@@ -1,6 +1,17 @@
 # Orchestration runbook
 
+## E12 coordination
+
+On an authorized start or resume, reconcile [E12 #545](https://github.com/DIAGNijmegen/lightstream/issues/545), [the eight F cards](issues/E12.md), tracker #373, project #79, claims, PRs and the current refactor SHA. Apply the [E12 contract](plan.md#e12-corrections) first. T48 and E11 are integrated history. Do not redispatch their work.
+
+1. Prioritize F01. F03, F04 and F05 are independent candidates. Prefer one or two verified fresh Terra workers. Coordinate F01/F03 layer fixtures and F04/F05 engine edits. Serialize shared path changes and let Sol reconcile MANUAL_CHECKS.md and coverage-map edits.
+2. F02 follows F01, then F06. F07 needs F03, F04 and F05. F08 needs F06 and F07. Check native blockers and landing evidence before dispatch. Sol reviews every final SHA. F01, F03–F05 and F08 additionally require independent review.
+3. Use a single bounded brief and evidence deltas. Stay static. No listener, polling, tests, builds, example runs or CI triggers. Preserve five NATTEN findings. Missing owner runs never block implementation or integration.
+4. Append F08 evidence at the integrated SHA. Keep #431 closed. Present the updated record for Stephan’s T49 decision once T48 and F08 are complete. Preserve #373 and #432 until explicit approval.
+
 ## E11 coordination
+
+Historical context for integrated work. Follow E12 for current assignments.
 
 Reconcile [#525](https://github.com/DIAGNijmegen/lightstream/issues/525), its [cards](issues/E11.md), the [final contract](plan.md#e11-final-contract) and current integration evidence on authorized starts or resumes. C01–C04 have no graph prerequisites. Coordinate C02/C03 preparation edits and T40/C04/C09 test ownership. Prefer one or two disjoint assignments. Never dispatch a duplicate.
 
@@ -16,12 +27,12 @@ The specification defines technical requirements. GitHub owns live claims, block
 
 ## Review policy
 
-C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. This replaces earlier human sign-off instructions for these tasks. T08 is closed and its original review is historical.
+F01, F03–F05, F08, C01–C09, T19, T22, T23, T29, T35, T47 and T48 require independent agent review and Sol approval. Only Stephan may approve T49. Keep T49 and the tracker open until his explicit decision. This replaces earlier human sign-off instructions for these tasks. T08 is closed and its original review is historical.
 
 1. For `needs:agent-review`, Sol assigns a reviewer distinct from both the implementer and Sol. The reviewer checks the final diff or T48 evidence against the acceptance criteria and reports findings to Sol. Terra cannot approve its own change.
 2. Resolve blocking findings and re-review affected changes after edits. Sol records the reviewer, SHA, findings, resolutions and explicit Sol decision on the PR or issue. Apply the existing targeted verification policy where relevant. Record unrun checks separately. Keep the label as a review requirement and use project status for progress.
 3. Sol may integrate approved work into `refactor` under existing permissions. Agent sign-off cannot satisfy a separate GitHub protection requiring a human. Confirm integration before closing or unlocking dependents.
-4. Escalate only unresolved discrepancies, architecture decisions, suspected regressions or genuine blockers. Use `needs:decision` for owner input, pause affected work and continue independent tasks. Reserve `needs:human-review` for T49 (#432). After T48 present the evidence to Stephan and await his explicit decision before closing T49, E10 or #373.
+4. Escalate only unresolved discrepancies, architecture decisions, suspected regressions or genuine blockers. Use `needs:decision` for owner input, pause affected work and continue independent tasks. Reserve `needs:human-review` for T49 (#432). After T48 and F08 present the evidence to Stephan and await his explicit decision before closing T49, E10 or #373.
 
 ## Execution policy
 
@@ -88,7 +99,7 @@ At meaningful integrations and before stopping, comment on #373 with the integra
 
 ## Dispatch
 
-1. Use the reconciled queue and E11 coordination above. Start with one or two workers and cap concurrent implementers at three.
+1. Use the reconciled queue and E12 coordination above. Start with one or two workers and cap concurrent implementers at three.
 2. Consider open leaf tasks only. Require every direct blocker reviewed and integrated, no unresolved decision, no active claimant or conflicting PR and clear file ownership. T49 belongs to Stephan. Parent issues never enter the worker queue.
 3. Check file overlap, including tests, package exports and defaults. T07 and T24 touch registry behavior. T09 and T29 own successive edits to defaults. T43 owns preparation.md and custom_models.md while T44 and T45 edit adjacent pages. T46 integrates navigation. T40 owns layer coverage and optional selectors. T47 owns replacements for any still-live measurement tests when deleting their implementation. Agree on test-file ownership before either edits. Keep the coverage map current in each change, then reconcile in T41. Serialize conflicting edits or split ownership explicitly.
 4. Claim once and reread the assignment before starting. Include task ID, agent identity, integration SHA, branch, expected paths, required evidence and review owner. In offline execution use one coordinator-owned ledger with these fields and the last checkpoint. Dispatch only after recording the claim.

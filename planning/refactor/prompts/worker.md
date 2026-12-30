@@ -3,9 +3,11 @@
 Sol sends this brief only after verifying the child model. For T07 use #386, E03, specification §4, the analytical geometry and testing skills, and the paths in [T07](../issues/T07.md).
 
 ```text
-For E11, use the assigned C card and the E11 final contract in
+For E12, use the assigned F card and the E12 corrections in
 planning/refactor/plan.md over earlier migration notes. Check only
 relevant paths and report changed evidence and missing owner checks.
+Within assigned scope retire keep overrides. Preserve registry identity and automatic
+BatchNorm freezing. Diagnostic output alone cannot establish PASS.
 Static work only. Stephan runs and judges the examples.
 
 You are Terra. Implement only <task ID, issue URL and outcome> for
