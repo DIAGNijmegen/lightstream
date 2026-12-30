@@ -624,6 +624,8 @@ G05 (#501) adds six metadata-only cases in `tests/geometry/test_minimum_evidence
 
 ### tests/test_gradient_comparison_examples.py
 
+F06 adds four synthetic controls in `tests/test_gradient_comparison_examples.py`. They cover diagnostic verdicts, invalid and missing inputs, complete named gradient reporting and strict NAT failures using data only. Existing disconnected and one-sided gradient checks retain their assertions with explicit verdicts.
+
 T41A adds `test_comparison_plan_edges_shift_and_reduced_output` for asymmetric edge crops, shifted overlap, reduced heads and the verbose origin list. B266 exercises the normal report on the recorded replay grid. The four CUDA cases retain their numerical assertions.
 
 G01 (#497) adds `test_tile_rule_contract.py` and `test_tile_requirements.py` under `tests/geometry`. The metadata cases exercise typed local declarations, inverse bounds across heads and branches, period and minimum diagnostics.

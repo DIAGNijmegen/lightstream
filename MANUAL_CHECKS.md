@@ -61,7 +61,7 @@ Use the [integration report](planning/refactor/verification.md) to compare the h
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
 ```
 
-Expect eleven passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The eight metadata cases check missing gradients, name mapping, a synthetic optimizer step, disconnected heads, three accumulator configurations and default gate registration. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
+Expect fifteen passes and four CUDA deselections. The first three cases check both tile steps, output sizes and the shifted final crop. The twelve metadata cases check verdicts, invalid tensors, input wrappers, strict tolerance failures, missing gradients, name mapping, a synthetic optimizer step, disconnected heads, three accumulator configurations and default gate registration. Stop on a missing selector or a device error. The three planner cases last passed at [the T35 follow-up](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8120904761). Keep that earlier result tied to its revision.
 
 For a larger check, use section 5 for artifacts, the strict site and three data examples. Sections 3 and 4 require owner hardware. Record model parity, documentation and timing separately.
 
@@ -479,7 +479,7 @@ Expect 13 passes and 15 CUDA cases deselected. A rejected cache or provider must
 python -m pytest -ra -v -m cpu_safe tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/equivalence/test_diagnostics.py
 ```
 
-Expect 19 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
+Expect 23 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
 
 For a small overlap control use data only. Expect six passes. Capture must use the original tile coordinates even if the caller moves the box. A failed capture must clear the probe and leave the map intact. When the second tile supplies the only nonzero contribution, ownership must lose support. When both tiles contribute, the first value can survive while the sum is wrong.
 
@@ -515,7 +515,7 @@ Check the near-tile CNN argument pair first. Reject an exact single tile and acc
 python -m pytest -ra -v -m cpu_safe tests/test_gradient_comparison_examples.py
 ```
 
-Expect the metadata cases to pass with four model cases deselected. Confirm that the SSHR constructor passes the requested precision to all five reducers. The default now forwards `None` to the reducer. Specify `torch.float64` for the previous fixed double accumulation. A parameter disconnected on one path must fail even when both paths were allowed to omit it. These checks use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
+Expect twelve metadata passes with four model cases deselected. Synthetic differences without a criterion must say `REVIEW`. Empty strict comparisons, nonfinite gradients, malformed input shapes and missed tolerances must say `FAIL`. Confirm that the SSHR constructor passes the requested precision to all five reducers. The default now forwards `None` to the reducer. Specify `torch.float64` for the previous fixed double accumulation. A parameter disconnected on one path must fail even when both paths were allowed to omit it. These checks use stand-in parameters, synthetic gradients and a metadata-only tile grid. Verify that a missing gradient is reported and the mapped SGD step changes each parameter by -0.125. No attention installation is required. Check the shifted final row, exact final column and the reduced head without a spatial window.
 
 For the three T47 failures use the focused command below. Expect three passes. A stride-two convolution supplies the grid for twofold upsampling. Dilation changes the trailing border and the safe step. A variadic-input error means the attention guard hid the input signature. These checks use metadata only.
 
@@ -811,7 +811,7 @@ Expect a float32 case and a bfloat16 case. Unsupported bfloat16 can skip. Record
 
 ### How to read an example result
 
-The six tiling scripts use a separate reference. Use `--strict` to propagate an out-of-tolerance result. The NAT gradient path also tests each configured tolerance and its SGD update. For the other gradient scripts, review the printed discrepancies even if the exit code is zero. A missing connected gradient or a failed masked SSHR support check should stop the command. An intentionally disconnected branch must agree on both paths. Keep numerical acceptance with Stephan.
+The six tiling scripts use a separate reference. Use `--strict` to propagate an out-of-tolerance result. The NAT gradient path also tests each configured tolerance and its SGD update. For the other gradient scripts, `REVIEW` means the script measured a difference without a numerical threshold. A zero exit still requires inspection. `PASS` applies only to the named criteria and exclusions. `FAIL` requires the affected name, error, threshold if applicable and command. Keep the existing tolerances. A missing connected gradient or a failed masked SSHR support check should stop the command. An intentionally disconnected branch must agree on both paths. Keep numerical acceptance with Stephan.
 
 ### Full manual example inventory
 
