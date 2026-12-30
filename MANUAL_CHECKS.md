@@ -136,7 +136,7 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py test
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py::test_data_round_trip_rebinds_sizes_and_rejects_stale_identity -p no:cacheprovider
 ```
 
-Expect 14 passes across the two files. Seven cover planning. For a shifted final origin of (5, 5), the stride-two head must start at (2, 2). The valid output window can overlap a preceding tile. Inspect final ownership separately. The static boundary pins analytical schema 3. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients. The separate cache case should pass once. It checks that a new plan rebinds and that the decoder rejects a version 2 header. A stale saved plan needs regeneration before strict reuse. Disabling the pytest cache lets you run this group on a read-only checkout.
+Expect 15 passes across the two files. Eight cover planning. At INFO the diagnostic helpers should make zero traversals. At DEBUG each should list the same two origins in replay order. For a shifted final origin of (5, 5), the stride-two head must start at (2, 2). The valid output window can overlap a preceding tile. Inspect final ownership separately. The static boundary pins analytical schema 3. The 25 × 31 image has nine origins and ends at (14, 18). The joint step is (12, 12) even when the smallest allowed span is 18. A gap at the edge, a step of 18 or an unexpected output size points to a planning regression. These cases use dimensions and stored geometry. They do not measure streamed gradients. The separate cache case should pass once. It checks that a new plan rebinds and that the decoder rejects a version 2 header. A stale saved plan needs regeneration before strict reuse. Disabling the pytest cache lets you run this group on a read-only checkout.
 
 For the T35 image-binding regression first run the focused selection below. It uses shape metadata and rejects any attention execution.
 
@@ -144,7 +144,7 @@ For the T35 image-binding regression first run the focused selection below. It u
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop -p no:cacheprovider
 ```
 
-Expect eight passes. Both inspectable windows must follow actual origins on the shorter final tile. A rejected step keyword blocks image traversal before the first tile. Verify that row and column steps stay distinct and the shifted attention crop reaches (9, 10). For the private dilation-two fixture, three taps need six positions to cover both residues. The 9 by 11 grid should lose two positions per side and allow a 5 by 7 step. An error requiring unit dilation during private preparation points to the wrong sizing rule. The built-in provider must continue to reject dilation two. This selection uses metadata only and needs no GPU or attention backend.
+Expect nine passes. Both inspectable windows must follow actual origins on the shorter final tile. A rejected step keyword blocks image traversal before the first tile. Verify that row and column steps stay distinct and the shifted attention crop reaches (9, 10). For the private dilation-two fixture, three taps need six positions to cover both residues. The 9 by 11 grid should lose two positions per side and allow a 5 by 7 step. An error requiring unit dilation during private preparation points to the wrong sizing rule. The built-in provider must continue to reject dilation two. This selection uses metadata only and needs no GPU or attention backend.
 
 Seven geometry cases check call-site identity, cache compatibility, the analytical import boundary and snapshots of output structure and lost borders. Mutating the original top border from 1 to 7 must leave the saved border at 1. Treat the stored border as read-only. Reuse across image sizes is scheduled for T18.
 
@@ -306,7 +306,7 @@ Expect 19 passes before any eager model call. Register two reducers in reverse o
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_backward_plan_contract.py tests/geometry/test_alignment_controls.py
 ```
 
-Expect 23 passes and zero skips. A width of 10 with opposing losses of three leaves a common step of four. Independent heads can each advance seven. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
+Expect 24 passes and zero skips. An external call with a different target must fail both backward propagation and finalization. A width of 10 with opposing losses of three leaves a common step of four. Independent heads can each advance seven. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
 
 For the public tile-independent API and the retained square report, use FX proxies, meta parameters and static call records only.
 
@@ -372,7 +372,7 @@ Expect four metadata passes. The original configurations require 5 by 13 and 7 b
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 49 passes without skips. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 50 passes without skips. Cold preparation and strict reuse each bind and validate the forward plan once. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Public preparation and cache reuse
 
@@ -493,7 +493,7 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency.py -p no:cachepro
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py tests/engine/test_engine_config_cache.py tests/modules/test_tile_cache_store.py tests/preparation/test_analytical_setup.py
 ```
 
-Expect 63 passes and 13 deselections. Stephan reported 60 passes and two failures at T47 before the fixture corrections. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
+Expect 64 passes and 13 deselections. Stephan reported 60 passes and two failures at T47 before the fixture corrections. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.py
