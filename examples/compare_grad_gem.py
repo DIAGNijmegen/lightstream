@@ -13,6 +13,8 @@ from gradient_comparison import (
     snapshot,
     report_tensor,
     report_gradients,
+    finish_comparison,
+    missing_input_gradients,
 )
 
 
@@ -90,20 +92,20 @@ def main():
     ) and ok
     if args.input_grad:
         saliency = getattr(engine, "saliency_map", None)
-        if saliency is None or ref_image.grad is None:
+        if missing_input_gradients(saliency, ref_image.grad):
             ok = False
-            print("Input gradient: MISSING")
         else:
             ok = report_tensor(
                 "Input gradient",
                 saliency.to(device=device, dtype=dtype),
                 ref_image.grad,
             ) and ok
+    else:
+        print("Input gradient: SKIPPED (--no-input-grad)")
     print(
         f"Backbone timings (seconds): streaming forward={sf:.3f}, backward={sb:.3f}; normal forward={nf:.3f}, backward={nb:.3f}"
     )
-    if not ok:
-        raise SystemExit("Comparison failed: missing or invalid diagnostics")
+    finish_comparison(ok)
 
 
 if __name__ == "__main__":
