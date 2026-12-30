@@ -227,17 +227,20 @@ def bind_forward_plan(geometry, calls):
     validator's responsibility, before this binding step.
     """
     calls = tuple(calls)
+    _validate_forward_calls(geometry, calls)
+    return BoundForwardPlan(geometry, tuple(call.registration.geometry for call in calls))
+
+
+def _validate_forward_calls(geometry, calls):
+    """Check call identities without constructing a disposable binding."""
     instructions = geometry.output_size_transforms
     if not instructions or len(instructions) - 1 != len(calls):
         raise ValueError("forward plan does not match resolved call count")
-    providers = []
     for instruction, call in zip(instructions[1:], calls):
         call_id, target, inputs, identity, _ = instruction
         if (call_id, target, inputs, identity) != (
                 call.call_id, call.target, tuple(call.input_ids), call.registration.cache_identity):
             raise ValueError(f"{call.call_id}: cached forward call identity mismatch")
-        providers.append(call.registration.geometry)
-    return BoundForwardPlan(geometry, tuple(providers))
 
 
 def plan_resolved_trace(trace, tile_size, channels, geometry=None):

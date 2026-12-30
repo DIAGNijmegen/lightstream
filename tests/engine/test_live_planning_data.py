@@ -151,3 +151,33 @@ def test_inspection_windows_follow_actual_tile_origin_not_nominal_edge_snap():
     assert first[:2] == (0, 0) and last[:2] == (8, 8)
     assert short_view.windows(*first) == ((0, 0, 7, 7), (0, 0, 6, 6))
     assert short_view.windows(*last) == ((9, 9, 13, 13), (10, 10, 13, 13))
+
+
+def test_tile_start_logging_only_traverses_at_debug(caplog):
+    """Disabled diagnostics never consume the replay iterable."""
+    import logging
+
+    from lightstream.core.engine import planning
+
+    class CountingTiles:
+        def __init__(self):
+            self.traversals = 0
+
+        def __iter__(self):
+            self.traversals += 1
+            yield 2, 3, None
+            yield 5, 7, None
+
+    tiles = CountingTiles()
+    with caplog.at_level(logging.INFO, logger=planning.logger.name):
+        planning._log_forward_tile_starts(tiles)
+        planning._log_backward_tile_starts(tiles)
+    assert tiles.traversals == 0
+    with caplog.at_level(logging.DEBUG, logger=planning.logger.name):
+        planning._log_forward_tile_starts(tiles)
+        planning._log_backward_tile_starts(tiles)
+    assert tiles.traversals == 2
+    assert [record.getMessage() for record in caplog.records] == [
+        "forward tile starts: [(2, 3), (5, 7)]",
+        "backward tile starts: [(2, 3), (5, 7)]",
+    ]

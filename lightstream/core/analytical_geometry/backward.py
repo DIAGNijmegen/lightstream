@@ -37,13 +37,19 @@ def propagate_backward(bound_plan, calls):
         envelopes, not ownership or complete-gradient guarantees. Overlapping
         resampling contributions must be accumulated by replay.
     """
-    from .forward import bind_forward_plan
+    from .forward import _validate_forward_calls
+
+    calls = tuple(calls)
+    _validate_forward_calls(bound_plan.geometry, calls)
+    return _propagate_backward_trusted(bound_plan, calls)
+
+
+def _propagate_backward_trusted(bound_plan, calls):
+    """Propagate calls already bound in the current planning transaction."""
     from .model_geometry import _snapshot_grid
     from .operators.base import ForwardGeometry, OperatorContext, SpatialOperand
 
-    calls = tuple(calls)
     geometry = bound_plan.geometry
-    bind_forward_plan(geometry, calls)
     image_id, heads = geometry.output_size_transforms[0]
     head_bounds = [Lost(grid.lost.top, grid.lost.left, grid.lost.bottom, grid.lost.right)
                    for grid in geometry.output_grids]
