@@ -72,7 +72,7 @@ def gpu():
 
 
 @pytest.mark.cuda
-def test_scnn_input_resolution_mask_for_input_resolution_reducer(gpu):
+def test_streaming_engine_input_resolution_mask_for_input_resolution_reducer(gpu):
     torch.manual_seed(115)
     model = AllReducerHeadsNet().double().cuda().eval()
     image = torch.randn(1, 3, 8, 10, device="cuda", dtype=torch.float64)
@@ -91,7 +91,7 @@ def test_scnn_input_resolution_mask_for_input_resolution_reducer(gpu):
     assert torch.allclose(streamed_mean, expected_mean, atol=1e-11, rtol=1e-9)
 
 @pytest.mark.cuda
-def test_scnn_downsampled_reducer_mask_matches_reduced_feature_map(gpu):
+def test_streaming_engine_downsampled_reducer_mask_matches_reduced_feature_map(gpu):
     torch.manual_seed(117)
     model = DownsampledReducerNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -107,7 +107,7 @@ def test_scnn_downsampled_reducer_mask_matches_reduced_feature_map(gpu):
     assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
 
 @pytest.mark.cuda
-def test_scnn_downsampled_reducer_resizes_input_domain_mask(gpu):
+def test_streaming_engine_downsampled_reducer_resizes_input_domain_mask(gpu):
     torch.manual_seed(118)
     model = DownsampledReducerNet(mask_resize=True).double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)
@@ -129,7 +129,7 @@ def test_scnn_downsampled_reducer_resizes_input_domain_mask(gpu):
     assert torch.allclose(streamed, expected, atol=1e-11, rtol=1e-9)
 
 @pytest.mark.cuda
-def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain(gpu):
+def test_streaming_engine_multi_head_masks_are_resized_in_each_reducer_output_domain(gpu):
     torch.manual_seed(120)
     model = MultiResolutionReducerNet().double().cuda().eval()
     image = torch.randn(1, 3, 17, 19, device="cuda", dtype=torch.float64)
@@ -153,7 +153,7 @@ def test_scnn_multi_head_masks_are_resized_in_each_reducer_output_domain(gpu):
         assert torch.equal(prepared, expected)
 
 @pytest.mark.cuda
-def test_scnn_too_small_reducer_mask_fails_at_reducer_slice_site(gpu):
+def test_streaming_engine_too_small_reducer_mask_fails_at_reducer_slice_site(gpu):
     torch.manual_seed(119)
     model = DownsampledReducerNet().double().cuda().eval()
     image = torch.randn(1, 3, 9, 11, device="cuda", dtype=torch.float64)

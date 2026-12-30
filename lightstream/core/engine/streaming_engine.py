@@ -376,7 +376,7 @@ class StreamingEngine(torch.nn.Module):
 
     @property
     def output_strides(self):
-        """Return immutable spatial strides in flattened statistics-output order.
+        """Return immutable spatial strides in flattened tile-output order.
 
         Returns
         -------
@@ -398,12 +398,12 @@ class StreamingEngine(torch.nn.Module):
 
     @property
     def output_metadata(self):
-        """Return immutable diagnostics for the flattened statistics outputs.
+        """Return immutable diagnostics for the flattened tile outputs.
 
         Returns
         -------
         tuple of mapping
-            One entry per statistics output, with its path, spatial stride, and
+            One entry per tile output, with its path, spatial stride, and
             planned tile shape.
         """
         return self.geometry.output_metadata

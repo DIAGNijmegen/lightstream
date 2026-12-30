@@ -99,22 +99,52 @@ def register_pointwise(registry):
                               geometry=plain, leaf=True, module_configuration=_builtin_module_configuration)
     registry.register_functions(F.gelu, F.softplus, torch.relu, torch.sigmoid, torch.logit, geometry=plain)
     registry.register_methods("sigmoid", "logit", geometry=plain)
-    registry.register_module(nn.BatchNorm2d, geometry=PointwiseGeometry(validate_batch_norm), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(nn.Dropout, geometry=PointwiseGeometry(validate_dropout), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(ChannelLayerNorm, geometry=PointwiseGeometry(validate_channel_layer_norm), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(
+        nn.BatchNorm2d, geometry=PointwiseGeometry(validate_batch_norm), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        nn.Dropout, geometry=PointwiseGeometry(validate_dropout), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        ChannelLayerNorm, geometry=PointwiseGeometry(validate_channel_layer_norm), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
     norm = PointwiseGeometry(validate_layer_norm)
-    registry.register_module(nn.LayerNorm, geometry=norm, leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(
+        nn.LayerNorm, geometry=norm, leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
     registry.register_function(F.layer_norm, geometry=norm)
-    registry.register_module(nn.Linear, geometry=LinearGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(
+        nn.Linear, geometry=LinearGeometry(), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
 
 
 def register_spatial(registry):
     """Register spatial windows and integer interpolation."""
-    registry.register_module(nn.Conv2d, geometry=ConvolutionGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(nn.MaxPool2d, geometry=PoolingGeometry("max"), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(nn.AvgPool2d, geometry=PoolingGeometry("average"), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(nn.Upsample, geometry=InterpolationGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
-    registry.register_module(NeighborhoodAttention2D, geometry=NeighborhoodAttentionGeometry(), leaf=True, module_configuration=_builtin_module_configuration)
+    registry.register_module(
+        nn.Conv2d, geometry=ConvolutionGeometry(), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        nn.MaxPool2d, geometry=PoolingGeometry("max"), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        nn.AvgPool2d, geometry=PoolingGeometry("average"), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        nn.Upsample, geometry=InterpolationGeometry(), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
+    registry.register_module(
+        NeighborhoodAttention2D, geometry=NeighborhoodAttentionGeometry(), leaf=True,
+        module_configuration=_builtin_module_configuration,
+    )
 
 
 def register_structural(registry):

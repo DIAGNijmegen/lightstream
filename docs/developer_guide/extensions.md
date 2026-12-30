@@ -322,6 +322,8 @@ class TiledCalibration(nn.Module):
 
 The decorator reads `reference_type` from the replacement class. For direct registration, remove the decorator and call `registry.register_streaming_layer(TiledCalibration, geometry=PointwiseGeometry(), leaf=True)` after the definition. Choose one form. The transaction supplies a `ForwardGeometry` binding for this external layer and restores the original module object on disable. The unregistered reference avoids adding a duplicate child to the state dictionary.
 
+Built-in conversions retain separate transfer paths: convolution, interpolation and reducer adapters restore different reference objects, while channel normalization retains its child and LayerScale retains its parameter bindings. Hook dictionaries are shared to keep removable handles valid. Check both installation and restoration before consolidating these paths.
+
 A trainable replacement must share the original parameters and buffers, retain aliases, dtype, device, modes, registrations and hooks, and restore the current state to the original object. Check optimizer identity across disable and enable. The fixed scalar here keeps the example focused on tile lifetime. For a parameterized implementation see `lightstream/core/layers/conv.py`.
 
 ### Choose callback scope
