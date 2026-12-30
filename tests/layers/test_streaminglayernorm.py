@@ -109,7 +109,6 @@ def test_registered_channel_norm_owns_children_and_preserves_siblings():
     norm, activation = model[0]
     child = norm.norm
     constructor = StreamingConstructor(model, tile_size=32, verbose=False)
-    constructor.add_modules_to_keep([ChannelLayerNorm])
     engine = constructor.prepare_streaming_model()
     assert isinstance(model[0][0], StreamingChannelLayerNorm)
     assert isinstance(child, torch.nn.LayerNorm) and child.eps == 1e-6

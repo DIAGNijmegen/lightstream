@@ -15,8 +15,6 @@ def _prepare(
     options: dict[str, Any],
 ) -> StreamingEngine:
     """Prepare a fresh TestNet with the caller's additional layer rules."""
-    options = dict(options)
-    options["add_keep_modules"] = [nn.BatchNorm2d, *(options.pop("add_keep_modules", None) or [])]
     return prepare_streaming(build, tile_size=tile_size, **options)
 
 

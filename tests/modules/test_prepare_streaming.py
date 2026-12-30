@@ -102,7 +102,7 @@ def test_direct_engine_checkpoint_and_lightning_engine_factory(tmp_path):
 
 @pytest.mark.parametrize("variant", ["18", "34", "50"])
 @pytest.mark.cpu_safe
-def test_resnet_factory_forwards_weights_options_and_keeps_batch_norm(monkeypatch, variant):
+def test_resnet_factory_forwards_weights_options(monkeypatch, variant):
     from lightstream.models.resnet import factories
     captured = {}
     def builder(**kwargs):
@@ -118,10 +118,10 @@ def test_resnet_factory_forwards_weights_options_and_keeps_batch_norm(monkeypatc
     weights = getattr(factories, "ResNet" + variant + "_Weights").DEFAULT
     factory = getattr(factories, "streaming_resnet" + variant)
     result = factory(tile_size=32, weights=weights, progress=False,
-                     model_kwargs={"num_classes": 2}, add_keep_modules=None)
+                     model_kwargs={"num_classes": 2})
     assert result == "engine"
     assert captured["kwargs"] == {"weights": weights, "progress": False, "num_classes": 2}
-    assert nn.BatchNorm2d in captured["options"]["add_keep_modules"]
+    assert "add_keep_modules" not in captured["options"]
 
 
 @pytest.mark.cpu_safe
@@ -189,7 +189,7 @@ def test_custom_family_factories_use_existing_recipes(monkeypatch):
     sshr_model = sshr_factories.streaming_sshr(encoder="resnet34", tile_size=24, weights=None)
     assert wss_model.recipe["encoder"] == "resnet18"
     assert sshr_model.recipe["encoder"] == "resnet34"
-    assert all(nn.BatchNorm2d in options["add_keep_modules"] for _, _, options in captures)
+    assert all("add_keep_modules" not in options for _, _, options in captures)
     assert testnet_factories.streaming_testnet(tile_size=32) is not None
     assert testnet_factories.streaming_testnet_segment(tile_size=32) is not None
 

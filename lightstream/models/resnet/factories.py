@@ -47,8 +47,6 @@ def _prepare_resnet(
         model = builder(weights=weights, progress=progress, **(model_kwargs or {}))
         return split_resnet(model)
 
-    options = dict(options)
-    options["add_keep_modules"] = [nn.BatchNorm2d, *(options.pop("add_keep_modules", None) or [])]
     return prepare_streaming(build, tile_size=tile_size, **options)
 
 
