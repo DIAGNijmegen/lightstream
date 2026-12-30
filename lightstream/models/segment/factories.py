@@ -50,6 +50,4 @@ def streaming_wss(
         return WSS(encoder=encoder, weights=weights,
                    reducer_accumulator_dtype=reducer_accumulator_dtype)
 
-    options = dict(options)
-    options["add_keep_modules"] = [nn.BatchNorm2d, *(options.pop("add_keep_modules", None) or [])]
     return prepare_streaming(build, tile_size=tile_size, **options)

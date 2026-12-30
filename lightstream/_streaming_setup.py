@@ -242,18 +242,8 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
     tile = (height, width)
     registry = production_registry() if registry is None else registry
     options = dict(constructor_options or {})
-    keep = options.pop("add_keep_modules", ()) or ()
-    if keep:
-        registry = registry.copy()
-        for target in keep:
-            if not isinstance(target, type) or not issubclass(target, torch.nn.Module):
-                raise TypeError("add_keep_modules entries must be module types")
-            rule = registry.resolve_module(target)
-            if rule is None:
-                raise ValueError(f"{target.__module__}.{target.__qualname__}: register geometry in the registry before using add_keep_modules")
-            registry._insert("module", (target,), rule.geometry, leaf=True,
-                             include_subclasses=rule.include_subclasses,
-                             streaming_layer=rule.streaming_layer, replace=True)
+    if "add_keep_modules" in options:
+        raise ValueError("add_keep_modules has been retired. Register custom boundaries with leaf=True in the registry.")
     cache_only = options.pop("cache_only", cache_only)
     if type(cache_only) is not bool:
         raise ValueError("cache_only must be a bool")

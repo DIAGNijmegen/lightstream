@@ -197,3 +197,34 @@ def test_decorator_keeps_module_configuration_on_only_its_registry():
     with pytest.raises(TypeError, match="module_configuration"):
         registry.register_module(Child, geometry=Provider(), module_configuration=1)
     assert registry.resolve_module(Child) is None
+
+
+def test_copy_preserves_complete_streaming_registration():
+    """Copies retain provider identity, leaf policy, configuration and binding."""
+    registry = OperatorRegistry()
+    provider = Provider()
+    describe = lambda module: ("configured",)
+
+    class StreamingBase:
+        reference_type = Base
+
+    registry.register_streaming_layer(StreamingBase, geometry=provider, leaf=True,
+                                      include_subclasses=True, module_configuration=describe)
+    copied = registry.copy()
+    original = registry.resolve_module(Base)
+    registration = copied.resolve_module(Child)
+    assert registration is original
+    assert registration.geometry is provider and registration.geometry.version == 1
+    assert registration.leaf and registration.include_subclasses
+    assert registration.module_configuration is describe
+    assert registration.streaming_layer is StreamingBase
+    assert registration.cache_identity == original.cache_identity
+
+
+def test_builtin_activations_share_pointwise_geometry():
+    from lightstream.core.defaults import production_registry
+
+    registry = production_registry()
+    rules = [registry.resolve_module(target) for target in (nn.ReLU, nn.Sigmoid, nn.Tanh)]
+    assert all(rule.leaf for rule in rules)
+    assert rules[0].geometry is rules[1].geometry is rules[2].geometry

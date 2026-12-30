@@ -7,7 +7,6 @@ from torch import nn
 
 from lightstream.streaming import prepare_streaming
 from lightstream.core.engine.streaming_engine import StreamingEngine
-from lightstream.core.layers import NeighborhoodAttention2D
 from . import nchw as models
 
 
@@ -30,8 +29,6 @@ def _prepare(
             raise ValueError("Streaming NAT requires stochastic rates to be zero: " + ", ".join(invalid))
         return builder(pretrained=pretrained, **kwargs)
 
-    options = dict(options)
-    options["add_keep_modules"] = [NeighborhoodAttention2D, *(options.pop("add_keep_modules", None) or [])]
     return prepare_streaming(build, tile_size=tile_size, **options)
 
 
