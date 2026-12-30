@@ -169,7 +169,7 @@ class StreamingUpsample2d(nn.Module):
             raise ValueError("Interpolation geometry scale must match the reference fixed scale")
         if mode != module.mode:
             raise ValueError("Interpolation geometry mode must match the reference")
-        layer = cls.from_torch_upsample(module)
+        layer = cls._from_native_config(module)
         layer.scale_factor_hw = scale
         layer.pre_upsample_output_stride = torch.tensor((1, *pre_stride))
         layer.output_stride = torch.tensor((1, *post_stride))
@@ -197,7 +197,7 @@ class StreamingUpsample2d(nn.Module):
         """Restore the original native object and current interpolation settings."""
         module = getattr(self, "_reference_module", None)
         if module is None:
-            module = self.to_torch_upsample()
+            module = self._native_from_config()
         for name in ("size", "scale_factor", "mode", "align_corners", "recompute_scale_factor"):
             setattr(module, name, getattr(self, name))
         module._parameters = self._parameters.copy()
@@ -246,7 +246,7 @@ class StreamingUpsample2d(nn.Module):
         )
 
     @classmethod
-    def from_torch_upsample(cls, module: nn.Upsample) -> "StreamingUpsample2d":
+    def _from_native_config(cls, module: nn.Upsample) -> "StreamingUpsample2d":
         return cls(
             size=module.size,
             scale_factor=module.scale_factor,
@@ -255,7 +255,7 @@ class StreamingUpsample2d(nn.Module):
             recompute_scale_factor=module.recompute_scale_factor,
         )
 
-    def to_torch_upsample(self) -> nn.Upsample:
+    def _native_from_config(self) -> nn.Upsample:
         return nn.Upsample(
             size=self.size,
             scale_factor=self.scale_factor,

@@ -55,14 +55,16 @@ def test_streaming_layer_scale_round_trip_preserves_state_dict_metadata():
     module.weight.requires_grad = False
     module.weight.data.copy_(torch.arange(3, dtype=torch.float64).view(1, 3, 1, 1))
 
-    streaming = StreamingLayerScale.from_layer_scale(module)
+    streaming = StreamingLayerScale.from_reference(module, None)
+    assert streaming.weight is module.weight
     assert list(streaming.state_dict()) == ["weight"]
     assert streaming.weight.dtype == module.weight.dtype
     assert streaming.weight.device == module.weight.device
     assert streaming.weight.requires_grad is False
     torch.testing.assert_close(streaming.weight, module.weight)
 
-    restored = streaming.to_layer_scale()
+    restored = streaming.to_reference()
+    assert restored is module and restored.weight is streaming.weight
     assert list(restored.state_dict()) == ["weight"]
     assert restored.weight.dtype == module.weight.dtype
     assert restored.weight.requires_grad is False

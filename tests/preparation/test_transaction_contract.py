@@ -186,3 +186,38 @@ def test_stale_trace_identity_is_rejected_before_mutation():
     with pytest.raises(ValueError, match="Stale traced module identity"):
         tx.install()
     assert model.a is not stale
+
+
+@pytest.mark.cpu_safe
+def test_failed_install_restores_aliases_tied_parameters_hooks_and_optimizer():
+    """A later conversion failure must not break external bindings."""
+    class Failure:
+        @classmethod
+        def from_reference(cls, module, geometry):
+            raise RuntimeError("injected second failure")
+
+    model = nn.Module()
+    model.first = LayerScale(2).double().eval()
+    model.alias = model.first
+    model.second = LayerScale(2).double()
+    model.second.weight = model.first.weight
+    first, second = model.first, model.second
+    weight = first.weight
+    weight.grad = torch.ones_like(weight)
+    gradient = weight.grad
+    optimizer = torch.optim.SGD([weight], lr=0.1)
+    handle = first.register_forward_hook(lambda module, args, output: None)
+    hooks = first._forward_hooks
+    tx = InstallationTransaction(
+        model, trace(call("a", "first"), call("b", "second", Failure)),
+        {"a": object(), "b": object()},
+    )
+    with pytest.raises(RuntimeError, match="injected second failure"):
+        tx.install()
+    assert model.first is model.alias is first and model.second is second
+    assert first.weight is second.weight is weight
+    assert weight.grad is gradient and optimizer.param_groups[0]["params"][0] is weight
+    assert weight.dtype == torch.float64 and not first.training and second.training
+    assert first._forward_hooks is hooks and len(hooks) == 1
+    handle.remove()
+    assert not hooks

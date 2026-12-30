@@ -208,47 +208,6 @@ class StreamingConv2d(_ConvNd):
         self.reset()
 
     @classmethod
-    def from_torch_conv2d(cls, module: nn.Conv2d) -> "StreamingConv2d":
-        mod = cls(
-            module.in_channels,
-            module.out_channels,
-            module.kernel_size,
-            module.stride,
-            module.padding,
-            module.dilation,
-            module.groups,
-            module.bias is not None,
-            module.padding_mode,
-        )
-        mod = mod.to(module.weight.device, non_blocking=True)
-        mod = mod.to(module.weight.dtype)
-        mod.load_state_dict(module.state_dict())
-        mod.weight.requires_grad = module.weight.requires_grad
-        if module.bias is not None:
-            mod.bias.requires_grad = module.bias.requires_grad
-        return mod
-
-    def to_torch_conv2d(self) -> nn.Conv2d:
-        mod = nn.Conv2d(
-            self.in_channels,
-            self.out_channels,
-            self.kernel_size,
-            self.stride,
-            self.padding,
-            self.dilation,
-            self.groups,
-            self.bias is not None,
-            self.padding_mode,
-        )
-        mod = mod.to(self.weight.device, non_blocking=True)
-        mod = mod.to(self.weight.dtype)
-        mod.load_state_dict(self.state_dict())
-        mod.weight.requires_grad = self.weight.requires_grad
-        if self.bias is not None:
-            mod.bias.requires_grad = self.bias.requires_grad
-        return mod
-
-    @classmethod
     def from_reference(cls, module, geometry):
         """Install a convolution while retaining its parameter objects.
 
@@ -289,13 +248,23 @@ class StreamingConv2d(_ConvNd):
         """Restore the native object with the currently bound parameters."""
         module = getattr(self, "_reference_module", None)
         if module is None:
-            module = self.to_torch_conv2d()
+            module = nn.Conv2d(
+                self.in_channels, self.out_channels, self.kernel_size, self.stride,
+                self.padding, self.dilation, self.groups, self.bias is not None,
+                self.padding_mode,
+            )
         module.weight = self.weight
         module.bias = self.bias
         module._parameters = self._parameters.copy()
         module._buffers = self._buffers.copy()
         module._modules = self._modules.copy()
         module._non_persistent_buffers_set = self._non_persistent_buffers_set.copy()
+        for name in ("_forward_hooks", "_forward_hooks_with_kwargs", "_forward_hooks_always_called",
+                     "_forward_pre_hooks", "_forward_pre_hooks_with_kwargs", "_backward_hooks",
+                     "_backward_pre_hooks", "_state_dict_hooks", "_state_dict_pre_hooks",
+                     "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"):
+            if hasattr(self, name):
+                setattr(module, name, getattr(self, name))
         module._is_full_backward_hook = self._is_full_backward_hook
         module.training = self.training
         return module

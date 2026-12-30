@@ -24,6 +24,8 @@ The [worked example](../concepts/cnn_walkthrough.md#shift-the-last-tile) explain
 
 Use a private [registry](geometry.md) to pair a native module with a specialized class. Its `reference_type` names the native class. The installation transaction supplies live geometry to the class method. Restore the original object with all registrations, mode, parameter and buffer identities. This includes shared paths and removable hook handles. Installation can undo registration changes. A conversion that modifies a caller's tensor contents or an external optimizer has effects beyond that transaction.
 
+The historical `from_torch_conv2d`, `to_torch_conv2d`, `from_torch_upsample`, `to_torch_upsample`, `from_channel_layer_norm`, `to_channel_layer_norm`, `from_layer_scale` and `to_layer_scale` methods are removed. Migrate custom installation to the specialized class’s `from_reference(reference, geometry)` and restoration to `to_reference()`. Convolution and upsampling require the matching analytical geometry binding; channel normalization and layer scale accept `None`. These methods preserve the reference object and its parameter identities instead of creating independent copies. For standalone streaming layers, `to_reference()` constructs a native layer retaining the current parameter objects. Update direct references to the old methods, including references in serialized code.
+
 ::: lightstream.core.layers.base.StreamingLayer
     options:
         heading_level: 3

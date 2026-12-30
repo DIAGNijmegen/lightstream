@@ -1,6 +1,7 @@
 import pytest
 import torch
 from copy import deepcopy
+from types import SimpleNamespace
 
 from lightstream.core.constructor import StreamingConstructor
 from lightstream.core.engine.streaming_engine import StreamingEngine
@@ -8,6 +9,13 @@ from lightstream.core.engine.planning import compute_valid_output_sizes
 from lightstream.core.layers import StreamingUpsample2d
 from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
 from lightstream.core.geometry import Box, Lost, Sides
+from tests.layers.test_upsampling_contract import geometry
+
+
+def install_upsample(reference):
+    layer = StreamingUpsample2d.from_reference(reference, geometry(reference.mode))
+    layer.begin_tile(SimpleNamespace(input_box=Box(0, 0, 0, 0, Sides(True, True, True, True))))
+    return layer
 
 
 @pytest.mark.cuda
@@ -16,8 +24,9 @@ def test_streaming_upsample_roundtrip_preserves_fields_and_matches_interpolate(m
     upsample = torch.nn.Upsample(
         scale_factor=2, mode=mode, align_corners=False if mode == "bilinear" else None
     )
-    module = StreamingUpsample2d.from_torch_upsample(upsample)
-    roundtrip = module.to_torch_upsample()
+    module = install_upsample(upsample)
+    roundtrip = module.to_reference()
+    assert roundtrip is upsample
 
     for converted in (module, roundtrip):
         assert converted.size == upsample.size
@@ -44,7 +53,7 @@ def test_streaming_upsample_roundtrip_preserves_fields_and_matches_interpolate(m
 @pytest.mark.cuda
 def test_streaming_upsample_from_torch_matches_interpolate():
     upsample = torch.nn.Upsample(scale_factor=2.0, mode="bilinear", align_corners=False)
-    module = StreamingUpsample2d.from_torch_upsample(upsample)
+    module = install_upsample(upsample)
 
     x = torch.rand(1, 3, 9, 11)
     expected = torch.nn.functional.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
@@ -67,7 +76,7 @@ def test_streaming_upsample_nearest_matches_interpolate():
 @pytest.mark.cuda
 def test_streaming_upsample_from_torch_nearest_matches_interpolate():
     upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    module = StreamingUpsample2d.from_torch_upsample(upsample)
+    module = install_upsample(upsample)
 
     x = torch.rand(1, 3, 9, 11)
     expected = torch.nn.functional.interpolate(x, scale_factor=2, mode="nearest")
@@ -80,7 +89,7 @@ def test_streaming_upsample_from_torch_nearest_matches_interpolate():
 @pytest.mark.cuda
 def test_streaming_upsample_to_torch_nearest_emits_valid_upsample():
     module = StreamingUpsample2d(scale_factor=2, mode="nearest")
-    upsample = module.to_torch_upsample()
+    upsample = module.to_reference()
 
     x = torch.rand(1, 3, 9, 11)
     expected = torch.nn.functional.interpolate(x, scale_factor=2, mode="nearest")
@@ -293,8 +302,8 @@ def test_local_rectification_shifted_tile_gradients_keep_bilinear_dependencies()
     torch.manual_seed(912)
     reference = _LocalRectificationTopology().double()
     streamed = deepcopy(reference)
-    streamed.rec_block[5] = StreamingUpsample2d.from_torch_upsample(streamed.rec_block[5])
-    streamed.gamma = StreamingLayerScale.from_layer_scale(streamed.gamma)
+    streamed.rec_block[5] = install_upsample(streamed.rec_block[5])
+    streamed.gamma = StreamingLayerScale.from_reference(streamed.gamma, None)
 
     shallow = torch.randn(1, 2, 12, 14, dtype=torch.double, requires_grad=True)
     deep = torch.randn(1, 3, 12, 14, dtype=torch.double, requires_grad=True)
