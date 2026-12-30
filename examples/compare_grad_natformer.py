@@ -139,11 +139,15 @@ def _models(args, device, dtype):
 
 def _compare_tensors(label, left, right, rtol, atol):
     """Report one comparison, including missing or mismatched tensors."""
-    if left is None or right is None or left.shape != right.shape:
-        print(f"{label:35} MISSING or shape mismatch")
+    if (left is None or right is None or left.shape != right.shape
+            or left.dtype != right.dtype):
+        print(f"{label:35} FAIL MISSING or shape/dtype mismatch")
         return False
     maximum, passed = tolerance_difference(label, left, right, rtol, atol, verbose=False)
-    print(f"{label:35} {'PASS' if passed else 'FAIL':4} max_abs={maximum:.6e}")
+    print(
+        f"{label:35} {'PASS' if passed else 'FAIL':4} "
+        f"max_abs={maximum:.6e} rtol={rtol:g} atol={atol:g}"
+    )
     return passed
 
 
@@ -151,21 +155,42 @@ def _compare_named(label, left, right, mapping, rtol, atol, verbose):
     """Compare every named tensor, report completeness and worst errors."""
     mapping = mapping if mapping is not None else {name: name for name in right}
     complete = set(mapping) == set(right) and set(mapping.values()) == set(left)
+    if not mapping:
+        print(f"{label}: FAIL no named tensors selected")
+    if not complete:
+        print(
+            f"{label}: FAIL unmapped right={sorted(set(right) - set(mapping))}, "
+            f"missing right={sorted(set(mapping) - set(right))}, "
+            f"unmapped left={sorted(set(left) - set(mapping.values()))}, "
+            f"missing left={sorted(set(mapping.values()) - set(left))}"
+        )
     rows, failures = [], 0
     for right_name, left_name in sorted(mapping.items()):
         a, b = left.get(left_name), right.get(right_name)
         if a is None or b is None:
+            print(f"    {right_name}: FAIL missing gradient/tensor (left={left_name})")
             failures += 1
             continue
         b = _linear_shape(b, a)
-        if a.shape != b.shape:
+        if a.shape != b.shape or a.dtype != b.dtype:
+            print(f"    {right_name}: FAIL shape/dtype mismatch (left={left_name})")
             failures += 1
             continue
         maximum, passed = tolerance_difference(right_name, a, b, rtol, atol, verbose=verbose)
+        if not passed:
+            print(
+                f"    {right_name}: FAIL max_abs={maximum:.6e} "
+                f"rtol={rtol:g} atol={atol:g}"
+            )
         failures += not passed
         rows.append((maximum, right_name))
-    ok = complete and failures == 0 and len(rows) == len(mapping)
-    print(f"{label:35} {'PASS' if ok else 'FAIL':4} compared={len(rows)}/{len(mapping)} complete={complete} failures={failures} max_abs={max((x[0] for x in rows), default=float('nan')):.6e}")
+    ok = bool(mapping) and complete and failures == 0 and len(rows) == len(mapping)
+    maximum = max((x[0] for x in rows), default=float('nan'))
+    print(
+        f"{label:35} {'PASS' if ok else 'FAIL':4} "
+        f"compared={len(rows)}/{len(mapping)} complete={complete} "
+        f"failures={failures} max_abs={maximum:.6e} rtol={rtol:g} atol={atol:g}"
+    )
     for maximum, name in sorted(rows, reverse=True)[:5]:
         print(f"    {maximum:.6e}  {name}")
     return ok
@@ -197,11 +222,24 @@ def _attention_modes(full, streamed):
 
 def _rpb_gradients(label, model):
     """Report presence and finiteness of all relative-position-bias gradients."""
-    gradients = [p.grad for name, p in model.named_parameters() if name.endswith("rpb")]
-    present = sum(g is not None for g in gradients)
-    finite = sum(g is not None and bool(torch.isfinite(g).all()) for g in gradients)
-    print(f"  {label} RPB gradients: present={present}/{len(gradients)}, finite={finite}/{len(gradients)}")
-    return bool(gradients) and present == finite == len(gradients)
+    gradients = [(name, p.grad) for name, p in model.named_parameters()
+                 if name.endswith("rpb")]
+    present = sum(g is not None for _, g in gradients)
+    finite = sum(g is not None and bool(torch.isfinite(g).all()) for _, g in gradients)
+    ok = bool(gradients) and present == finite == len(gradients)
+    if not gradients:
+        print(f"  {label} RPB gradients: FAIL no RPB parameters found")
+    for name, gradient in gradients:
+        if gradient is None:
+            print(f"  {label} {name}: FAIL missing RPB gradient")
+        elif not bool(torch.isfinite(gradient).all()):
+            print(f"  {label} {name}: FAIL nonfinite RPB gradient")
+    print(
+        f"  {label} RPB gradients: {'PASS' if ok else 'FAIL'} "
+        f"(all present and finite): present={present}/{len(gradients)}, "
+        f"finite={finite}/{len(gradients)}"
+    )
+    return ok
 
 
 def _run(args, device, dtype, full, stream, reference):
@@ -251,6 +289,12 @@ def _report(args, full, stream, reference, mapping, images, outputs):
     pairs = [("full/stream", full, stream.stream_module, None, outputs[0], outputs[1], images[0].grad, getattr(stream, "saliency_map", None))]
     if reference is not None:
         pairs.append(("NHWC/full", reference, full, mapping, outputs[2], outputs[0], images[2].grad, images[0].grad))
+        for name, _ in reference.named_parameters():
+            if name.startswith("head."):
+                print(
+                    f"NHWC {name}: SKIPPED "
+                    "(classification head excluded from feature-map comparison)"
+                )
     ok = _rpb_gradients("full", full)
     ok &= _rpb_gradients("streamed", stream.stream_module)
     if reference is not None:
