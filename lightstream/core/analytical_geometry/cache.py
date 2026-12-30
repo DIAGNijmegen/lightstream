@@ -5,7 +5,7 @@ from dataclasses import replace
 from hashlib import sha256
 
 from lightstream.core.geometry import Lost
-from .alignment import finalize_plan
+from .alignment import _finalize_trusted_plan
 from .requirements import derive_requirements
 from .binding import bind_calls
 from .cache_fingerprint import analytical_fingerprint
@@ -228,7 +228,7 @@ def _build_trusted_plan(trace, calls, tile_size, channels, fingerprint, requirem
     geometry = build_forward_plan(calls, trace.image, tile_size, channels,
                                   trace.heads, trace.paths, trace.output_spec, trace.head_groups)
     initial = bind_forward_plan(geometry, calls)
-    plan, _ = finalize_plan(initial, calls, requirements.minimum_tile_size)
+    plan, _ = _finalize_trusted_plan(initial, calls, requirements.minimum_tile_size)
     if plan.required_input_alignment != requirements.required_input_alignment:
         raise ValueError("tile_rule alignment disagrees with the concrete forward geometry")
     bound = replace(initial, geometry=plan, requirements=requirements)

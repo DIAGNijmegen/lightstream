@@ -228,7 +228,8 @@ def _log_forward_tile_starts(tile_iter):
     -----
     Reads the active run's tile list and emits a DEBUG message.
     """
-    logger.debug("forward tile starts: %s", _tile_start_list(tile_iter))
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("forward tile starts: %s", _tile_start_list(tile_iter))
 
 def _log_backward_tile_starts(tile_iter):
     """Log the input tile origins selected for backward replay.
@@ -238,7 +239,8 @@ def _log_backward_tile_starts(tile_iter):
     tile_iter : iterable
         Planned replay entries (input_y, input_x, sides).
     """
-    logger.debug("backward tile starts: %s", _tile_start_list(tile_iter))
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("backward tile starts: %s", _tile_start_list(tile_iter))
 
 
 @dataclass(frozen=True)

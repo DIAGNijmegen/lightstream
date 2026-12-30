@@ -7,7 +7,7 @@ coordinates. The caller supplies the graph constraints and one concrete grid.
 from dataclasses import replace
 from math import lcm
 
-from .backward import propagate_backward
+from .backward import _propagate_backward_trusted, propagate_backward
 from .errors import InvalidTileError
 
 
@@ -68,6 +68,15 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
     The returned input dependency is paired with its binding ID; neither it
     nor call metadata contains live modules or executable providers.
     """
+    return _finalize_plan(bound_plan, calls, minimum_tile_size, propagate_backward)
+
+
+def _finalize_trusted_plan(bound_plan, calls, minimum_tile_size):
+    """Finalize calls bound immediately beforehand in this transaction."""
+    return _finalize_plan(bound_plan, calls, minimum_tile_size, _propagate_backward_trusted)
+
+
+def _finalize_plan(bound_plan, calls, minimum_tile_size, propagate):
     if (type(minimum_tile_size) is not tuple or len(minimum_tile_size) != 2 or
             any(type(value) is not int or value <= 0 for value in minimum_tile_size)):
         raise ValueError("minimum_tile_size must be a positive height-width pair")
@@ -82,7 +91,7 @@ def finalize_plan(bound_plan, calls, minimum_tile_size):
         tile = (geometry.input_grids[0].height, geometry.input_grids[0].width)
         if any(size % unit for size, unit in zip(tile, period)):
             raise InvalidTileError(f"resampling tile {tile} must be divisible by {tuple(period)}")
-    head_bounds, call_bounds, input_bounds = propagate_backward(bound_plan, calls)
+    head_bounds, call_bounds, input_bounds = propagate(bound_plan, calls)
     period, step = replay_alignment(geometry, head_bounds)
     tile = (geometry.input_grids[0].height, geometry.input_grids[0].width)
     if any(size < unit for size, unit in zip(tile, period)):
