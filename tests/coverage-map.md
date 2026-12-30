@@ -133,7 +133,7 @@ T32 adds `tests/engine/test_forward_lifecycle.py` for session storage and restor
 
 T33 adds `tests/engine/test_replay_lifecycle.py` for gradient structure, replay order and cleanup after partial failure. Existing assertions remain in place.
 
-T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile boundaries and cleanup after interruption. Existing assertions remain in place.
+T34 adds `tests/engine/test_saliency_lifecycle.py` for saliency at shifted tile boundaries and cleanup after interruption. Existing assertions remain in place. F04 keeps B054–B055 on CUDA and moves B056–B057 to `InputSaliency.add` and B058–B059 to `capture_input_gradient`. The retired hook alone used a three-channel gate and a direct return value. The active path checks additive overlap, zero writes, strided placement and diagnostic counts. `test_capture_snapshots_location_and_clears_probe_on_failure` adds a mutable-origin and failure control.
 
 T39 adds `tests/reducers` for fully masked payloads and reducer gradient accumulation across domains. Existing assertions remain in place.
 

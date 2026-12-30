@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from lightstream import prepare_streaming
 from lightstream.core.geometry import Box, Lost, Sides
-from lightstream.core.engine.saliency import backward_saliency_hook
+from lightstream.core.engine.saliency import InputSaliency, _Diagnostics, capture_input_gradient
 import copy
 import torch.nn as nn
 import pytest
@@ -128,31 +128,23 @@ def test_saliency_backward_matches_reference_for_shifted_boundary_tiles(gpu):
 
 @pytest.mark.cpu_safe
 def test_saliency_hook_adds_overlapping_input_gradient_contributions():
-    """The hook-level fixture specifically covers additive overlap arithmetic."""
+    """The active accumulator adds overlapping input gradient contributions."""
     scnn = SimpleNamespace()
     scnn.saliency_map = torch.zeros(1, 3, 4, 7, dtype=torch.double)
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
 
-    input_conv = SimpleNamespace(in_channels=3, stride=1)
-    input_conv.grad_lost = Lost(0, 0, 0, 0)
-    input_conv.output_stride = torch.tensor([1, 1, 1])
     expected = torch.zeros_like(scnn.saliency_map)
+    capture = InputSaliency(scnn.saliency_map, scnn.saliency_coverage_map, scnn.saliency_nonzero_coverage_map)
 
     contributions = (
-        (1.0, (0, 0), Box(0, 0, 0, 0, None)),
-        (2.0, (0, 3), Box(0, 4, 4, 0, None)),
+        (1.0, (0, 0)),
+        (2.0, (0, 3)),
     )
-    for value, (input_y, input_x), previously_seen in contributions:
-        input_conv.input_loc = Box(input_y, 4, input_x, 4, Sides(False, False, False, False))
-        scnn.saliency_old_indices = previously_seen
+    for value, (input_y, input_x) in contributions:
+        location = Box(input_y, 4, input_x, 4, Sides(False, False, False, False))
         tile_gradient = torch.full((1, 3, 4, 4), value, dtype=torch.double)
-        backward_saliency_hook(
-            scnn,
-            input_conv,
-            (tile_gradient,),
-            (torch.ones(1, 2, 4, 4, dtype=torch.double),),
-        )
+        capture.add(location, tile_gradient)
         expected[
             :, :, input_y : input_y + tile_gradient.shape[-2],
             input_x : input_x + tile_gradient.shape[-1],
@@ -169,20 +161,12 @@ def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
     scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
     scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
 
-    input_conv = SimpleNamespace(in_channels=3, stride=1)
-    input_conv.grad_lost = Lost(0, 0, 0, 0)
-    input_conv.output_stride = torch.tensor([1, 1, 1])
-    input_conv.input_loc = Box(0, 4, 0, 4, Sides(True, True, False, True))
-    scnn.saliency_old_indices = Box(0, 0, 0, 0, None)
+    location = Box(0, 4, 0, 4, Sides(True, True, False, True))
     tile_gradient = torch.zeros(1, 3, 4, 4, dtype=torch.double)
     tile_gradient[..., 1, 2] = 1
 
-    backward_saliency_hook(
-        scnn,
-        input_conv,
-        (tile_gradient,),
-        (torch.ones(1, 2, 4, 4, dtype=torch.double),),
-    )
+    capture = InputSaliency(scnn.saliency_map, scnn.saliency_coverage_map, scnn.saliency_nonzero_coverage_map)
+    capture.add(location, tile_gradient)
 
     assert scnn.saliency_coverage_map[..., :4].all()
     assert not scnn.saliency_coverage_map[..., 4].any()
@@ -191,34 +175,26 @@ def test_saliency_coverage_distinguishes_zero_write_from_unvisited_coordinate():
 
 @pytest.mark.cpu_safe
 def test_saliency_raw_placement_uses_input_coordinates_for_strided_first_conv():
-    scnn = SimpleNamespace()
-    scnn.saliency_map = torch.zeros(1, 3, 12, 13, dtype=torch.double)
-    scnn.saliency_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
-    scnn.saliency_nonzero_coverage_map = torch.zeros_like(scnn.saliency_map, dtype=torch.bool)
-
-    input_conv = SimpleNamespace(in_channels=3, stride=2)
-    input_conv.grad_lost = Lost(0, 0, 0, 0)
-    input_conv.output_stride = torch.tensor([1, 1, 1])
-    input_conv.input_loc = Box(3, 4, 5, 6, Sides(False, False, True, True))
-    # The legacy ownership calculation still runs for the diagnostic candidates.
+    scnn = _diagnostic_buffers(12, 13, dtype=torch.float64)
+    layer = SimpleNamespace(
+        stride=2, output_stride=(1, 1, 1), grad_lost=Lost(0, 0, 0, 0),
+        input_loc=Box(3, 4, 5, 6, Sides(False, False, True, True)),
+    )
     scnn.saliency_old_indices = Box(1, 0, 2, 0, None)
     raw = torch.arange(72, dtype=torch.double).reshape(1, 3, 4, 6)
-
-    backward_saliency_hook(
-        scnn,
-        input_conv,
-        (raw,),
-        (torch.ones(1, 2, 2, 3, dtype=torch.double),),
-    )
+    _capture_diagnostic(scnn, layer, raw, torch.ones(1, 2, 2, 3, dtype=torch.double))
 
     expected = torch.zeros_like(scnn.saliency_map)
     expected[:, :, 3:7, 5:11] = raw
     torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
     assert scnn.saliency_coverage_map[:, :, 3:7, 5:11].all()
+    record = scnn.saliency_diagnostic_records[0]
+    assert record["stride"][-2:] == (2, 2)
+    assert record["candidate_destination_slices"]["raw"] == (3, 5, 7, 11)
 
 
 def _diagnostic_buffers(height, width, dtype=torch.float32):
-    """Allocate small caller-owned maps for the real saliency hook."""
+    """Allocate the active capture and its optional diagnostic buffers."""
     scnn = SimpleNamespace()
     scnn.diagnose_saliency_assembly = True
     scnn.saliency_map = torch.zeros(1, 3, height, width, dtype=dtype)
@@ -234,7 +210,22 @@ def _diagnostic_buffers(height, width, dtype=torch.float32):
         for name in ("raw", "grad_lost", "ownership")
     }
     scnn._saliency_diagnostic_destination_coverage = torch.zeros(height, width, dtype=torch.bool)
+    scnn.capture = InputSaliency(
+        scnn.saliency_map, scnn.saliency_coverage_map, scnn.saliency_nonzero_coverage_map,
+        _Diagnostics(
+            scnn.saliency_diagnostic_maps, scnn.saliency_diagnostic_write_count_maps,
+            scnn.saliency_diagnostic_records, scnn._saliency_diagnostic_destination_coverage,
+        ),
+    )
     return scnn
+
+
+def _capture_diagnostic(scnn, layer, gradient, output_gradient):
+    """Capture a tile VJP and the observed convolution output shape."""
+    layer.seen_indices = scnn.saliency_old_indices
+    with capture_input_gradient(scnn.capture, gradient, layer.input_loc, layer) as tile:
+        scnn.capture.probe.observe((tile,), (output_gradient,))
+        tile.backward(gradient)
 
 
 @pytest.mark.cpu_safe
@@ -254,7 +245,7 @@ def test_saliency_ownership_discards_nonzero_writes_with_and_without_support_los
     for x, values in ((0, [1, 0, 0, 2]), (2, [3, 5, 11, 0])):
         layer.input_loc = Box(0, 1, x, 4, Sides(x == 0, True, x == 2, True))
         scnn.saliency_old_indices = Box(0, 0, 0, 0, None) if x == 0 else Box(0, 1, 4, 0, None)
-        backward_saliency_hook(scnn, layer, (row(values),), (output_grad,))
+        _capture_diagnostic(scnn, layer, row(values), output_grad)
 
     maps = scnn.saliency_diagnostic_maps
     counts = scnn.saliency_diagnostic_write_count_maps
@@ -284,7 +275,7 @@ def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     scnn.saliency_old_indices = Box(0, 0, 0, 0, None)
     raw = torch.ones(1, 3, 6, 6)
 
-    backward_saliency_hook(scnn, input_conv, (raw,), (torch.ones(1, 2, 6, 6),))
+    _capture_diagnostic(scnn, input_conv, raw, torch.ones(1, 2, 6, 6))
 
     record = scnn.saliency_diagnostic_records[0]
     assert record["raw_shape"] == (1, 3, 6, 6)
@@ -297,3 +288,25 @@ def test_saliency_diagnostics_capture_stages_without_changing_production_map():
     assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., :5, :5].eq(1).all()
     assert scnn.saliency_diagnostic_write_count_maps["grad_lost"][..., 5, :].eq(0).all()
     assert scnn.saliency_diagnostic_write_count_maps["ownership"][..., :5, :5].eq(1).all()
+
+
+@pytest.mark.cpu_safe
+def test_capture_snapshots_location_and_clears_probe_on_failure():
+    """Mutable tile coordinates cannot redirect a write or survive failure."""
+    scnn = _diagnostic_buffers(4, 6)
+    layer = SimpleNamespace(seen_indices=Box(0, 0, 0, 0, None))
+    location = Box(1, 2, 2, 2, Sides(False, False, False, False))
+    with capture_input_gradient(scnn.capture, torch.ones(1, 3, 2, 2), location, layer) as tile:
+        location.y = 0
+        location.x = 0
+        tile.sum().backward()
+    expected = torch.zeros_like(scnn.saliency_map)
+    expected[..., 1:3, 2:4] = 1
+    torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
+    assert scnn.saliency_diagnostic_records[0]["input_loc"] == {"y": 1, "x": 2}
+    assert scnn.capture.probe is None
+    with pytest.raises(RuntimeError, match="injected failure"):
+        with capture_input_gradient(scnn.capture, torch.ones(1, 3, 2, 2), location, layer):
+            raise RuntimeError("injected failure")
+    assert scnn.capture.probe is None
+    torch.testing.assert_close(scnn.saliency_map, expected, rtol=0, atol=0)
