@@ -4,9 +4,9 @@ Stephan runs these commands manually. Sol and Terra write tests and review code.
 
 ## Which checks should I run?
 
-For optional Sol-managed checks follow [interactive GPU setup and limits](planning/refactor/interactive-gpu.md). Restart the listener once for v2 and explicitly hand it to Sol. Check [#373](https://github.com/DIAGNijmegen/lightstream/issues/373) for SHA, group and outcome before repeating any checks. The fixed groups cover small CUDA FP64 fixtures and non-model diagnostics. All other checks remain manual. Leave the existing FP32 NATTEN discrepancy deferred.
+The GPU listener is offline. Stephan owns every check and numerical decision. Record the revision and results in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). Five NATTEN discrepancies remain open, one dilated case and four two-layer cases. See [the diagnostic procedure](#investigate-the-five-attention-parity-failures) for the separate owner investigation.
 
-For manual multi-size comparisons on a configured GPU, do the section 3 preflight first. Run only if that group is missing or a new revision needs confirmation. These commands exercise the matrix separately from the listener.
+For manual multi-size comparisons on a configured GPU, do the section 3 preflight first. Use a revision missing this evidence and record any earlier result separately.
 
 ```sh
 python -m pytest -ra -m cuda --maxfail=3 tests/equivalence/test_tile_matrix.py
@@ -44,6 +44,7 @@ Start with sections 1 and 2 now. After each checkpoint below, Sol sends a short 
 | T46 | Strict docs build and links to examples, section 5 | Build errors, stale imports or broken instructions |
 | **T47** | Repeat the last passing geometry, cache and replay cases after legacy removal | A missing import, changed tile layout or parity failure |
 | T48 | Review the final report, rerun affected checks and build artifacts | An unexplained failure or an unverified claim presented as passing |
+| E12 supplement | Start with the [integration checkpoint](#integration-checkpoint), then [registry and strict reuse](#public-preparation-and-cache-reuse). After CUDA preflight check [factory preparation](#factory-preparation-on-cuda) and [layer conversion](#reference-conversion-on-cuda). | A missing registered leaf, changed optimizer identity, or a numerical pass without a criterion |
 
 If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at the first discrepancy. Use the same input, seed, device, model settings and precision on the suspect revision and the last passing revision where compatible. A missing dependency or skipped case is a coverage gap, not evidence of a mathematical error.
 
@@ -55,7 +56,7 @@ Avoid unrestricted selections. Some legacy tests still create models on CPU even
 
 ## Integration checkpoint
 
-Use the [integration report](planning/refactor/verification.md) to compare the historical receipts with the exact revision in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). On a laptop with the installed test environment, use the separate checkout in section 1. Confirm `git rev-parse HEAD` matches the checkpoint before reporting results.
+Use the [E12 supplement](planning/refactor/verification.md#e12-evidence-supplement) and the earlier [integration report](planning/refactor/verification.md) to compare the historical receipts with the exact revision in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). On a laptop with the installed test environment, use the separate checkout in section 1. Confirm `git rev-parse HEAD` matches the checkpoint before reporting results.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py

@@ -1,6 +1,6 @@
 # Integrated refactor evidence
 
-**Current scope.** The audited E11 base and outstanding checks are in the [integration checkpoint](#e11-integration-checkpoint). Historical receipts below apply only to their stated revisions and selections; they do not establish current parity.
+**Current scope.** Start with the [E12 evidence supplement](#e12-evidence-supplement) for the revisions after the closed [E11 integration checkpoint](#e11-integration-checkpoint). Historical receipts below apply only to their stated revisions and selections; they do not establish current parity.
 
 **Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
 
@@ -321,3 +321,57 @@ For all examples retain first mismatch and tile origin, loss and gradient detail
 ### Outstanding failure routing
 
 The [T40 disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) preserves five real NATTEN parity failures with both TF32 controls off: one dilated layer and four two-layer cases. Their exact owner logs and revision must be reconciled before attributing a cause. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds route diagnostics, not a fix. On the owner's compatible CUDA host, after the strict smoke, use [the known-index control and on/off route procedure](../../MANUAL_CHECKS.md#investigate-the-five-attention-parity-failures); compare full-frame and tiled FP64 outputs, inputs and named gradients, recording unavailable routes separately. Route backend or precision differences to attention; geometry phase or sizing to geometry; seam ownership and replay to engine; stale identity to preparation; extension failures to registry/provider; documentation build or import failures to docs/migration. Rerun the same narrow case after a correction and retain both receipts. Original thresholds and assertions remain intact.
+
+## E12 evidence supplement
+
+30 December 2026
+
+This supplement audits the integrated source at [ef0cad6](https://github.com/DIAGNijmegen/lightstream/commit/ef0cad6), after F01–F07. It does not replace the closed T48 receipt at `bf31bcb` or turn earlier results into results for this revision. The PR conversation links below contain the final Sol approval; F01 and F03–F05 also have the required independent Terra verdict. F02, F06 and F07 received Sol review. F08 itself requires independent review and Sol approval on its final SHA.
+
+| Change | Integrated commit and review conversation | Static disposition |
+| --- | --- | --- |
+| F01 | [74c6096](https://github.com/DIAGNijmegen/lightstream/commit/74c6096), [#555](https://github.com/DIAGNijmegen/lightstream/pull/555) | Registry leaf configuration replaces keep overrides; fresh and strict cache identity and fixed BatchNorm remain required. |
+| F02 | [a766aa6](https://github.com/DIAGNijmegen/lightstream/commit/a766aa6), [#557](https://github.com/DIAGNijmegen/lightstream/pull/557) | Five public factory preparation cases and fifteen example routes are documented; preparation tests do not establish numerical parity. |
+| F03 | [4ca4b96](https://github.com/DIAGNijmegen/lightstream/commit/4ca4b96), [#558](https://github.com/DIAGNijmegen/lightstream/pull/558) | Specialized layers use `from_reference` / `to_reference`; identity, alias and rollback controls accompany conversion. |
+| F04 | [7748c0e](https://github.com/DIAGNijmegen/lightstream/commit/7748c0e), [#554](https://github.com/DIAGNijmegen/lightstream/pull/554) | Active input saliency accumulation and capture replace the direct legacy hook. |
+| F05 | [566d213](https://github.com/DIAGNijmegen/lightstream/commit/566d213), [#556](https://github.com/DIAGNijmegen/lightstream/pull/556) | Disabled debug logging avoids traversal; trusted bindings are reused while external changes still require validation. No timing claim follows. |
+| F06 | [90263fe](https://github.com/DIAGNijmegen/lightstream/commit/90263fe), [#559](https://github.com/DIAGNijmegen/lightstream/pull/559) | Diagnostic differences receive REVIEW; PASS requires satisfied explicit criteria. Failures and existing tolerances remain. |
+| F07 | [ef0cad6](https://github.com/DIAGNijmegen/lightstream/commit/ef0cad6), [#560](https://github.com/DIAGNijmegen/lightstream/pull/560) | Current terminology, migration guidance and touched tests are updated; no broader architecture change is claimed. |
+
+**Intentional migration and displaced checks.** `add_keep_modules`, `add_modules_to_keep()` and `_extra_leaves` are retired; register custom leaf boundaries with geometry and stable cache configuration. Preparation still freezes tracked BatchNorm statistics and affine parameters, preserves input gradients and restores prior flags on disable or failure; random example weights do not provide trained statistics. Legacy specialized conversion methods and the direct saliency hook are retired in favor of the reference interface and active capture. Earlier removals include `core.scnn`, `StreamingCNN`, old `layers/streaming*.py` shims and redundant aliases: old whole-model pickles can require export of a native state dictionary with the old version and reconstruction. See [migration guidance](../../docs/api/index.md#import-compatibility).
+
+The [coverage map](../../tests/coverage-map.md) records F01's replacement of leaf mutation checks with registration/rejection and cache identity controls; F03's B085–B087, B089–B090, B093, B095, B107, B136–B137, B139–B140 and B153 conversion migrations; and F04's B054–B055 CUDA checks plus B056–B057 moved to `InputSaliency.add` and B058–B059 to `capture_input_gradient`. The retired hook's three-channel gate and direct return are not claims about the active path. F05 adds traversal, external validation and binding-count controls; F06 adds four synthetic verdict controls. Consult the map for destinations and the [owner guide](../../MANUAL_CHECKS.md) for current selectors, including CUDA and opt-in groups. No test was collected or run for this supplement.
+
+### Example reconciliation and status
+
+The [current owner command matrix](../../examples/tiling/README.md#owner-command-matrix), [preparation audit](../../examples/tiling/README.md#preparation-paths-audited-for-e12) and [manual guide](../../MANUAL_CHECKS.md#full-manual-example-inventory) are the command authority. The historical 15-row matrix above retains detailed commands, dimensions and prior reports; its results are not fresh runs. Current paths reconcile as follows. All are **runtime unverified at ef0cad6**, with no new owner numerical verdict:
+
+| Route | Current fixture / preparation and owner command reference |
+| --- | --- |
+| Tiling CNN | Native CNN, direct preparation; [three CUDA FP64 CNN commands](../../examples/tiling/README.md#owner-command-matrix) cover 130×142 and 256×320 at tile 128, and 194×250 at tile 96. The guide additionally specifies 368²/tile 128 with expected starts 0, 126, 240. |
+| Tiling ResNet | Native split ResNet18, direct preparation; CUDA FP64, frozen BN, `--strict --trace-weight auto`. |
+| Tiling ConvNeXt | Native timm atto, direct preparation; CUDA FP64, `--strict --trace-weight auto`. |
+| Tiling NAT | Native NCHW pico, direct preparation; CUDA FP64 NATTEN, `--strict`, compatible backend and timm required; memory and FP64 support unverified. |
+| Tiling WSS / segment | Native spatial and reduced models; CUDA FP64, `--outputs maps --strict` and `--outputs reduced --mask --strict`. |
+| Tiling SSHR | Native spatial and reduced models; CUDA FP64, the same maps and masked reduced selections. |
+| Gradient TestNet | `streaming_testnet`, CUDA FP64 `--verbose`; stop-gradient attention-gate parameters are intentionally disconnected. |
+| Gradient ResNet | Random `streaming_resnet50`, CUDA FP64 `--verbose`. |
+| Gradient ConvNeXt | `streaming_convnext_atto`, CUDA FP64 `--no-pretrained --verbose`, avoiding a download. |
+| Gradient WSS / segment | Random `streaming_wss`, CUDA FP64 `--verbose`; unused classifier parameters are identified. |
+| Gradient SSHR | Random `streaming_sshr`, CUDA FP64 `--diagnose-saliency-assembly --verbose`; unused classifier parameters are identified and assembly has explicit checks. |
+| Gradient GeM | Native tiny model, direct preparation; CUDA FP64 `--verbose`. |
+| Gradient NAT | `streaming_nat_pico` and independent native reference; CUDA FP32 random weights, NATTEN and `--verbose`; output, input, named gradients and SGD updates have configured bounds. |
+| Memory ResNet18 | Native random split model, `analyze_geometry` only; Linux `/proc` permissions, no model forward or engine installation. No measured RSS or performance verdict. |
+| Camelyon | Lightning factory to `streaming_resnet18`; CUDA training, page-4 licensed TIFFs and populated test split, CSV, libvips/pyvips, Lightning, pandas and cached or downloadable pretrained weights. Startup is not a parity check. |
+
+For exact commands, options and default dimensions follow the linked matrix. Compatible non-attention scripts expose `auto` and `cpu`, but these owner examples specify CUDA under the current execution policy; neighborhood attention requires CUDA and cannot fall back to CPU. The factory comparisons use random weights unless specified; real inference/training needs appropriate BatchNorm statistics. TestNet segmentation has no dedicated command in the matrix. Memory, backend or missing data can prevent a run and leave its coverage unverified.
+
+**Interpretation.** Tiling `--strict` compares independent output, input and named trainable gradients with existing tolerances; shape, dtype, nonfinite values and missing required gradients matter. Shared gradient and GeM finite differences without general bounds are REVIEW, not numerical PASS; saliency and SSHR assembly checks have their own bounds. NAT checks configured output, input, parameter and SGD-update bounds; `--no-input-grad` skips input comparison and optional NHWC feature-map comparison excludes its classification head. PASS applies only to selected criteria; FAIL includes the affected name, observed error and threshold where applicable. A skipped case, unavailable backend, empty selection or diagnostic-only zero exit is not a pass. Stephan records SHA, device, software, dtype, dimensions, tile, seed, cache, exclusions and first discrepancy and judges the examples. Historical owner results and skips retain their original revision and scope above; no new run, collection, build or listener result is claimed here.
+
+### Open NATTEN discrepancies
+
+The [T40 owner disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) remains open with both TF32 controls off: one single-layer case with kernel size 3 and dilation 2 and four two-layer cases. The diagnostic source identifies the latter by `(kernel, second dilation)` as `(3, 1)`, `(7, 1)`, `(3, 2)` and `(7, 2)`; these four and the dilated single-layer discrepancy remain five separate findings. Reconcile the original owner logs and revision before attributing causes. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds diagnostics, not a correction.
+
+Keep hypotheses distinct: layer math or relative-bias indexing; backend route or precision; numerical accumulation order; assembly/ownership and replay of contributions; and geometry phase, border or tile sizing. None is established by the reported failures. After the owner CUDA preflight and strict smoke, the [documented known-index control and route procedure](../../MANUAL_CHECKS.md#investigate-the-five-attention-parity-failures) compare on/off routes against FP64, recording outputs, input and named gradients, first mismatch and unavailable routes. A skipped control or matching references does not resolve the original findings. Retain original thresholds and receipts; no automatic rerun or performance claim is authorized.
+
+The current [owner checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and linked example matrix supply the commands and expected outcomes. Current strict docs build, package builds, CI, factory checks, GPU parity, optional backends and examples remain owner-run and unverified on this source base. Missing owner runs do not block F08 integration. Sol owns tracker and T49 updates; only Stephan can accept or defer findings and approve T49, which remains open with the tracker.
