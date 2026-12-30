@@ -22,7 +22,8 @@ def add_common_args(
     parser.add_argument("--input-size", type=int, default=input_size)
     parser.add_argument("--no-input-grad", dest="input_grad", action="store_false")
     parser.add_argument(
-        "--verbose", action="store_true", help="Print additional traversal and saliency details"
+        "--verbose", action="store_true",
+        help="Print additional traversal, saliency and NAT parameter details",
     )
     if saliency_diagnostics:
         parser.add_argument("--input-grad-rtol", type=float, default=rtol)
@@ -127,7 +128,10 @@ def tolerance_difference(label, left, right, rtol, atol, *, verbose=True):
 def report_tensor(label, left, right):
     """Print absolute error for equally shaped tensors."""
     if left.shape != right.shape or left.dtype != right.dtype:
-        print(f"{label}: FAIL shape/dtype mismatch: {tuple(left.shape)} {left.dtype} vs {tuple(right.shape)} {right.dtype}")
+        print(
+            f"{label}: FAIL shape/dtype mismatch: "
+            f"{tuple(left.shape)} {left.dtype} vs {tuple(right.shape)} {right.dtype}"
+        )
         return False
     finite = bool(torch.isfinite(left).all() and torch.isfinite(right).all())
     if not finite:
@@ -140,7 +144,9 @@ def report_tensor(label, left, right):
     mean = diff.mean().item() if diff.numel() else 0.0
     maximum = diff.max().item() if diff.numel() else 0.0
     print(
-        f"{label}: REVIEW (diagnostic only; no tolerance) mean abs diff={mean:.6e}, max abs diff={maximum:.6e}, sum abs diff={diff.sum().item():.6e}"
+        f"{label}: REVIEW (diagnostic only; no tolerance) "
+        f"mean abs diff={mean:.6e}, max abs diff={maximum:.6e}, "
+        f"sum abs diff={diff.sum().item():.6e}"
     )
     return True
 
@@ -149,8 +155,38 @@ def finish_comparison(ok):
     """Exit on definite failures; leave finite diagnostic results for review."""
     if not ok:
         print("Comparison: FAIL")
-        raise SystemExit("Comparison failed: missing, invalid, or outside-tolerance diagnostics")
+        raise SystemExit(
+            "Comparison failed: missing, invalid, or outside-tolerance diagnostics"
+        )
     print("Comparison: REVIEW (diagnostic comparisons have no numerical pass criteria)")
+
+
+def missing_input_gradients(streaming, normal):
+    """Report missing input-gradient sides and return whether any are absent."""
+    missing = [
+        side for side, value in (("streaming", streaming), ("normal", normal))
+        if value is None
+    ]
+    if missing:
+        print(f"Input gradient: FAIL MISSING {', '.join(missing)}")
+    return bool(missing)
+
+
+def align_input_gradient(saliency, reference):
+    """Accept matching shapes or a single leading singleton wrapper."""
+    if saliency.shape == reference.shape:
+        return saliency
+    if (
+        saliency.ndim == reference.ndim + 1
+        and saliency.shape[0] == 1
+        and saliency.shape[1:] == reference.shape
+    ):
+        return saliency[0]
+    print(
+        "Input gradient: FAIL shape mismatch: "
+        f"{tuple(saliency.shape)} vs {tuple(reference.shape)}"
+    )
+    return None
 
 
 def report_gradients(
@@ -203,14 +239,12 @@ def report_gradients(
                 b.abs().mean().item() if b.numel() else 0.0,
             )
         )
-    print(
-        f"Parameter gradients: {'REVIEW (diagnostic only; no tolerance)' if complete else 'FAIL'}; {len(rows)}/{len(names)} compared"
-    )
-    for maximum, name, mean, a, b in (
-        sorted(rows, reverse=True)
-    ):
+    status = "REVIEW (diagnostic only; no tolerance)" if complete else "FAIL"
+    print(f"Parameter gradients: {status}; {len(rows)}/{len(names)} compared")
+    for maximum, name, mean, a, b in sorted(rows, reverse=True):
         print(
-            f"  {name}: stream mean abs={a:.6e}, normal mean abs={b:.6e}, mean abs diff={mean:.6e}, max abs diff={maximum:.6e}"
+            f"  {name}: stream mean abs={a:.6e}, normal mean abs={b:.6e}, "
+            f"mean abs diff={mean:.6e}, max abs diff={maximum:.6e}"
         )
     if kernel_filter:
         kernel_rows = [
@@ -301,20 +335,16 @@ def run_comparison(
     normal_grads = snapshot(model)
     if args.input_grad:
         saliency = getattr(engine, "saliency_map", None)
-        if normal_image.grad is None or saliency is None:
+        if missing_input_gradients(saliency, normal_image.grad):
             ok = False
-            missing = [side for side, value in (("normal", normal_image.grad),
-                       ("streaming", saliency)) if value is None]
-            print(f"Input gradient: FAIL MISSING {', '.join(missing)}")
         else:
             saliency = saliency.to(device=image.device, dtype=image.dtype)
-            if (
-                saliency.shape != normal_image.grad.shape
-                and saliency[0].shape == normal_image.grad.shape
-            ):
-                saliency = saliency[0]
-            ok = report_tensor("Input gradient", saliency, normal_image.grad) and ok
-            if coverage and args.diagnose_saliency_assembly:
+            saliency = align_input_gradient(saliency, normal_image.grad)
+            if saliency is None:
+                ok = False
+            else:
+                ok = report_tensor("Input gradient", saliency, normal_image.grad) and ok
+            if saliency is not None and coverage and args.diagnose_saliency_assembly:
                 ok = coverage(
                     saliency,
                     normal_image.grad,
@@ -324,9 +354,12 @@ def run_comparison(
                     atol=args.input_grad_atol,
                 ) and ok
             if (
-                args.verbose
-                or args.verbose_saliency_coordinates
-                or args.diagnose_saliency_assembly
+                saliency is not None
+                and (
+                    args.verbose
+                    or args.verbose_saliency_coordinates
+                    or args.diagnose_saliency_assembly
+                )
             ):
                 compare_saliency_candidates(
                     engine,

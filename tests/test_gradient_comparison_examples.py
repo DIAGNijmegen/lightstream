@@ -9,7 +9,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 from gradient_comparison import (
-    _report_tile_plan, finish_comparison, report_gradients, report_tensor, run_comparison,
+    _report_tile_plan, align_input_gradient, finish_comparison,
+    missing_input_gradients, report_gradients, report_tensor, run_comparison,
 )
 from tiling._comparison import _get_tile_plan
 
@@ -371,6 +372,43 @@ def test_diagnostic_reports_all_names_and_exclusions(capsys):
     grads["p0"] = torch.tensor([float('inf')])
     assert not report_gradients(model, grads, grads)
     assert "p0: FAIL INVALID" in capsys.readouterr().out
+
+
+@pytest.mark.cpu_safe
+def test_input_gradient_wrapper_and_missing_sides(capsys):
+    """Only a single leading wrapper may be removed from input gradients."""
+    reference = torch.zeros(1, 2)
+    assert align_input_gradient(reference, reference) is reference
+    assert align_input_gradient(torch.zeros(1, 1, 2), reference).shape == reference.shape
+    for shape in ((0, 1, 2), (2, 1, 2), (1, 1, 1, 2), (1, 3)):
+        assert align_input_gradient(torch.zeros(shape), reference) is None
+        assert "Input gradient: FAIL shape mismatch" in capsys.readouterr().out
+    assert missing_input_gradients(None, None)
+    assert "FAIL MISSING streaming, normal" in capsys.readouterr().out
+    assert missing_input_gradients(reference, None)
+    assert "FAIL MISSING normal" in capsys.readouterr().out
+
+
+@pytest.mark.cpu_safe
+def test_nat_strict_reporting_requires_named_finite_gradients(capsys):
+    """Empty sets, absent or nonfinite RPBs and missed tolerances fail."""
+    from compare_grad_natformer import _compare_named, _compare_tensors, _rpb_gradients
+
+    assert not _compare_named("parameters", {}, {}, None, 0, 0, verbose=False)
+    assert "FAIL no named tensors selected" in capsys.readouterr().out
+    empty = SimpleNamespace(named_parameters=lambda: [])
+    assert not _rpb_gradients("full", empty)
+    assert "FAIL no RPB parameters found" in capsys.readouterr().out
+    parameter = torch.zeros(1, requires_grad=True)
+    model = SimpleNamespace(named_parameters=lambda: [("layer.rpb", parameter)])
+    assert not _rpb_gradients("full", model)
+    assert "layer.rpb: FAIL missing RPB gradient" in capsys.readouterr().out
+    parameter.grad = torch.tensor([float("nan")])
+    assert not _rpb_gradients("full", model)
+    assert "layer.rpb: FAIL nonfinite RPB gradient" in capsys.readouterr().out
+    assert not _compare_tensors("output", torch.zeros(1), torch.ones(1), 0, 0)
+    report = capsys.readouterr().out
+    assert "FAIL" in report and "rtol=0 atol=0" in report
 
 
 @pytest.mark.cpu_safe

@@ -14,6 +14,7 @@ from gradient_comparison import (
     report_tensor,
     report_gradients,
     finish_comparison,
+    missing_input_gradients,
 )
 
 
@@ -91,9 +92,8 @@ def main():
     ) and ok
     if args.input_grad:
         saliency = getattr(engine, "saliency_map", None)
-        if saliency is None or ref_image.grad is None:
+        if missing_input_gradients(saliency, ref_image.grad):
             ok = False
-            print("Input gradient: FAIL MISSING")
         else:
             ok = report_tensor(
                 "Input gradient",
