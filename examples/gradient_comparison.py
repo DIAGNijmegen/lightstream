@@ -22,7 +22,7 @@ def add_common_args(
     parser.add_argument("--input-size", type=int, default=input_size)
     parser.add_argument("--no-input-grad", dest="input_grad", action="store_false")
     parser.add_argument(
-        "--verbose", action="store_true", help="Print all parameter comparisons"
+        "--verbose", action="store_true", help="Print additional traversal and saliency details"
     )
     if saliency_diagnostics:
         parser.add_argument("--input-grad-rtol", type=float, default=rtol)
@@ -126,31 +126,47 @@ def tolerance_difference(label, left, right, rtol, atol, *, verbose=True):
 
 def report_tensor(label, left, right):
     """Print absolute error for equally shaped tensors."""
-    if left.shape != right.shape:
-        raise ValueError(
-            f"{label}: shape mismatch {tuple(left.shape)} vs {tuple(right.shape)}"
-        )
+    if left.shape != right.shape or left.dtype != right.dtype:
+        print(f"{label}: FAIL shape/dtype mismatch: {tuple(left.shape)} {left.dtype} vs {tuple(right.shape)} {right.dtype}")
+        return False
     finite = bool(torch.isfinite(left).all() and torch.isfinite(right).all())
-    print(f"{label}: finite={finite}")
+    if not finite:
+        print(f"{label}: FAIL nonfinite values")
+        return False
     diff = (left.detach() - right.detach()).abs()
+    if not bool(torch.isfinite(diff).all()):
+        print(f"{label}: FAIL nonfinite difference")
+        return False
+    mean = diff.mean().item() if diff.numel() else 0.0
+    maximum = diff.max().item() if diff.numel() else 0.0
     print(
-        f"{label}: mean abs diff={diff.mean().item():.6e}, max abs diff={diff.max().item():.6e}, sum abs diff={diff.sum().item():.6e}"
+        f"{label}: REVIEW (diagnostic only; no tolerance) mean abs diff={mean:.6e}, max abs diff={maximum:.6e}, sum abs diff={diff.sum().item():.6e}"
     )
-    return finite
+    return True
+
+
+def finish_comparison(ok):
+    """Exit on definite failures; leave finite diagnostic results for review."""
+    if not ok:
+        print("Comparison: FAIL")
+        raise SystemExit("Comparison failed: missing, invalid, or outside-tolerance diagnostics")
+    print("Comparison: REVIEW (diagnostic comparisons have no numerical pass criteria)")
 
 
 def report_gradients(
     module, stream, normal, *, verbose=False, name_filter=None, kernel_filter=None,
     expected_disconnected=None
 ):
-    """Report missing gradients and the largest absolute errors."""
-    names = [
-        name
-        for name, p in module.named_parameters()
-        if p.requires_grad and (name_filter is None or name_filter(name, p))
-    ]
-    frozen = sum(not p.requires_grad for p in module.parameters())
-    print(f"Frozen parameters excluded: {frozen}")
+    """Report every selected gradient error and explicitly excluded names."""
+    parameters = dict(module.named_parameters())
+    names = []
+    for name, parameter in parameters.items():
+        if not parameter.requires_grad:
+            print(f"{name}: SKIPPED (frozen)")
+        elif name_filter is not None and not name_filter(name, parameter):
+            print(f"{name}: SKIPPED (name filter)")
+        else:
+            names.append(name)
     rows = []
     complete = True
     for name in names:
@@ -160,34 +176,38 @@ def report_gradients(
             if name not in grads
         ]
         if len(missing) == 2 and expected_disconnected and expected_disconnected(name):
-            print(f"{name}: intentionally disconnected on both paths")
+            print(f"{name}: SKIPPED (intentionally disconnected on both paths)")
             continue
         if missing:
-            print(f"{name}: MISSING gradient ({', '.join(missing)})")
+            print(f"{name}: FAIL MISSING gradient ({', '.join(missing)})")
             complete = False
             continue
         a, b = stream[name], normal[name]
-        if a.shape != b.shape or not (
+        if a.shape != b.shape or a.dtype != b.dtype or not (
             torch.isfinite(a).all() and torch.isfinite(b).all()
         ):
-            print(f"{name}: INVALID gradient (shape mismatch or nonfinite)")
+            print(f"{name}: FAIL INVALID gradient (shape/dtype mismatch or nonfinite)")
             complete = False
             continue
         diff = (a - b).abs()
+        if not bool(torch.isfinite(diff).all()):
+            print(f"{name}: FAIL nonfinite gradient difference")
+            complete = False
+            continue
         rows.append(
             (
-                diff.max().item(),
+                diff.max().item() if diff.numel() else 0.0,
                 name,
-                diff.mean().item(),
-                a.abs().mean().item(),
-                b.abs().mean().item(),
+                diff.mean().item() if diff.numel() else 0.0,
+                a.abs().mean().item() if a.numel() else 0.0,
+                b.abs().mean().item() if b.numel() else 0.0,
             )
         )
     print(
-        f"Parameter gradients: {len(rows)}/{len(names)} compared; worst {min(10, len(rows))} by max absolute error"
+        f"Parameter gradients: {'REVIEW (diagnostic only; no tolerance)' if complete else 'FAIL'}; {len(rows)}/{len(names)} compared"
     )
     for maximum, name, mean, a, b in (
-        sorted(rows, reverse=True) if verbose else sorted(rows, reverse=True)[:10]
+        sorted(rows, reverse=True)
     ):
         print(
             f"  {name}: stream mean abs={a:.6e}, normal mean abs={b:.6e}, mean abs diff={mean:.6e}, max abs diff={maximum:.6e}"
@@ -267,7 +287,7 @@ def run_comparison(
         else tuple(normal_output)
     )
     if len(outputs) != len(normal_outputs):
-        raise RuntimeError("Streaming and normal output counts differ")
+        raise RuntimeError("FAIL: Streaming and normal output counts differ")
     ok = True
     for index, (a, b) in enumerate(zip(outputs, normal_outputs)):
         ok = report_tensor(f"Output {index}", a, b) and ok
@@ -283,10 +303,9 @@ def run_comparison(
         saliency = getattr(engine, "saliency_map", None)
         if normal_image.grad is None or saliency is None:
             ok = False
-            print(
-                "Input gradient: MISSING "
-                + ("normal" if normal_image.grad is None else "streaming")
-            )
+            missing = [side for side, value in (("normal", normal_image.grad),
+                       ("streaming", saliency)) if value is None]
+            print(f"Input gradient: FAIL MISSING {', '.join(missing)}")
         else:
             saliency = saliency.to(device=image.device, dtype=image.dtype)
             if (
@@ -317,6 +336,8 @@ def run_comparison(
                     verbose=args.verbose_saliency_coordinates,
                     diagnose_assembly=args.diagnose_saliency_assembly,
                 )
+    else:
+        print("Input gradient: SKIPPED (--no-input-grad)")
     ok = report_gradients(
         model,
         stream_grads,
@@ -329,5 +350,4 @@ def run_comparison(
     print(
         f"Backbone timings (seconds; loss derivative excluded): streaming forward={sf:.3f}, backward={sb:.3f}; normal forward={nf:.3f}, backward={nb:.3f}"
     )
-    if not ok:
-        raise SystemExit("Comparison failed: missing, invalid, or outside-tolerance diagnostics")
+    finish_comparison(ok)

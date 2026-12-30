@@ -139,11 +139,11 @@ def _models(args, device, dtype):
 
 def _compare_tensors(label, left, right, rtol, atol):
     """Report one comparison, including missing or mismatched tensors."""
-    if left is None or right is None or left.shape != right.shape:
-        print(f"{label:35} MISSING or shape mismatch")
+    if left is None or right is None or left.shape != right.shape or left.dtype != right.dtype:
+        print(f"{label:35} FAIL MISSING or shape/dtype mismatch")
         return False
     maximum, passed = tolerance_difference(label, left, right, rtol, atol, verbose=False)
-    print(f"{label:35} {'PASS' if passed else 'FAIL':4} max_abs={maximum:.6e}")
+    print(f"{label:35} {'PASS' if passed else 'FAIL':4} max_abs={maximum:.6e} rtol={rtol:g} atol={atol:g}")
     return passed
 
 
@@ -151,21 +151,27 @@ def _compare_named(label, left, right, mapping, rtol, atol, verbose):
     """Compare every named tensor, report completeness and worst errors."""
     mapping = mapping if mapping is not None else {name: name for name in right}
     complete = set(mapping) == set(right) and set(mapping.values()) == set(left)
+    if not complete:
+        print(f"{label}: FAIL unmapped right={sorted(set(right) - set(mapping))}, missing right={sorted(set(mapping) - set(right))}, unmapped left={sorted(set(left) - set(mapping.values()))}, missing left={sorted(set(mapping.values()) - set(left))}")
     rows, failures = [], 0
     for right_name, left_name in sorted(mapping.items()):
         a, b = left.get(left_name), right.get(right_name)
         if a is None or b is None:
+            print(f"    {right_name}: FAIL missing gradient/tensor (left={left_name})")
             failures += 1
             continue
         b = _linear_shape(b, a)
-        if a.shape != b.shape:
+        if a.shape != b.shape or a.dtype != b.dtype:
+            print(f"    {right_name}: FAIL shape/dtype mismatch (left={left_name})")
             failures += 1
             continue
         maximum, passed = tolerance_difference(right_name, a, b, rtol, atol, verbose=verbose)
+        if not passed:
+            print(f"    {right_name}: FAIL max_abs={maximum:.6e} rtol={rtol:g} atol={atol:g}")
         failures += not passed
         rows.append((maximum, right_name))
     ok = complete and failures == 0 and len(rows) == len(mapping)
-    print(f"{label:35} {'PASS' if ok else 'FAIL':4} compared={len(rows)}/{len(mapping)} complete={complete} failures={failures} max_abs={max((x[0] for x in rows), default=float('nan')):.6e}")
+    print(f"{label:35} {'PASS' if ok else 'FAIL':4} compared={len(rows)}/{len(mapping)} complete={complete} failures={failures} max_abs={max((x[0] for x in rows), default=float('nan')):.6e} rtol={rtol:g} atol={atol:g}")
     for maximum, name in sorted(rows, reverse=True)[:5]:
         print(f"    {maximum:.6e}  {name}")
     return ok
@@ -251,6 +257,9 @@ def _report(args, full, stream, reference, mapping, images, outputs):
     pairs = [("full/stream", full, stream.stream_module, None, outputs[0], outputs[1], images[0].grad, getattr(stream, "saliency_map", None))]
     if reference is not None:
         pairs.append(("NHWC/full", reference, full, mapping, outputs[2], outputs[0], images[2].grad, images[0].grad))
+        for name, _ in reference.named_parameters():
+            if name.startswith("head."):
+                print(f"NHWC {name}: SKIPPED (classification head excluded from feature-map comparison)")
     ok = _rpb_gradients("full", full)
     ok &= _rpb_gradients("streamed", stream.stream_module)
     if reference is not None:

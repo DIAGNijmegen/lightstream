@@ -8,7 +8,9 @@ import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from gradient_comparison import _report_tile_plan, report_gradients, run_comparison
+from gradient_comparison import (
+    _report_tile_plan, finish_comparison, report_gradients, report_tensor, run_comparison,
+)
 from tiling._comparison import _get_tile_plan
 
 
@@ -119,7 +121,7 @@ def test_report_missing_and_verbose(capsys):
     grads = {name: torch.ones_like(p) for name, p in model.named_parameters()}
     assert not report_gradients(model, grads, {"weight": grads["weight"]}, verbose=True)
     text = capsys.readouterr().out
-    assert "bias: MISSING gradient (normal)" in text
+    assert "bias: FAIL MISSING gradient (normal)" in text
     assert "weight:" in text
 
 
@@ -330,7 +332,45 @@ def test_gradient_report_distinguishes_disconnected_and_one_sided(capsys):
     assert "intentionally disconnected" in capsys.readouterr().out
     assert not report_gradients(model, {"gate": torch.ones(1)}, {},
                                 expected_disconnected=lambda name: name == "gate")
-    assert "MISSING gradient (normal)" in capsys.readouterr().out
+    assert "FAIL MISSING gradient (normal)" in capsys.readouterr().out
+
+
+@pytest.mark.cpu_safe
+def test_diagnostic_reports_review_and_invalid_tensors_fail(capsys):
+    """Finite discrepancies need review; invalid data never establishes a pass."""
+    assert report_tensor("Output 0", torch.tensor([1.0]), torch.tensor([2.0]))
+    report = capsys.readouterr().out
+    assert "Output 0: REVIEW" in report and "max abs diff=1.000000e+00" in report
+    for left, right in ((torch.tensor([float('nan')]), torch.zeros(1)),
+                        (torch.zeros(2), torch.zeros(1)),
+                        (torch.zeros(1), torch.zeros(1, dtype=torch.float64))):
+        assert not report_tensor("Input gradient", left, right)
+        assert "Input gradient: FAIL" in capsys.readouterr().out
+
+    finish_comparison(True)
+    assert "Comparison: REVIEW" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        finish_comparison(False)
+    assert "Comparison: FAIL" in capsys.readouterr().out
+
+
+@pytest.mark.cpu_safe
+def test_diagnostic_reports_all_names_and_exclusions(capsys):
+    """List every selected error and distinguish frozen and filtered parameters."""
+    values = {f"p{i}": torch.zeros(1, requires_grad=True) for i in range(12)}
+    values["frozen"] = torch.zeros(1)
+    values["filtered"] = torch.zeros(1, requires_grad=True)
+    model = SimpleNamespace(named_parameters=values.items, parameters=values.values)
+    grads = {name: torch.ones_like(value) for name, value in values.items()}
+    assert report_gradients(model, grads, grads, name_filter=lambda name, p: name != "filtered")
+    report = capsys.readouterr().out
+    assert "Parameter gradients: REVIEW" in report
+    assert all(f"  p{i}:" in report for i in range(12))
+    assert "frozen: SKIPPED (frozen)" in report
+    assert "filtered: SKIPPED (name filter)" in report
+    grads["p0"] = torch.tensor([float('inf')])
+    assert not report_gradients(model, grads, grads)
+    assert "p0: FAIL INVALID" in capsys.readouterr().out
 
 
 @pytest.mark.cpu_safe

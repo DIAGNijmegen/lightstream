@@ -165,12 +165,26 @@ python examples/compare_grad_gem.py --device cuda --dtype float64 --verbose
 python examples/compare_grad_natformer.py --device cuda --dtype float32 --variant nat_pico --weights random --attention-backend natten --verbose
 ~~~
 
-Expect matching shapes and finite output, input-gradient and trainable-parameter
-reports. Inspect any missing or outside-tolerance gradients, including overlap
-contributions and the coefficient trace, rather than changing tolerances. NAT
-also reports relative-position-bias gradients and SGD updates. NATTEN results
-remain an independent owner verification; hardware, dtype and memory support
-depend on the installed backend. FP64 Flex and NATTEN routes are unverified here. The optional NAT --dtype float32 route keeps the same strict tolerances unless the owner explicitly chooses others.
+The shared gradient examples and GeM report **REVIEW** for finite output,
+input and named parameter differences: these reports have no numerical pass
+threshold. They list excluded frozen, filtered or explicitly disconnected
+parameters. `--no-input-grad` skips input gradients. Missing required gradients,
+shape or dtype mismatches and nonfinite values report **FAIL** and exit nonzero.
+The saliency assembly option retains its existing coverage and tolerance checks;
+a failure exits nonzero. `--input-grad-rtol` and `--input-grad-atol` configure
+saliency diagnostics, not the general output or parameter reports. Report
+discrepancies to Stephan with their context.
+
+NAT applies its configured forward, image-gradient, parameter-gradient and SGD
+update tolerances and exits nonzero on failure. `--no-input-grad` skips that
+comparison. PASS covers only selected comparisons; the optional NHWC feature-map
+comparison excludes its classification head. Keep all five unresolved NATTEN
+failures visible until owner evidence resolves them. Use CUDA FP64 where supported
+and repeat with multiple valid tile sizes and near-tile, irregular, shifted-seam
+and at least double-tile images, subject to memory and backend limits. These
+manual examples do not replace the strict FP64 matrix in
+[the test guide](../../tests/README.md#fp64-verification). FP64 Flex and NATTEN
+routes are unverified here. The NAT FP32 route keeps its existing tolerances.
 
 The Linux-only memory example below reads /proc/self/status and resets the
 process peak-RSS counter via /proc/self/clear_refs; it analyzes a randomly
