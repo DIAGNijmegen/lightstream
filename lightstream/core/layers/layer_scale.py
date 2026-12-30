@@ -154,25 +154,3 @@ class StreamingLayerScale(nn.Module):
         module._modules = self._modules.copy()
         module.training = self.training
         return module
-    @classmethod
-    def from_layer_scale(cls, module: LayerScale) -> "StreamingLayerScale":
-        if not isinstance(module, LayerScale):
-            raise TypeError(
-                f"StreamingLayerScale.from_layer_scale expected LayerScale, got {type(module).__name__}."
-            )
-        mod = cls(module.weight.shape, module.init_value)
-        mod = mod.to(
-            device=module.weight.device, dtype=module.weight.dtype, non_blocking=True
-        )
-        mod.weight.requires_grad = module.weight.requires_grad
-        mod.weight.data.copy_(module.weight.data)
-        return mod
-
-    def to_layer_scale(self) -> LayerScale:
-        mod = LayerScale(self.weight.shape, self.init_value)
-        mod = mod.to(
-            device=self.weight.device, dtype=self.weight.dtype, non_blocking=True
-        )
-        mod.weight.requires_grad = self.weight.requires_grad
-        mod.weight.data.copy_(self.weight.data)
-        return mod

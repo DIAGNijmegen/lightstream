@@ -274,7 +274,7 @@ Expect six passes with no skips. Two fresh interpreters check both import orders
 python -m pytest -ra -v -m cpu_safe tests/layers/test_convolution_installation.py
 ```
 
-Expect five metadata passes. The cursor case tracks horizontal and vertical gaps and shifted overlap. The ownership helper must reject a gap. Both installed layers should point to the existing shared weight. A new parameter object, changed frozen flag or lost cursor shows an installation regression. Includes half precision object checks without a forward pass.
+Expect six metadata passes. A standalone convolution must keep the optimizer parameter, stored gradient, disabled bias and removable hook after restoration. The cursor case tracks horizontal and vertical gaps and shifted overlap. The ownership helper must reject a gap. Both installed layers should point to the existing shared weight. A new parameter object, changed frozen flag or lost cursor shows an installation regression. Includes half precision object checks without a forward pass.
 
 ### Interpolation installation
 
@@ -298,7 +298,7 @@ Expect 26 passes and zero skips. Legacy identity providers should carry sampling
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_transaction_contract.py tests/preparation/test_transaction_registry.py tests/preparation/test_transaction_reducer_groups.py tests/layers/test_attention_layer_contract.py::test_conversion_preserves_root_registrations_and_removable_hooks
 ```
 
-Expect 19 passes before any eager model call. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Two uses of native addition must retain separate graph identities. Inspect the original reducer and shared layer identities after rollback. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
+Expect 20 passes before any eager model call. An injected second conversion failure must restore both aliases, the tied parameter, its optimizer and gradient, and the original hook handle. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Two uses of native addition must retain separate graph identities. Inspect the original reducer and shared layer identities after rollback. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
 
 ### Reverse geometry and alignment
 
@@ -626,6 +626,16 @@ python -m pytest -ra -v -m cuda tests/layers/test_streaminglayernorm.py tests/la
 ```
 
 Compare the untiled and tiled outputs, inputs and all named parameter gradients across shifted tiles. Frozen parameters must stay fixed. Hooks on the original child must fire in both passes and work after restoration. Check reduced inputs separately with FP16 and BF16. Missing BF16 support leaves that case open. A mismatch in dtype, bias ownership or a halo contribution needs investigation.
+
+### Reference conversion on CUDA
+
+Run section 3 preflight first. For the migrated reference interface use the focused cases below. The independent native copy must receive its own gradients, and replay must preserve shared low-resolution contributions across the shifted edge.
+
+```sh
+python -m pytest -ra -v -m cuda tests/layers/test_streaminglayernorm.py::test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_backward tests/layers/test_streaminglayernorm.py::test_streaming_channel_layer_norm_without_affine_backpropagates_input tests/layers/test_streamingupsample.py::test_local_rectification_shifted_tile_gradients_keep_bilinear_dependencies tests/engine/test_output_structure_forward_backward.py::test_strided_conv_backward_accepts_gap_before_shifted_final_replay_row
+```
+
+Expect four passes without skips. Compare both inputs and every named weight gradient in the rectification case. A reference module sharing the installed gradient buffer invalidates the comparison.
 
 ### Convolution identity on CUDA
 

@@ -152,10 +152,11 @@ def test_full_backward_hook_registered_after_installation_survives_restoration()
 
 @pytest.mark.cuda
 def test_standalone_nearest_forward_without_tile_context():
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for standalone upsampling")
     source = torch.ones(1, 1, 3, 4, device="cuda", dtype=torch.float64)
-    for layer in (StreamingUpsample2d(scale_factor=2, mode="nearest"),
-                  StreamingUpsample2d.from_torch_upsample(nn.Upsample(scale_factor=2, mode="nearest"))):
-        torch.testing.assert_close(layer(source), F.interpolate(source, scale_factor=2, mode="nearest"))
+    layer = StreamingUpsample2d(scale_factor=2, mode="nearest").cuda()
+    torch.testing.assert_close(layer(source), F.interpolate(source, scale_factor=2, mode="nearest"))
 
 
 @pytest.mark.cuda
