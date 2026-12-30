@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from tests.engine.helpers import _metadata_only_scnn
 
 from types import MappingProxyType
@@ -42,7 +44,7 @@ def test_strided_conv_backward_accepts_gap_before_shifted_final_replay_row():
         pytest.fail("CUDA is required for the native and replay convolution")
     torch.manual_seed(93)
     streaming = StreamingConv2d(1, 2, kernel_size=3, stride=2, padding=1).double().cuda()
-    reference = streaming.to_torch_conv2d().cuda()
+    reference = deepcopy(streaming.to_reference())
     streaming.output_stride = torch.tensor([1, 1, 1])
 
     replay_tiles = (

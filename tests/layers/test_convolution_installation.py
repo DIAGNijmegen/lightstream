@@ -145,3 +145,22 @@ def test_strided_frozen_reduced_precision_state_and_hooks_round_trip():
     assert not restored.child.training and restored._is_full_backward_hook is True
     handle.remove()
     assert not layer._backward_hooks
+
+
+@pytest.mark.cpu_safe
+def test_standalone_restoration_retains_parameters_gradients_and_hooks():
+    layer = StreamingConv2d(2, 3, 1, bias=False).double().eval()
+    layer.weight.requires_grad_(False)
+    layer.weight.grad = torch.ones_like(layer.weight)
+    weight, gradient = layer.weight, layer.weight.grad
+    optimizer = torch.optim.SGD([weight], lr=0.1)
+    handle = layer.register_full_backward_hook(lambda module, inputs, outputs: None)
+    restored = layer.to_reference()
+    assert restored.weight is weight and restored.bias is None
+    assert restored.weight.grad is gradient and not restored.weight.requires_grad
+    assert optimizer.param_groups[0]["params"][0] is restored.weight
+    assert restored.weight.dtype == torch.float64 and not restored.training
+    assert restored._backward_hooks is layer._backward_hooks
+    assert restored._is_full_backward_hook is True
+    handle.remove()
+    assert not restored._backward_hooks

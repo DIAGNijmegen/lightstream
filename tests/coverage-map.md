@@ -93,6 +93,8 @@ T27 adds `tests/layers/test_normalization_contract.py` for hook types, normaliza
 
 T09 adds `tests/extensions/test_extension_registry.py` for external registration, isolated defaults and constant operand binding. Existing assertions remain in place.
 
+F03 migrates B085–B087, B089–B090, B093, B095, B107, B136–B137, B139–B140 and B153 to the reference interface. B089 follows effective child metadata. B093 and B095 compare independent native modules. The disabled-bias control keeps its historical selector and now checks native object identity. Standalone convolution restoration and a failed second installation cover tied optimizer bindings, aliases, hooks and gradient identity.
+
 T25 adds `tests/layers/test_convolution_installation.py` for tied weight bindings, reduced precision and replay position. Existing assertions remain in place.
 
 T40U links the convolution cursor regression to `tests/integration/test_private_extensions.py::test_external_graph_strict_constructor_replay`. The observer can cross an unsampled column. The assembly and saliency checks still require contiguous ownership.
