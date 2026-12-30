@@ -316,15 +316,17 @@ def test_scnn_restores_channel_layer_norm_and_preserves_geometry():
 def test_streaming_channel_layer_norm_matches_channel_layer_norm_forward_and_backward():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for the native and streaming normalization")
     torch.manual_seed(11)
-    module = ChannelLayerNorm(4, eps=1e-5, elementwise_affine=True)
+    module = ChannelLayerNorm(4, eps=1e-5, elementwise_affine=True).cuda()
     reference = deepcopy(module)
     streaming = StreamingChannelLayerNorm.from_reference(module, None)
     _assert_channel_layer_norm_state_keys_compatible(module, streaming)
 
-    x = torch.randn(2, 4, 3, 5, requires_grad=True)
+    x = torch.randn(2, 4, 3, 5, device="cuda", requires_grad=True)
     x_streaming = x.detach().clone().requires_grad_(True)
-    grad = torch.randn(2, 4, 3, 5)
+    grad = torch.randn(2, 4, 3, 5, device="cuda")
 
     reference(x).backward(grad)
     streaming(x_streaming).backward(grad)
@@ -378,8 +380,10 @@ def test_streaming_channel_layer_norm_affine_grads_include_all_upstream_contribu
 def test_streaming_channel_layer_norm_without_affine_backpropagates_input():
     from lightstream.core.layers import StreamingChannelLayerNorm
 
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for the native and streaming normalization")
     torch.manual_seed(17)
-    module = ChannelLayerNorm(3, elementwise_affine=False)
+    module = ChannelLayerNorm(3, elementwise_affine=False).cuda()
     reference = deepcopy(module)
     streaming = StreamingChannelLayerNorm.from_reference(module, None)
 
@@ -388,9 +392,9 @@ def test_streaming_channel_layer_norm_without_affine_backpropagates_input():
     assert set(dict(module.named_parameters())) == set()
     assert set(dict(streaming.named_parameters())) == set()
 
-    x = torch.randn(2, 3, 4, 4, requires_grad=True)
+    x = torch.randn(2, 3, 4, 4, device="cuda", requires_grad=True)
     x_streaming = x.detach().clone().requires_grad_(True)
-    grad = torch.randn(2, 3, 4, 4)
+    grad = torch.randn(2, 3, 4, 4, device="cuda")
 
     reference(x).backward(grad)
     streaming(x_streaming).backward(grad)
@@ -779,7 +783,7 @@ def test_streaming_channel_layer_norm_rejects_channel_mismatch():
 
 
 @pytest.mark.cpu_safe
-def test_channel_layer_norm_reference_conversion_preserves_disabled_bias():
+def test_channel_layer_norm_copy_conversion_preserves_disabled_bias():
     """Reference installation preserves a frozen scale and an absent bias."""
     module = ChannelLayerNorm(3, eps=1e-4)
     module.norm.bias = None

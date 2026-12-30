@@ -9,22 +9,41 @@ from lightstream.core.engine.planning import compute_valid_output_sizes
 from lightstream.core.layers import StreamingUpsample2d
 from lightstream.core.layers.layer_scale import LayerScale, StreamingLayerScale
 from lightstream.core.geometry import Box, Lost, Sides
-from tests.layers.test_upsampling_contract import geometry
+from lightstream.core.analytical_geometry.operators.base import Operand, OperatorContext, SpatialOperand
+from lightstream.core.analytical_geometry.operators.spatial.interpolation import InterpolationGeometry
+from lightstream.core.analytical_geometry.spatial import Spatial
 
 
-def install_upsample(reference):
-    layer = StreamingUpsample2d.from_reference(reference, geometry(reference.mode))
-    layer.begin_tile(SimpleNamespace(input_box=Box(0, 0, 0, 0, Sides(True, True, True, True))))
+def install_upsample(reference, height, width, channels):
+    # Use input-pixel units on the output grid: the low-resolution source
+    # has stride two, including the pooled tile in the rectification test.
+    grid = Spatial(height, width, channels, (2, 2), (0, 0), Lost(0, 0, 0, 0))
+    context = OperatorContext("resize", "resize_1", (Operand("x"),), (),
+                              (SpatialOperand("x", grid),),
+                              (reference.mode, 2, reference.align_corners))
+    binding = SimpleNamespace(forward=InterpolationGeometry().forward(context),
+                              backward_valid_lost=Lost(0, 0, 0, 0),
+                              upsample_backward_input_lost=Lost(0, 0, 0, 0))
+    layer = StreamingUpsample2d.from_reference(reference, binding).cuda()
+    layer.begin_tile(SimpleNamespace(input_box=Box(0, height * 2, 0, width * 2,
+                                                   Sides(True, True, True, True))))
     return layer
+
+
+def require_cuda():
+    if not torch.cuda.is_available():
+        pytest.fail("CUDA is required for the native and streaming upsampling")
 
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("mode", ["nearest", "bilinear"])
 def test_streaming_upsample_roundtrip_preserves_fields_and_matches_interpolate(mode):
+    require_cuda()
     upsample = torch.nn.Upsample(
         scale_factor=2, mode=mode, align_corners=False if mode == "bilinear" else None
     )
-    module = install_upsample(upsample)
+    upsample = upsample.cuda()
+    module = install_upsample(upsample, 4, 5, 2)
     roundtrip = module.to_reference()
     assert roundtrip is upsample
 
@@ -35,7 +54,7 @@ def test_streaming_upsample_roundtrip_preserves_fields_and_matches_interpolate(m
         assert converted.align_corners == upsample.align_corners
         assert converted.recompute_scale_factor == upsample.recompute_scale_factor
 
-    x = torch.arange(1 * 2 * 4 * 5, dtype=torch.float32).reshape(1, 2, 4, 5)
+    x = torch.arange(1 * 2 * 4 * 5, dtype=torch.float32, device="cuda").reshape(1, 2, 4, 5)
     interpolate_kwargs = {
         "size": upsample.size,
         "scale_factor": upsample.scale_factor,
@@ -52,10 +71,12 @@ def test_streaming_upsample_roundtrip_preserves_fields_and_matches_interpolate(m
 
 @pytest.mark.cuda
 def test_streaming_upsample_from_torch_matches_interpolate():
+    require_cuda()
     upsample = torch.nn.Upsample(scale_factor=2.0, mode="bilinear", align_corners=False)
-    module = install_upsample(upsample)
+    upsample = upsample.cuda()
+    module = install_upsample(upsample, 9, 11, 3)
 
-    x = torch.rand(1, 3, 9, 11)
+    x = torch.rand(1, 3, 9, 11, device="cuda")
     expected = torch.nn.functional.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
     out = module(x)
 
@@ -75,10 +96,12 @@ def test_streaming_upsample_nearest_matches_interpolate():
 
 @pytest.mark.cuda
 def test_streaming_upsample_from_torch_nearest_matches_interpolate():
+    require_cuda()
     upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
-    module = install_upsample(upsample)
+    upsample = upsample.cuda()
+    module = install_upsample(upsample, 9, 11, 3)
 
-    x = torch.rand(1, 3, 9, 11)
+    x = torch.rand(1, 3, 9, 11, device="cuda")
     expected = torch.nn.functional.interpolate(x, scale_factor=2, mode="nearest")
     out = module(x)
 
@@ -88,10 +111,11 @@ def test_streaming_upsample_from_torch_nearest_matches_interpolate():
 
 @pytest.mark.cuda
 def test_streaming_upsample_to_torch_nearest_emits_valid_upsample():
-    module = StreamingUpsample2d(scale_factor=2, mode="nearest")
+    require_cuda()
+    module = StreamingUpsample2d(scale_factor=2, mode="nearest").cuda()
     upsample = module.to_reference()
 
-    x = torch.rand(1, 3, 9, 11)
+    x = torch.rand(1, 3, 9, 11, device="cuda")
     expected = torch.nn.functional.interpolate(x, scale_factor=2, mode="nearest")
     out = upsample(x)
 
@@ -299,15 +323,16 @@ class _LocalRectificationTopology(torch.nn.Module):
 @pytest.mark.cuda
 def test_local_rectification_shifted_tile_gradients_keep_bilinear_dependencies():
     """Owned high-resolution queries may share low-resolution dependencies."""
+    require_cuda()
     torch.manual_seed(912)
-    reference = _LocalRectificationTopology().double()
+    reference = _LocalRectificationTopology().double().cuda()
     streamed = deepcopy(reference)
-    streamed.rec_block[5] = install_upsample(streamed.rec_block[5])
+    streamed.rec_block[5] = install_upsample(streamed.rec_block[5], 4, 5, 2)
     streamed.gamma = StreamingLayerScale.from_reference(streamed.gamma, None)
 
-    shallow = torch.randn(1, 2, 12, 14, dtype=torch.double, requires_grad=True)
-    deep = torch.randn(1, 3, 12, 14, dtype=torch.double, requires_grad=True)
-    upstream = torch.randn(1, 2, 12, 14, dtype=torch.double)
+    shallow = torch.randn(1, 2, 12, 14, dtype=torch.double, device="cuda", requires_grad=True)
+    deep = torch.randn(1, 3, 12, 14, dtype=torch.double, device="cuda", requires_grad=True)
+    upstream = torch.randn(1, 2, 12, 14, dtype=torch.double, device="cuda")
     reference(shallow, deep).backward(upstream)
     reference_shallow_grad = shallow.grad.detach().clone()
     reference_deep_grad = deep.grad.detach().clone()
