@@ -591,7 +591,7 @@ On an allocated CUDA device after section 3 preflight, run the three gradient ca
 ```bash
 git rev-parse HEAD
 python -c "import sys, torch; sys.exit('STOP: CUDA unavailable') if not torch.cuda.is_available() else print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))" || exit 1
-python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streaminglayernorm.py::test_scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients tests/layers/test_streamingmerge.py -k 'attention_residual or scnn_pointwise_after_channel_layer_norm_shifted_overlap_gradients' --tb=long -p no:cacheprovider
+python -m pytest -ra -v -m "cuda and not natten and not cuda_integration" tests/layers/test_streaminglayernorm.py::test_streaming_engine_pointwise_after_channel_layer_norm_shifted_overlap_gradients tests/layers/test_streamingmerge.py -k 'attention_residual or streaming_engine_pointwise_after_channel_layer_norm_shifted_overlap_gradients' --tb=long -p no:cacheprovider
 ```
 
 Expect three passes. Record the revision, PyTorch and CUDA versions and any failures. The pointwise comparison requests IEEE FP32 for the full and tiled convolutions. Both residual paths use contiguous NCHW storage inside the stand-in’s average pool. The surrounding attention interface stays NHWC. Both FP32 input gradients must also match the explicit window calculation. The FP64 test checks both shifted grids.
