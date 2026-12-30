@@ -479,9 +479,9 @@ Expect 13 passes and 15 CUDA cases deselected. A rejected cache or provider must
 python -m pytest -ra -v -m cpu_safe tests/engine/test_output_structure_forward_backward.py tests/engine/test_reducer_masks.py tests/engine/test_saliency.py tests/equivalence/test_diagnostics.py
 ```
 
-Expect 18 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
+Expect 19 passes. These cases use synthetic data and image coordinates. The diagnostics should identify a missing named gradient, a divergent entry and a site moved despite equal totals. The separately listed [CUDA group](#engine-and-model-parity-on-cuda) exercises neural networks.
 
-For a small overlap control use data only. Expect five passes. When the second tile supplies the only nonzero contribution, ownership must lose support. When both tiles contribute, the first value can survive while the sum is wrong.
+For a small overlap control use data only. Expect six passes. Capture must use the original tile coordinates even if the caller moves the box. A failed capture must clear the probe and leave the map intact. When the second tile supplies the only nonzero contribution, ownership must lose support. When both tiles contribute, the first value can survive while the sum is wrong.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency.py -p no:cacheprovider
@@ -714,10 +714,10 @@ Expect 46 passes. Check the custom reducer's parameter and cache identity, every
 Run the section 3 preflight in the same GPU allocation first. Stop if CUDA is unavailable.
 
 ```sh
-python -m pytest -ra -v -m cuda tests/engine/test_saliency_lifecycle.py
+python -m pytest -ra -v -m cuda tests/engine/test_saliency_lifecycle.py tests/engine/test_saliency.py
 ```
 
-Expect 15 passes, zero skips. Compare the FP64 input map, outputs and named parameter gradients with untiled PyTorch. The shifted 11 × 13 case must finish at (3, 5). Watch for an offset on a strided first layer, clipped contributions from branches, double writes, or a stale map after a failed pass. Diagnostics must distinguish a recorded zero from a missed pixel.
+Expect 20 passes, zero skips. Compare the FP64 input map, outputs and named parameter gradients with untiled PyTorch. The shifted 11 × 13 case must finish at (3, 5). Watch for an offset on a strided first layer, clipped contributions from branches, double writes, or a stale map after a failed pass. Diagnostics must distinguish a recorded zero from a missed pixel.
 
 ### Analytical-only preparation on CUDA
 
