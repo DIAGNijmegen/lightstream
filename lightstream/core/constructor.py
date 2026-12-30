@@ -21,11 +21,11 @@ class StreamingConstructor:
         mean: Optional[tuple[float, float, float]] = None,
         std: Optional[tuple[float, float, float]] = None,
         tile_cache: Optional[dict] = None,
-        add_keep_modules: Optional[list[type[nn.Module]]] = None,
+        *,
         before_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
         after_streaming_init_callbacks: Optional[list[Callable[..., Any]]] = None,
         cache_only: bool = False,
-        *, registry=None,
+        registry=None,
     ):
         """Store the model and options for analytical preparation.
 
@@ -59,8 +59,6 @@ class StreamingConstructor:
         tile_cache : dict, optional
             Analytical plan from a compatible engine. Preparation validates
             the current FX graph even on a hit.
-        add_keep_modules : list of module types, optional
-            Treat these registered operators as leaves during tracing.
         before_streaming_init_callbacks, after_streaming_init_callbacks : list of callable, optional
             Run on a cache miss. The first list sees the native model before
             analysis. The second runs after entry state is restored and
@@ -85,17 +83,9 @@ class StreamingConstructor:
         self.tile_cache = tile_cache
         self.cache_only = cache_only
         self.registry = registry
-        self._extra_leaves = []
 
         self.before_streaming_init_callbacks = before_streaming_init_callbacks or []
         self.after_streaming_init_callbacks = after_streaming_init_callbacks or []
-
-        if add_keep_modules is not None:
-            self.add_modules_to_keep(add_keep_modules)
-
-    def add_modules_to_keep(self, module_list: list) -> None:
-        """Treat registered module types as leaves for this constructor."""
-        self._extra_leaves.extend(module_list)
 
     def prepare_streaming_model(self) -> nn.Module:
         """Prepare streaming and restore the caller's model if setup fails.
@@ -117,8 +107,6 @@ class StreamingConstructor:
             "copy_to_gpu", "statistics_on_cpu", "normalize_on_gpu", "mean", "std",
             "before_streaming_init_callbacks", "after_streaming_init_callbacks", "cache_only",
         )}
-        if self._extra_leaves:
-            options["add_keep_modules"] = self._extra_leaves
         return prepare(self.model, self.tile_size, None, self.tile_cache, options,
                        registry=self.registry)
 

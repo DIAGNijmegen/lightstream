@@ -41,7 +41,7 @@ def test_direct_engine_real_natten_cuda_forward_backward(tmp_path, monkeypatch):
     ).cuda().eval()
     source = copy.deepcopy(reference)
     options = dict(tile_size=11, tile_cache_path=tmp_path / "natten_geometry",
-                   add_keep_modules=[NeighborhoodAttention2D], statistics_on_cpu=False,
+                   statistics_on_cpu=False,
                    normalize_on_gpu=False, copy_to_gpu=True, verbose=False)
     engine = prepare_streaming(source, **options)
     execute = engine

@@ -51,9 +51,11 @@ Keep initialization callbacks separate from [per-tile callbacks](../architecture
 
 ### Migrating old setup calls
 
+In `StreamingConstructor`, initialization callbacks and `cache_only` are keyword-only. This rejects the old positional keep-module slot; pass those settings by name.
+
 | Previous API | Current owner |
 | --- | --- |
-| `add_modules_to_keep` | Register the leaf's analytical geometry and replacement in a private registry first. A keep list alone cannot specify a spatial rule. See the [extension guide](../developer_guide/extensions.md). |
+| `add_keep_modules` or `add_modules_to_keep` | Register the boundary with `leaf=True` and its analytical geometry in a private registry. See the [extension guide](../developer_guide/extensions.md). |
 | Identity conversion and restoration helpers | Use the prepared engine to restore the native model. Finish replay or call `release_slide_state()` before `disable()`. An unsupported call should fail before replacing layers. |
 | `TileCacheStore.load` or `save` for the old binary format | Use `tile_cache_path` through the public factory. Keep a separate backup for older revisions. |
 | A `StatisticsProbe` or an explicit measurement tolerance | Remove the observer and the `eps` preparation option. Analytical sizing does not run convolution or reducer kernels. |

@@ -66,18 +66,13 @@ registry.register_function(torch.sin, geometry=PointwiseGeometry())
 assert trace_calls(wave, registry).calls[0].registration.geometry is not None
 assert production_registry().resolve_function(torch.sin) is None
 
-try:
-    prepare_streaming(composite, tile_size=16, registry=registry,
-                      add_keep_modules=[Gate])
-except ValueError as error:
-    assert "Gate" in str(error) and "register geometry" in str(error)
-else:
-    raise AssertionError("an opaque Gate needs its own provider")
+registry.register_module(Gate, geometry=PointwiseGeometry(), leaf=True)
+assert trace_calls(composite, registry).calls[0].registration.leaf
 ```
 
 `Gate` needs no registration. FX sees a sigmoid and a multiplication. `Wave` exposes an unsupported function. Registering exactly `torch.sin` works because the function reads one position and leaves the grid unchanged. A method call such as `image.sin()` has a different target and needs `register_method("sin", geometry=PointwiseGeometry())` if you use it.
 
-The second failure comes from asking the constructor to keep `Gate` opaque. Its children can no longer explain its geometry. Remove the keep option to allow expansion, as the final model does, or register a pointwise rule for the entire gate.
+Registering `Gate` with `leaf=True` makes it opaque to FX; its provider must describe the entire gate. The former keep-module options have been retired.
 
 `production_registry()` returns fresh rules **and installation bindings** for the supported operators. Pass your copy explicitly to [preparation](../modules/preparation.md). `default_registry()` contains geometry defaults alone. An empty `OperatorRegistry()` starts with neither. Registry copies have independent mappings but share provider instances, so never save analysis results on a provider.
 

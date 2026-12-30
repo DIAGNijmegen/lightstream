@@ -153,7 +153,7 @@ def test_publish_failure_restores_engine_and_never_retries(monkeypatch, tmp_path
     assert events == ["install", "restore"]
 
 
-def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
+def test_explicit_registry_and_retired_keep_options(monkeypatch):
     from lightstream.core.defaults import production_registry
     class Engine:
         def restore_analytical(self):
@@ -162,10 +162,16 @@ def test_explicit_registry_and_incompatible_keep_options(monkeypatch):
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     assert isinstance(_prepare_analytical(SymbolicOnly(), 4, registry=production_registry()), Engine)
-    class Unregistered(nn.Module):
-        pass
-    with pytest.raises(ValueError, match="Unregistered.*register geometry"):
-        _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": [Unregistered]})
+    from lightstream.core.constructor import StreamingConstructor
+    for value in (None, [], [nn.Identity]):
+        with pytest.raises(ValueError, match="add_keep_modules has been retired"):
+            _prepare_analytical(SymbolicOnly(), 4, constructor_options={"add_keep_modules": value})
+    with pytest.raises(TypeError, match="add_keep_modules"):
+        StreamingConstructor(SymbolicOnly(), 4, add_keep_modules=[])
+    with pytest.raises(TypeError, match="positional"):
+        StreamingConstructor(SymbolicOnly(), 4, True, False, False, False, False,
+                             True, True, None, None, None, [nn.Identity])
+    assert not hasattr(StreamingConstructor, "add_modules_to_keep")
 
 
 def test_public_and_constructor_private_registry_delegate(monkeypatch):
@@ -303,14 +309,14 @@ def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail
     assert gradient.untyped_storage().data_ptr() == gradient_storage
 
 
-def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
+def test_constructor_registry_and_placement_do_not_move_model(monkeypatch):
     from lightstream.core.constructor import StreamingConstructor
     from lightstream.core.defaults import production_registry
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
 
     registry = production_registry()
     provider = PointwiseGeometry()
-    registry.register_module(nn.Identity, geometry=provider, leaf=False, replace=True)
+    registry.register_module(nn.Identity, geometry=provider, leaf=True, replace=True)
     model = SymbolicOnly()
     def forbidden(*args, **kwargs):
         raise AssertionError("unexpected device move")
@@ -324,10 +330,9 @@ def test_keep_registry_copy_and_constructor_does_not_move_model(monkeypatch):
         return Engine()
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     constructor = StreamingConstructor(model, 4, registry=registry)
-    constructor.add_modules_to_keep([nn.Identity])
     assert isinstance(constructor.prepare_streaming_model(), Engine)
     assert captured[0].leaf and captured[0].geometry is provider
-    assert not registry.resolve_module(nn.Identity).leaf
+    assert registry.resolve_module(nn.Identity).leaf
     with pytest.raises(ValueError, match="CUDA-placed model"):
         StreamingConstructor(model, 4, statistics_on_cpu=False, registry=registry).prepare_streaming_model()
 
@@ -576,3 +581,48 @@ def test_custom_provider_metadata_rejected_cold_and_in_serialized_cache(monkeypa
         _prepare_analytical(SymbolicOnly(), 4, registry=registry(False),
                             supplied_cache=corrupted, cache_only=True)
     assert installs == [True]
+
+
+def test_real_preparation_batch_norm_and_configured_leaf_strict_cache():
+    """Trace configured leaves on cold and strict warm preparation without forwards."""
+    from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
+    from lightstream.core.defaults import production_registry
+    from lightstream.streaming import prepare_streaming
+
+    class ConfiguredLeaf(nn.Module):
+        def __init__(self, option):
+            super().__init__()
+            self.option = option
+
+        def forward(self, image):
+            raise AssertionError("the opaque leaf must not run during preparation")
+
+    registry = production_registry()
+    registry.register_module(ConfiguredLeaf, geometry=PointwiseGeometry(), leaf=True,
+                             module_configuration=lambda module: (module.option,))
+    registry = registry.copy()
+    model = nn.Sequential(nn.BatchNorm2d(3), ConfiguredLeaf("one"))
+    norm, leaf = model
+    assert norm.training and norm.weight.requires_grad
+    first = prepare_streaming(model, tile_size=4, registry=registry, verbose=False)
+    assert not norm.training and not norm.weight.requires_grad
+    assert [call.registration.target for call in first.analytical_trace.calls] == [
+        nn.BatchNorm2d, ConfiguredLeaf,
+    ]
+    saved = first.analytical_cache
+    first.disable()
+    assert norm.training and norm.weight.requires_grad
+
+    second = prepare_streaming(model, tile_size=4, tile_cache=saved, cache_only=True,
+                               registry=registry, verbose=False)
+    assert second.analytical_trace is not first.analytical_trace
+    assert second.analytical_plan.geometry == first.analytical_plan.geometry
+    assert not norm.training and not norm.weight.requires_grad
+    second.disable()
+    assert norm.training and norm.weight.requires_grad
+
+    leaf.option = "two"
+    with pytest.raises(ValueError, match="fingerprint"):
+        prepare_streaming(model, tile_size=4, tile_cache=saved, cache_only=True,
+                          registry=registry, verbose=False)
+    assert norm.training and norm.weight.requires_grad

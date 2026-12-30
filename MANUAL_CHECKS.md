@@ -125,7 +125,7 @@ python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine
 python planning/refactor/validate.py
 ```
 
-Expect 14 passes (9 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
+Expect 16 passes (11 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
 
 ### Planning and model geometry without a forward pass
 
@@ -372,7 +372,7 @@ Expect four metadata passes. The original configurations require 5 by 13 and 7 b
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 48 passes without skips. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 49 passes without skips. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Public preparation and cache reuse
 
@@ -493,7 +493,7 @@ python -m pytest -ra -v -m cpu_safe tests/engine/test_saliency.py -p no:cachepro
 python -m pytest -ra -v -m cpu_safe tests/engine/test_engine_composition.py tests/engine/test_engine_config_cache.py tests/modules/test_tile_cache_store.py tests/preparation/test_analytical_setup.py
 ```
 
-Expect 62 passes and 13 deselections. Stephan reported 60 passes and two failures at T47 before the fixture corrections. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
+Expect 63 passes and 13 deselections. Stephan reported 60 passes and two failures at T47 before the fixture corrections. Verify the public import aliases, a bound plan and an unmodified model after restoration. A normal call regenerates stale data. Strict preparation must stop before layer replacement or file publication. A removed internal hook import or a mismatched cache shape signals a regression.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/models/test_streaming_nat_constructor.py
