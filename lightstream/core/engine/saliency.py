@@ -325,30 +325,3 @@ def register_input_saliency_hook(engine):
             # it as a plain reference avoids a second state_dict parameter path.
             object.__setattr__(engine, "saliency_input_module", layer)
             break
-
-
-def backward_saliency_hook(engine, module, grad_in, grad_out, is_bias=False, change_grad=True):
-    """Accept legacy direct hook calls with caller-supplied CPU map buffers."""
-    if grad_in[0] is None or module.in_channels != 3:
-        return grad_in
-    capture = InputSaliency(
-        engine.saliency_map, getattr(engine, "saliency_coverage_map", None),
-        getattr(engine, "saliency_nonzero_coverage_map", None),
-    )
-    if getattr(engine, "diagnose_saliency_assembly", False):
-        maps = engine.saliency_diagnostic_maps
-        counts = getattr(engine, "saliency_diagnostic_write_count_maps", None)
-        if counts is None:
-            counts = {
-                name: torch.zeros_like(value, dtype=torch.int32) if value is not None else None
-                for name, value in maps.items() if name != "production"
-            }
-            engine.saliency_diagnostic_write_count_maps = engine.saliency_diagnostic_count_maps = counts
-        capture.diagnostics = _Diagnostics(
-            maps, counts, engine.saliency_diagnostic_records,
-            engine._saliency_diagnostic_destination_coverage,
-        )
-        capture.probe = _ConvProbe(module, engine.saliency_old_indices, tuple(grad_in[0].shape))
-        capture.probe.observe(grad_in, grad_out)
-    capture.add(module.input_loc, grad_in[0])
-    return grad_in
