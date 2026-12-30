@@ -296,3 +296,25 @@ def test_native_scalar_addition_has_only_the_spatial_dependency():
     assert image == (trace.image, Lost(0, 0, 0, 0))
     assert len(records) == 2
     assert all(len(operands) == 1 for _, _, operands in records)
+
+
+def test_external_backward_and_finalization_reject_mismatched_calls(monkeypatch):
+    """Validate external calls without constructing a discarded binding."""
+    from dataclasses import replace
+
+    from lightstream.core.analytical_geometry import forward
+    from lightstream.core.analytical_geometry.alignment import finalize_plan
+
+    trace = trace_calls(nn.Sequential(nn.Identity()), default_registry())
+    bound, calls = plan_resolved_trace(trace, (4, 4), 3)
+    changed = (replace(calls[0], target="different"),)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("validation must not construct a binding")
+
+    monkeypatch.setattr(forward, "bind_forward_plan", forbidden)
+    for action in (lambda: propagate_backward(bound, changed),
+                   lambda: finalize_plan(bound, changed, (1, 1))):
+        with pytest.raises(ValueError, match="cached forward call identity mismatch"):
+            action()
+    assert propagate_backward(bound, calls)[2][0] == trace.image

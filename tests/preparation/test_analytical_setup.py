@@ -626,3 +626,41 @@ def test_real_preparation_batch_norm_and_configured_leaf_strict_cache():
         prepare_streaming(model, tile_size=4, tile_cache=saved, cache_only=True,
                           registry=registry, verbose=False)
     assert norm.training and norm.weight.requires_grad
+
+
+def test_preparation_binds_forward_once_per_cold_or_strict_hit(monkeypatch):
+    """Fresh plans reuse their binding; strict hits trace and bind decoded data."""
+    from lightstream.core.analytical_geometry import cache, forward
+
+    counts = {"bind": 0, "validate": 0}
+    bind = cache.bind_forward_plan
+    validate = forward._validate_forward_calls
+
+    def counted_bind(*args, **kwargs):
+        counts["bind"] += 1
+        return bind(*args, **kwargs)
+
+    def counted_validate(*args, **kwargs):
+        counts["validate"] += 1
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(cache, "bind_forward_plan", counted_bind)
+    monkeypatch.setattr(forward, "_validate_forward_calls", counted_validate)
+
+    class Engine:
+        def __init__(self, saved):
+            self.analytical_cache = saved
+
+        def restore_analytical(self):
+            pass
+
+    def install(cls, model, tile, trace, bound, saved, **options):
+        return Engine(saved)
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
+    first = _prepare_analytical(SymbolicOnly(), 4)
+    assert counts == {"bind": 1, "validate": 1}
+    counts.update(bind=0, validate=0)
+    _prepare_analytical(SymbolicOnly(), 4, supplied_cache=first.analytical_cache,
+                        cache_only=True)
+    assert counts == {"bind": 1, "validate": 1}
