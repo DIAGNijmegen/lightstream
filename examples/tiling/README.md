@@ -191,3 +191,40 @@ Camelyon selects page 4 from each TIFF, needs sufficient memory for the chosen
 tile, and its default pretrained ResNet weights must already be cached or
 downloadable. It is a training workflow, not a parity check.
 The NAT gradient command evaluates outputs, active input gradients, named gradients and SGD updates against its configured tolerances. The SSHR assembly check applies its own support and value thresholds. The shared gradient reporter prints absolute differences for Stephan to judge. Missing or nonfinite required gradients and failed assembly checks exit unsuccessfully. TestNet attention-gate parameters are intentionally disconnected by stopgrad_attention; WSS and SSHR retain unused classifier parameters for checkpoint compatibility. These are identified separately from one-sided missing gradients.
+
+## Preparation paths audited for E12
+
+The commands below are manual owner checks, not CI or pytest workloads. They
+are statically traced here; their runtime results remain unverified. Factory
+preparation starts with random weights for the listed comparisons. It does not
+supply pretrained BatchNorm statistics. Use checkpoints with suitable statistics
+for actual inference or training. Dimensions and backend support can require
+substantial device memory; a command that cannot run is an unverified check.
+
+| Entry point | Preparation path | Owner command |
+|---|---|---|
+| Tiling CNN | Native CNN → direct `prepare_streaming` | `python -m examples.tiling.compare_analytical_cnn --device cuda --strict` |
+| Tiling ResNet | Native split ResNet18 → direct preparation | `python -m examples.tiling.compare_analytical_resnet --arch 18 --device cuda --strict` |
+| Tiling ConvNeXt | Native timm ConvNeXt atto → direct preparation | `python -m examples.tiling.compare_analytical_convnext --arch atto --device cuda --strict` |
+| Tiling NAT | Native NCHW NAT pico → direct preparation; NATTEN requires CUDA | `python -m examples.tiling.compare_analytical_nat --arch pico --device cuda --attention-backend natten --dtype float64 --strict` |
+| Tiling WSS | Native WSS spatial or reduced model → direct preparation | `python -m examples.tiling.compare_analytical_segment --device cuda --outputs reduced --mask --strict` |
+| Tiling SSHR | Native SSHR spatial or reduced model → direct preparation | `python -m examples.tiling.compare_analytical_sshr --device cuda --outputs reduced --mask --strict` |
+| Gradient TestNet | `streaming_testnet` factory | `python examples/compare_grad_testnet.py --device cuda --dtype float64 --verbose` |
+| Gradient ResNet | `streaming_resnet50` factory, random weights | `python examples/compare_grad_resnet.py --device cuda --dtype float64 --verbose` |
+| Gradient ConvNeXt | `streaming_convnext_atto` factory; switch prevents a download | `python examples/compare_grad_convnext.py --device cuda --dtype float64 --no-pretrained --verbose` |
+| Gradient WSS | `streaming_wss` factory, random weights | `python examples/compare_grad_segment.py --device cuda --dtype float64 --verbose` |
+| Gradient SSHR | `streaming_sshr` factory, random weights | `python examples/compare_grad_sshr.py --device cuda --dtype float64 --diagnose-saliency-assembly --verbose` |
+| Gradient GeM | Native tiny model → direct preparation | `python examples/compare_grad_gem.py --device cuda --dtype float64 --verbose` |
+| Gradient NAT | `streaming_nat_pico` factory and independent native reference; NATTEN requires CUDA | `python examples/compare_grad_natformer.py --device cuda --dtype float32 --variant nat_pico --weights random --attention-backend natten --verbose` |
+| Memory ResNet18 | Native split ResNet18 → `analyze_geometry`, no engine installation | `bash examples/tiling/memory_resnet18.sh` |
+| Camelyon | Lightning engine factory → `streaming_resnet18`; pretrained weights | `python examples/camelyon.py --image-dir /path/to/packed-slides --label-csv examples/reference.csv --device cuda` |
+
+The memory command requires Linux `/proc` and does not check factory or engine
+installation. Camelyon requires the slide TIFFs, libvips/pyvips, Lightning,
+pandas, and cached or downloadable torchvision weights as described above; it
+is a separate training workflow. The tiling commands do not cover the public
+factories; the gradient commands do not cover every tiling family or geometry.
+TestNet segmentation has no dedicated command in this matrix. Full example
+results, including NATTEN and the larger image/tile combinations, remain
+Stephan's manual checks. `auto` and `cpu` remain available for compatible
+non-attention examples; neighborhood attention cannot fall back to CPU.
