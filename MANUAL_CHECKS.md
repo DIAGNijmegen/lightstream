@@ -373,7 +373,7 @@ Expect four metadata passes. The original configurations require 5 by 13 and 7 b
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 55 passes without skips. Cold preparation and strict reuse each bind and validate the forward plan once. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 56 passes without skips. Cold preparation and strict reuse each bind and validate the forward plan once. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Verbose analytical tile report
 
@@ -383,7 +383,7 @@ After section 1 use this data-only selection. It covers generated and strictly r
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py -k "verbose_report or report_uses_common_reducer_crop or public_preparation_reports"
 ```
 
-Expect five passes. The examples below describe the assertions captured by pytest. For the padded 3 × 5 convolution on an 8 × 11 tile, expect `Lost(top=1, left=2, bottom=1, right=2)` on the output. The safe step is (6, 7) input pixels. Its trailing replay border loses two rows and four columns. Independent heads can limit different axes. A reducer must respect the common crop.
+Expect six passes. The two output-stream error cases must preserve the saved plan. For the padded 3 × 5 convolution on an 8 × 11 tile, expect `Lost(top=1, left=2, bottom=1, right=2)` on the output. The safe step is (6, 7) input pixels. Its trailing replay border loses two rows and four columns. Independent heads can limit different axes. A reducer must respect the common crop.
 
 For your own cache, pass `verbose=True` to `prepare_streaming` or `StreamingConstructor`. Expect one report on rank zero after successful preparation. The header should distinguish a generated plan from a reused one. With `verbose=False` the report should be absent. Compare the values with the [worked example](docs/modules/preparation.md#read-the-tile-report). Report any change in the plan or additional tracing on reuse. A failed strict match must still raise its original error.
 
