@@ -155,7 +155,15 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
 
 
 def _finish_report(engine, primary=None):
-    """Report successful preparation from the installed analytical binding."""
+    """Report successful preparation from the installed analytical binding.
+
+    Parameters
+    ----------
+    engine : StreamingEngine
+        Successfully installed analytical engine.
+    primary : bool or None
+        Whether this rank prints; None determines the current rank.
+    """
     bound = getattr(engine, "analytical_plan", None)
     if bound is None:
         return
@@ -168,11 +176,59 @@ def _finish_report(engine, primary=None):
     report = (f"Analytical tile plan: {status}.\n"
               f"Minimum square tile: {bound.requirements.minimum_square_tile_size} input pixels per side.\n"
               f"{bound.requirements.explain(bound.geometry)}")
+    call_report = _call_border_report(bound.geometry, getattr(engine, "analytical_trace", None))
+    if call_report:
+        report += "\n" + call_report
     try:
         print(report)
     except Exception:
         # Output failures must not undo committed setup, including custom streams.
         pass
+
+
+def _call_border_report(geometry, trace):
+    """Format finalized call borders in positions on each output grid.
+
+    Parameters
+    ----------
+    geometry : ModelGeometry
+        Finalized geometry containing per-call forward and dependency borders.
+    trace : ResolvedTrace or None
+        Installed trace used to identify operators and call sites.
+
+    Returns
+    -------
+    str
+        A heading and one line per spatial call, or an empty string when the
+        trace is unavailable.
+    """
+    if trace is None:
+        return ""
+    calls = {call.call_id: call for call in trace.calls}
+
+    def named(border):
+        return (f"Lost(top={border[0]}, left={border[1]}, "
+                f"bottom={border[2]}, right={border[3]})")
+
+    lines = ["Spatial call borders (positions on each output grid):"]
+    for record in geometry.calls:
+        call = calls[record.call_id]
+        if call.kind == "call_module":
+            native_type = call.registration.target
+            module = trace.graph.get_submodule(call.target)
+            reference = getattr(module, "_reference_module", module)
+            if isinstance(reference, native_type):
+                native_type = type(reference)
+            label = f"{native_type.__name__} at {record.call_id} (target {call.target})"
+        else:
+            label = f"{call.target} at {record.call_id}"
+        lost = record.output.lost
+        forward = (lost.top, lost.left, lost.bottom, lost.right)
+        backward = dict(record.metadata).get("dependency_loss")
+        backward_text = (f"backward {named(backward)}" if backward is not None
+                         else "backward inactive")
+        lines.append(f"{label}: forward {named(forward)}; {backward_text}.")
+    return "\n".join(lines)
 
 
 def _capture_callback_state(model):
