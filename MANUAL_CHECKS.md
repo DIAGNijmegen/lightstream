@@ -670,13 +670,23 @@ Expect four passes and no skips. For tile widths 8 and 12, compare analytical pa
 
 ### Factory preparation on CUDA
 
-Run section 3 preflight on one GPU with torchvision installed. Use random initialization and an empty in-memory cache for the cold call. The tests forbid convolution forwards. No slide data, pretrained weights or attention backend is needed.
+Run section 3 preflight on one GPU with torchvision and timm installed. Use random initialization and an empty in-memory cache for the cold call. The tests forbid convolution forwards. No slide data, pretrained weights or attention backend is needed.
 
 ```sh
 python -m pytest -ra -v -m cuda tests/models/test_factory_preparation.py
 ```
 
-Expect five passes without skips. Check frozen BatchNorm in ResNet, WSS and SSHR, four masked reducers in WSS and five in SSHR, and both TestNet gates. Strict reuse should bind a fresh ResNet and TestNet to their own layers. A missing leaf configuration, an unexpected network call or a changed cache on strict reuse is a preparation failure. See the [example commands](examples/tiling/README.md) for separate manual comparisons.
+Expect seven passes without skips. Check frozen BatchNorm in ResNet, WSS and SSHR, four masked reducers in WSS and five in SSHR, and both TestNet gates. Strict reuse should bind a fresh ResNet and TestNet to their own layers. A missing leaf configuration, an unexpected network call or a changed cache on strict reuse is a preparation failure. See the [example commands](examples/tiling/README.md) for separate manual comparisons.
+
+For the ConvNeXt `1.0.blocks.0.mlp.drop1` report, run the focused control first after the same preflight.
+
+```sh
+python -m pytest -ra -v -m cuda tests/models/test_factory_preparation.py::test_convnext_atto_cold_and_strict_factory_cache_reuse tests/models/test_factory_preparation.py::test_direct_preparation_rejects_active_dropout
+```
+
+Expect two passes. The factory should prepare twice with Dropout disabled and trainable parameters intact. Only cold preparation should run the gamma callbacks. Strict reuse must reject a different tile. A caller-supplied model with active Dropout must still raise the geometry error. This checks preparation only.
+
+On a CUDA host with enough memory, use the [ConvNeXt gradient command](examples/tiling/README.md#preparation-paths-audited-for-e12) with `--no-pretrained --verbose`. Check that it gets past tracing and into both gradient paths. Record the first failing call if it stops. Judge the named differences separately. The direct tiling comparison builds its own evaluation backbone.
 
 ### Public contracts on CUDA
 
