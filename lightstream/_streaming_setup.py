@@ -170,8 +170,8 @@ def _finish_report(engine, primary=None):
               f"{bound.requirements.explain(bound.geometry)}")
     try:
         print(report)
-    except (OSError, ValueError):
-        # A closed or unavailable output stream must not undo committed setup.
+    except Exception:
+        # Output failures must not undo committed setup, including custom streams.
         pass
 
 

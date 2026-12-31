@@ -240,8 +240,7 @@ def test_private_registry_change_rejects_stale_supplied_cache_without_mutation(m
                                module_configuration=lambda module: (), replace=True)
         return result
     class Engine:
-        def __init__(self, bound, cache):
-            self.analytical_plan = bound
+        def __init__(self, cache):
             self.analytical_cache = cache
         def restore_analytical(self):
             pass
@@ -649,14 +648,15 @@ def test_preparation_binds_forward_once_per_cold_or_strict_hit(monkeypatch):
     monkeypatch.setattr(forward, "_validate_forward_calls", counted_validate)
 
     class Engine:
-        def __init__(self, saved):
+        def __init__(self, bound, saved):
+            self.analytical_plan = bound
             self.analytical_cache = saved
 
         def restore_analytical(self):
             pass
 
     def install(cls, model, tile, trace, bound, saved, **options):
-        return Engine(saved)
+        return Engine(bound, saved)
 
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
     first = _prepare_analytical(SymbolicOnly(), 4)
@@ -798,7 +798,8 @@ def test_verbose_report_independent_heads_limit_different_axes(monkeypatch, caps
     assert "safe_step (8, 11)" in report
 
 
-def test_public_preparation_reports_and_tolerates_unavailable_stdout(monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize("output_error", [BrokenPipeError, RuntimeError])
+def test_public_preparation_reports_and_tolerates_unavailable_stdout(monkeypatch, capsys, tmp_path, output_error):
     import builtins
     from lightstream import prepare_streaming
 
@@ -810,7 +811,7 @@ def test_public_preparation_reports_and_tolerates_unavailable_stdout(monkeypatch
     assert warm.analytical_plan.geometry == cold.analytical_plan.geometry
 
     def unavailable(*args, **kwargs):
-        raise BrokenPipeError("stdout closed")
+        raise output_error("stdout unavailable")
 
     monkeypatch.setattr(builtins, "print", unavailable)
     path = tmp_path / "plan.json"
