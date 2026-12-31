@@ -730,6 +730,7 @@ def test_verbose_report_generated_reused_quiet_and_failure(monkeypatch, capsys):
     from lightstream import _streaming_setup
     monkeypatch.setattr(TileRequirements, "explain", forbidden)
     monkeypatch.setattr(_streaming_setup, "_finish_report", forbidden)
+    monkeypatch.setattr(_streaming_setup, "_call_labels", forbidden)
     _prepare_analytical(model, (8, 11), supplied_cache=first.analytical_cache,
                         cache_only=True, constructor_options={"verbose": False})
     assert capsys.readouterr().out == ""
@@ -841,3 +842,98 @@ def test_public_preparation_reports_and_tolerates_unavailable_stdout(monkeypatch
     engine = prepare_streaming(SymbolicOnly(), tile_size=4, tile_cache_path=path,
                                verbose=True, normalize_on_gpu=False)
     assert path.exists() and engine.analytical_plan is not None
+
+
+def test_verbose_call_borders_cold_warm_and_output_grid(monkeypatch, capsys):
+    class Engine:
+        def __init__(self, trace, bound, cache):
+            self.analytical_trace = trace
+            self.analytical_plan = bound
+            self.analytical_cache = cache
+
+        def restore_analytical(self):
+            pass
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(
+        lambda cls, model, tile, trace, bound, cache, **options: Engine(trace, bound, cache)))
+    model = nn.Sequential(
+        nn.Conv2d(3, 3, 3, padding=1, device="meta"),
+        nn.Conv2d(3, 3, 3, padding=1, device="meta"),
+    )
+    cold = _prepare_analytical(model, (8, 10), constructor_options={"verbose": True})
+    cold_report = capsys.readouterr().out
+    first = ("Conv2d at _0 (target 0): forward Lost(top=1, left=1, bottom=1, right=1); "
+             "backward Lost(top=1, left=1, bottom=1, right=1) output positions.")
+    second = ("Conv2d at _1 (target 1): forward Lost(top=2, left=2, bottom=2, right=2); "
+              "backward Lost(top=2, left=2, bottom=2, right=2) output positions.")
+    assert cold_report.count(first) == cold_report.count(second) == 1
+    _prepare_analytical(model, (8, 10), supplied_cache=cold.analytical_cache,
+                        cache_only=True, constructor_options={"verbose": True})
+    warm_report = capsys.readouterr().out
+    assert first in warm_report and second in warm_report
+    assert cold_report.replace("generated", "reused", 1) == warm_report
+
+    # The strided call needs only indices 0, 2, 4, 6 (and 8 on width).
+    model = nn.Sequential(nn.ReLU(), nn.Conv2d(3, 3, 1, stride=2, device="meta"))
+    _prepare_analytical(model, (8, 10), constructor_options={"verbose": True})
+    report = capsys.readouterr().out
+    assert ("ReLU at _0 (target 0): forward Lost(top=0, left=0, bottom=0, right=0); "
+            "backward Lost(top=0, left=0, bottom=1, right=1) output positions.") in report
+    assert ("Conv2d at _1 (target 1): forward Lost(top=0, left=0, bottom=0, right=0); "
+            "backward Lost(top=0, left=0, bottom=0, right=0) output positions.") in report
+
+
+def test_call_border_report_inactive_and_repeated_sites():
+    from types import SimpleNamespace
+    from lightstream._streaming_setup import _call_border_report, _call_labels
+    from lightstream.core.geometry import Lost
+
+    grid = SimpleNamespace(lost=Lost(1, 2, 3, 4))
+    records = tuple(SimpleNamespace(call_id=name, output=grid, metadata=metadata)
+                    for name, metadata in (("shared", (("dependency_loss", (4, 3, 2, 1)),)),
+                                           ("shared_1", ())))
+    trace = SimpleNamespace(
+        calls=tuple(SimpleNamespace(call_id=name, kind="call_module", target="shared")
+                    for name in ("shared", "shared_1")),
+        graph=SimpleNamespace(get_submodule=lambda target: nn.ReLU()),
+    )
+    lines = _call_border_report(SimpleNamespace(calls=records), _call_labels(trace)).splitlines()
+    assert lines == [
+        "ReLU at shared (target shared): forward Lost(top=1, left=2, bottom=3, right=4); "
+        "backward Lost(top=4, left=3, bottom=2, right=1) output positions.",
+        "ReLU at shared_1 (target shared): forward Lost(top=1, left=2, bottom=3, right=4); "
+        "backward inactive output positions.",
+    ]
+
+def test_verbose_call_borders_for_fork_and_reducer(monkeypatch, capsys):
+    from lightstream.core.reducers import MeanReducer
+
+    class Fork(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.shared = nn.ReLU()
+            self.conv = nn.Conv2d(3, 3, 3, padding=1, device="meta")
+            self.mean = MeanReducer()
+
+        def forward(self, image):
+            shared = self.shared(image)
+            merged = self.conv(shared) + shared
+            return merged, self.mean(merged)
+
+    class Engine:
+        def __init__(self, bound):
+            self.analytical_plan = bound
+
+        def restore_analytical(self):
+            pass
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(
+        lambda cls, model, tile, trace, bound, cache, **options: Engine(bound)))
+    _prepare_analytical(Fork(), 8, constructor_options={"verbose": True})
+    report = capsys.readouterr().out
+    assert report.count("ReLU at shared (target shared):") == 1
+    assert report.count("Conv2d at conv (target conv):") == 1
+    assert report.count(" at add (target ") == 1
+    add_line = next(line for line in report.splitlines() if " at add (target " in line)
+    assert "add" in add_line and "backward Lost(top=1, left=1, bottom=1, right=1)" in add_line
+    assert "mean (target mean):" not in report

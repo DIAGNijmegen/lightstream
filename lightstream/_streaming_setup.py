@@ -167,13 +167,43 @@ def _finish_report(engine, primary=None):
     status = "generated" if engine._analytical_cache_generated else "reused"
     report = (f"Analytical tile plan: {status}.\n"
               f"Minimum square tile: {bound.requirements.minimum_square_tile_size} input pixels per side.\n"
-              f"{bound.requirements.explain(bound.geometry)}")
+              f"{bound.requirements.explain(bound.geometry)}\n"
+              f"{_call_border_report(bound.geometry, getattr(engine, '_analytical_call_labels', None))}")
     try:
         print(report)
     except Exception:
         # Output failures must not undo committed setup, including custom streams.
         pass
 
+
+def _call_labels(trace):
+    """Snapshot native names before installation replaces module paths."""
+    return {
+        call.call_id: (type(trace.graph.get_submodule(call.target)).__name__
+                       if call.kind == "call_module" else call.target, call.target)
+        for call in trace.calls
+    }
+
+
+def _call_border_report(geometry, labels):
+    """Describe finalized borders on each spatial call's output grid."""
+    if labels is None:
+        return ""
+
+    def named(border):
+        return (f"Lost(top={border[0]}, left={border[1]}, "
+                f"bottom={border[2]}, right={border[3]})")
+
+    lines = []
+    for record in geometry.calls:
+        operator, target = labels[record.call_id]
+        lost = record.output.lost
+        forward = (lost.top, lost.left, lost.bottom, lost.right)
+        backward = dict(record.metadata).get("dependency_loss")
+        backward_text = named(backward) if backward is not None else "inactive"
+        lines.append(f"{operator} at {record.call_id} (target {target}): "
+                     f"forward {named(forward)}; backward {backward_text} output positions.")
+    return "\n".join(lines)
 
 def _capture_callback_state(model):
     """Retain registration and tensor storage identities across callbacks."""
@@ -360,12 +390,16 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
             if state is not None:
                 _restore_with_note(state, error)
             raise
+    primary = (not (torch.distributed.is_available() and torch.distributed.is_initialized())
+               or torch.distributed.get_rank() == 0)
+    labels = _call_labels(trace) if defaults["verbose"] and primary else None
     try:
         if _direct_engine is None:
             engine = StreamingEngine.from_analytical(model, tile_size, trace, bound, cache, **defaults)
         else:
             _direct_engine._install_plan(model, _tile_shape, trace, bound, cache, defaults)
             engine = _direct_engine
+        engine._analytical_call_labels = labels
         engine._analytical_cache_generated = generated
         if store is not None and generated and not _defer_publish:
             store.save_analytical(cache)
