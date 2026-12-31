@@ -149,7 +149,30 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
         raise RuntimeError("Analytical preparation failed: " + "; ".join(
             failures + [item for item in rollback_errors if item]))
     engine._batch_norm_policy.commit()
+    if constructor_options.get("verbose", True):
+        _finish_report(engine, rank == 0)
     return engine
+
+
+def _finish_report(engine, primary=None):
+    """Report successful preparation from the installed analytical binding."""
+    bound = getattr(engine, "analytical_plan", None)
+    if bound is None:
+        return
+    if primary is None:
+        primary = (not (torch.distributed.is_available() and torch.distributed.is_initialized())
+                   or torch.distributed.get_rank() == 0)
+    if not primary:
+        return
+    status = "generated" if engine._analytical_cache_generated else "reused"
+    report = (f"Analytical tile plan: {status}.\n"
+              f"Minimum square tile: {bound.requirements.minimum_square_tile_size} input pixels per side.\n"
+              f"{bound.requirements.explain(bound.geometry)}")
+    try:
+        print(report)
+    except Exception:
+        # Output failures must not undo committed setup, including custom streams.
+        pass
 
 
 def _capture_callback_state(model):
@@ -211,6 +234,8 @@ def _prepare_analytical(model, tile_size, *args, **kwargs):
         engine._batch_norm_policy = policy
         if not defer_commit:
             policy.commit()
+            if (kwargs.get("constructor_options") or {}).get("verbose", True):
+                _finish_report(engine)
         return engine
     except BaseException:
         policy.restore(failed=True)

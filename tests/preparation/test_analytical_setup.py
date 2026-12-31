@@ -309,7 +309,7 @@ def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail
     assert gradient.untyped_storage().data_ptr() == gradient_storage
 
 
-def test_constructor_registry_and_placement_do_not_move_model(monkeypatch):
+def test_constructor_registry_and_placement_do_not_move_model(monkeypatch, capsys):
     from lightstream.core.constructor import StreamingConstructor
     from lightstream.core.defaults import production_registry
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
@@ -322,15 +322,24 @@ def test_constructor_registry_and_placement_do_not_move_model(monkeypatch):
         raise AssertionError("unexpected device move")
     monkeypatch.setattr(model, "to", forbidden)
     captured = []
+    verbose_options = []
     class Engine:
+        def __init__(self, bound):
+            self.analytical_plan = bound
         def restore_analytical(self):
             pass
     def install(cls, model, tile, trace, bound, cache, **options):
         captured.append(trace.calls[0].registration)
-        return Engine()
+        verbose_options.append(options["verbose"])
+        return Engine(bound)
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     constructor = StreamingConstructor(model, 4, registry=registry)
     assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert capsys.readouterr().out.count("Analytical tile plan: generated.") == 1
+    quiet = StreamingConstructor(SymbolicOnly(), 4, registry=registry, verbose=False)
+    assert isinstance(quiet.prepare_streaming_model(), Engine)
+    assert capsys.readouterr().out == ""
+    assert verbose_options == [True, False]
     assert captured[0].leaf and captured[0].geometry is provider
     assert registry.resolve_module(nn.Identity).leaf
     with pytest.raises(ValueError, match="CUDA-placed model"):
@@ -384,7 +393,12 @@ def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
     supplied = {"engine_cache_version": 1, "old_tensor": torch.tensor([2, 3])}
     original_tensor = supplied["old_tensor"]
     events = []
+    commits = []
+    class Policy:
+        def commit(self):
+            commits.append((list(events), len(records)))
     class Engine:
+        _batch_norm_policy = Policy()
         analytical_cache = {"schema": 1}
         _analytical_cache_generated = True
         def restore_analytical(self):
@@ -398,10 +412,12 @@ def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
         with pytest.raises(RuntimeError, match="retired measured cache.*cache-only"):
             _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
         assert events == []
+        assert commits == []
     else:
         assert isinstance(_streaming_setup.prepare(SymbolicOnly(), 4, None, supplied,
                                                    {"cache_only": False}), Engine)
         assert events == ["prepare"]
+        assert commits == [(["prepare"], 4)]
         assert records[0][0][4] == "retired-measured-schema"
     assert supplied["old_tensor"] is original_tensor
 
@@ -441,7 +457,12 @@ def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict
     monkeypatch.setattr(distributed, "broadcast_object_list", lambda message, src: None)
     supplied = {"schema": 1, "plan": []}
     events = []
+    commits = []
+    class Policy:
+        def commit(self):
+            commits.append((list(events), len(records)))
     class Engine:
+        _batch_norm_policy = Policy()
         analytical_cache = {"schema": 1}
         _analytical_cache_generated = True
         def restore_analytical(self):
@@ -455,9 +476,11 @@ def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict
         with pytest.raises(RuntimeError, match="invalid supplied cache in cache-only"):
             _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
         assert not events
+        assert commits == []
     else:
         _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": False})
         assert records[0][0][4] == "invalid-supplied-cache" and events == ["prepare"]
+        assert commits == [(["prepare"], 4)]
     assert supplied == {"schema": 1, "plan": []}
 
 
@@ -648,14 +671,15 @@ def test_preparation_binds_forward_once_per_cold_or_strict_hit(monkeypatch):
     monkeypatch.setattr(forward, "_validate_forward_calls", counted_validate)
 
     class Engine:
-        def __init__(self, saved):
+        def __init__(self, bound, saved):
+            self.analytical_plan = bound
             self.analytical_cache = saved
 
         def restore_analytical(self):
             pass
 
     def install(cls, model, tile, trace, bound, saved, **options):
-        return Engine(saved)
+        return Engine(bound, saved)
 
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
     first = _prepare_analytical(SymbolicOnly(), 4)
@@ -664,3 +688,156 @@ def test_preparation_binds_forward_once_per_cold_or_strict_hit(monkeypatch):
     _prepare_analytical(SymbolicOnly(), 4, supplied_cache=first.analytical_cache,
                         cache_only=True)
     assert counts == {"bind": 1, "validate": 1}
+
+
+def test_verbose_report_generated_reused_quiet_and_failure(monkeypatch, capsys):
+    from lightstream.core.analytical_geometry.requirements import TileRequirements
+
+    class Engine:
+        def __init__(self, bound, cache):
+            self.analytical_plan = bound
+            self.analytical_cache = cache
+
+        def restore_analytical(self):
+            pass
+
+    def install(cls, model, tile, trace, bound, cache, **options):
+        return Engine(bound, cache)
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install))
+    model = nn.Sequential(nn.Conv2d(3, 4, (3, 5), padding=(1, 2), device="meta"))
+    first = _prepare_analytical(model, (8, 11), constructor_options={"verbose": True})
+    cold = capsys.readouterr().out
+    assert cold.count("Analytical tile plan:") == 1
+    assert "Analytical tile plan: generated." in cold
+    assert "Tile (8, 11) input pixels, safe_step (6, 7)" in cold
+    assert "minimum 3 input pixels" in cold and "minimum 5 input pixels" in cold
+    assert "Minimum square tile: 5 input pixels per side" in cold
+    assert "Forward output border Lost(top=1, left=2, bottom=1, right=2)" in cold
+    assert "height 8 - 1 - 1 = 6 output positions" in cold
+    assert "width 11 - 2 - 2 = 7 output positions" in cold
+    assert "Input dependency envelope" in cold and "Input replay border" in cold
+    assert "Lost(top=0, left=0, bottom=2, right=4) input positions" in cold
+    _prepare_analytical(model, (8, 11), supplied_cache=first.analytical_cache,
+                        cache_only=True, constructor_options={"verbose": True})
+    warm = capsys.readouterr().out
+    assert warm.count("Analytical tile plan:") == 1
+    assert "Analytical tile plan: reused." in warm
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("quiet preparation constructed diagnostics")
+
+    from lightstream import _streaming_setup
+    monkeypatch.setattr(TileRequirements, "explain", forbidden)
+    monkeypatch.setattr(_streaming_setup, "_finish_report", forbidden)
+    _prepare_analytical(model, (8, 11), supplied_cache=first.analytical_cache,
+                        cache_only=True, constructor_options={"verbose": False})
+    assert capsys.readouterr().out == ""
+    with pytest.raises(ValueError, match="cache required"):
+        _prepare_analytical(model, (8, 11), cache_only=True,
+                            constructor_options={"verbose": True})
+    assert capsys.readouterr().out == ""
+
+
+def test_verbose_report_only_primary_rank(monkeypatch, capsys):
+    import torch
+    from lightstream.core.analytical_geometry.requirements import TileRequirements
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("non-primary rank constructed diagnostics")
+
+    monkeypatch.setattr(TileRequirements, "explain", forbidden)
+
+    class Engine:
+        def __init__(self, bound):
+            self.analytical_plan = bound
+
+        def restore_analytical(self):
+            pass
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical",
+                        classmethod(lambda cls, model, tile, trace, bound, cache, **options: Engine(bound)))
+    monkeypatch.setattr(torch.distributed, "is_available", lambda: True)
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.distributed, "get_rank", lambda: 1)
+    _prepare_analytical(SymbolicOnly(), 4, constructor_options={"verbose": True})
+    assert capsys.readouterr().out == ""
+
+
+def test_report_uses_common_reducer_crop_for_rectangular_spans(capsys):
+    from types import SimpleNamespace
+    from lightstream._streaming_setup import _finish_report
+    from lightstream.core.analytical_geometry.requirements import _replay_lines
+    from lightstream.core.geometry import Lost
+
+    grids = (SimpleNamespace(height=8, width=11, stride=(1, 1), lost=Lost(1, 2, 1, 2)),
+             SimpleNamespace(height=8, width=11, stride=(1, 1), lost=Lost(0, 0, 0, 0)))
+    geometry = SimpleNamespace(
+        input_grids=(SimpleNamespace(height=8, width=11),), output_grids=grids,
+        output_paths=("feature", "weight"), reducer_groups=((0, 1),),
+        output_size_transforms=(("image", ("feature", "weight")),),
+        required_input_alignment=(1, 1), safe_step=(6, 7),
+        input_dependency=("image", (0, 0, 0, 0)),
+    )
+    requirements = SimpleNamespace(minimum_square_tile_size=5,
+                                   explain=lambda plan: "\n".join(_replay_lines(plan)))
+    engine = SimpleNamespace(analytical_plan=SimpleNamespace(geometry=geometry, requirements=requirements),
+                             _analytical_cache_generated=True)
+    _finish_report(engine, True)
+    report = capsys.readouterr().out
+    assert "Forward output border Lost(top=0, left=0, bottom=0, right=0)" in report
+    assert "Common border Lost(top=1, left=2, bottom=1, right=2)" in report
+    assert "weight common usable span: height 8 - 1 - 1 = 6" in report
+    assert "width 11 - 2 - 2 = 7" in report
+    assert "height step limited by feature at feature, weight at weight: 6" in report
+    assert "width step limited by feature at feature, weight at weight: 7" in report
+
+
+def test_verbose_report_independent_heads_limit_different_axes(monkeypatch, capsys):
+    class Heads(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.tall = nn.Conv2d(3, 3, (5, 1), padding=(2, 0), device="meta")
+            self.wide = nn.Conv2d(3, 3, (1, 7), padding=(0, 3), device="meta")
+
+        def forward(self, image):
+            return {"tall": self.tall(image), "wide": self.wide(image)}
+
+    class Engine:
+        def __init__(self, bound):
+            self.analytical_plan = bound
+
+        def restore_analytical(self):
+            pass
+
+    monkeypatch.setattr(StreamingEngine, "from_analytical",
+                        classmethod(lambda cls, model, tile, trace, bound, cache, **options: Engine(bound)))
+    _prepare_analytical(Heads(), (12, 17), constructor_options={"verbose": True})
+    report = capsys.readouterr().out
+    assert "Forward output border Lost(top=2, left=0, bottom=2, right=0)" in report
+    assert "Forward output border Lost(top=0, left=3, bottom=0, right=3)" in report
+    assert "height step limited by tall at tall: 8" in report
+    assert "width step limited by wide at wide: 11" in report
+    assert "safe_step (8, 11)" in report
+
+
+@pytest.mark.parametrize("output_error", [BrokenPipeError, RuntimeError])
+def test_public_preparation_reports_and_tolerates_unavailable_stdout(monkeypatch, capsys, tmp_path, output_error):
+    import builtins
+    from lightstream import prepare_streaming
+
+    cold = prepare_streaming(SymbolicOnly(), tile_size=4, verbose=True, normalize_on_gpu=False)
+    assert capsys.readouterr().out.count("Analytical tile plan: generated.") == 1
+    warm = prepare_streaming(SymbolicOnly(), tile_size=4, tile_cache=cold.get_tile_cache(),
+                             cache_only=True, verbose=True, normalize_on_gpu=False)
+    assert capsys.readouterr().out.count("Analytical tile plan: reused.") == 1
+    assert warm.analytical_plan.geometry == cold.analytical_plan.geometry
+
+    def unavailable(*args, **kwargs):
+        raise output_error("stdout unavailable")
+
+    monkeypatch.setattr(builtins, "print", unavailable)
+    path = tmp_path / "plan.json"
+    engine = prepare_streaming(SymbolicOnly(), tile_size=4, tile_cache_path=path,
+                               verbose=True, normalize_on_gpu=False)
+    assert path.exists() and engine.analytical_plan is not None

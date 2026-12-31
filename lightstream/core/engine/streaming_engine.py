@@ -65,6 +65,8 @@ class StreamingEngine(torch.nn.Module):
             Untiled model. Preparation preserves parameter identities and device.
         tile_shape : tuple of int
             Positive NCHW dimensions. The spatial axes may differ.
+        verbose : bool, optional
+            Print one analytical tile report after successful preparation. Defaults to False.
         state_dict : dict, optional
             Supplied analytical tile cache. Strict mode requires a matching plan.
         statistics_on_cpu : bool, optional

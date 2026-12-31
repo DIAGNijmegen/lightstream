@@ -98,9 +98,21 @@ class TileRequirements:
 
 
 def _replay_lines(geometry):
-    """Read forward coverage from the finalized plan, in height-width order."""
+    """Explain forward ownership and replay from the finalized plan."""
     source, = geometry.input_grids
     _, heads = geometry.output_size_transforms[0]
+
+    def named(crop):
+        return (f"Lost(top={crop[0]}, left={crop[1]}, "
+                f"bottom={crop[2]}, right={crop[3]})")
+
+    def arithmetic(grid, crop):
+        return (f"height {grid.height} - {crop[0]} - {crop[2]} = "
+                f"{grid.height - crop[0] - crop[2]} output positions at stride {grid.stride[0]}; "
+                f"width {grid.width} - {crop[1]} - {crop[3]} = "
+                f"{grid.width - crop[1] - crop[3]} output positions at stride {grid.stride[1]} "
+                "input pixels per position")
+
     yield f"Tile {(source.height, source.width)} input pixels, safe_step {geometry.safe_step}."
     bounds = []
     for path, head, grid in zip(geometry.output_paths, heads, geometry.output_grids):
@@ -111,18 +123,27 @@ def _replay_lines(geometry):
         yield (
             f"{path} at {head}: grid {(grid.height, grid.width)}, "
             f"interior crop (top, left, bottom, right) {crop} output positions, "
-            f"stride {grid.stride}, forward bound {span} input pixels."
+            f"stride {grid.stride}, forward bound {span} input pixels. "
+            f"Forward output border {named(crop)}; {arithmetic(grid, crop)}."
         )
     for group in geometry.reducer_groups:
         if len(group) > 1:
             # A terminal reduction can only combine sites usable by every payload.
             common = tuple(max(getattr(geometry.output_grids[i].lost, side) for i in group)
                            for side in ("top", "left", "bottom", "right"))
-            yield f"Reducer payloads {group} share interior crop {common} output positions."
+            yield (f"Reducer payloads {group} share interior crop {common} output positions. "
+                   f"Common border {named(common)}.")
             for index in group:
                 grid = geometry.output_grids[index]
                 bounds[index] = ((grid.height - common[0] - common[2]) * grid.stride[0],
                                  (grid.width - common[1] - common[3]) * grid.stride[1])
+                yield f"{geometry.output_paths[index]} common usable span: {arithmetic(grid, common)}."
+    if geometry.input_dependency is not None:
+        binding, dependency = geometry.input_dependency
+        yield f"Input dependency envelope at {binding}: {named(dependency)} input positions."
+    replay = (0, 0, max(0, source.height - geometry.safe_step[0]),
+              max(0, source.width - geometry.safe_step[1]))
+    yield f"Input replay border: {named(replay)} input positions (tile extent minus safe step)."
     for axis, name in enumerate(("height", "width")):
         bound = min(span[axis] for span in bounds)
         owners = ", ".join(
