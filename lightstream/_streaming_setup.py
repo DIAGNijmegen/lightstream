@@ -155,51 +155,24 @@ def prepare(model, tile_size, cache_path, supplied_cache, constructor_options, *
 
 
 def _finish_report(engine, primary=None):
-    """Report one successful preparation from its already bound plan."""
-    data = getattr(engine, "_preparation_report_data", None)
-    if data is None:
+    """Report successful preparation from the installed analytical binding."""
+    bound = getattr(engine, "analytical_plan", None)
+    if bound is None:
         return
-    del engine._preparation_report_data
     if primary is None:
         primary = (not (torch.distributed.is_available() and torch.distributed.is_initialized())
                    or torch.distributed.get_rank() == 0)
     if not primary:
         return
-    bound, generated = data
-    geometry = bound.geometry
-    source, = geometry.input_grids
-    dependency_id, dependency = geometry.input_dependency
-    height, width = geometry.safe_step
-
-    def lost(values):
-        return (f"Lost(top={values[0]}, left={values[1]}, "
-                f"bottom={values[2]}, right={values[3]})")
-
-    lines = [f"Analytical tile plan: {'generated' if generated else 'reused'}.",
-             f"Minimum square tile: {bound.requirements.minimum_square_tile_size} input pixels per side.",
-             bound.requirements.explain(geometry)]
-    crops = [(grid.lost.top, grid.lost.left, grid.lost.bottom, grid.lost.right)
-             for grid in geometry.output_grids]
-    for path, crop in zip(geometry.output_paths, crops):
-        lines.append(f"{path} forward output border: {lost(crop)} output positions.")
-    for group in geometry.reducer_groups:
-        if len(group) > 1:
-            common = tuple(max(crops[index][side] for index in group) for side in range(4))
-            lines.append(f"Reducer payloads {group} common border: {lost(common)} output positions.")
-            for index in group:
-                crops[index] = common
-    for path, grid, crop in zip(geometry.output_paths, geometry.output_grids, crops):
-        for name, extent, before, after, stride in (
-            ("height", grid.height, crop[0], crop[2], grid.stride[0]),
-            ("width", grid.width, crop[1], crop[3], grid.stride[1]),
-        ):
-            lines.append(f"{path} {name} usable span: {extent} - {before} - {after} = "
-                         f"{extent - before - after} output positions; stride {stride} input pixels "
-                         f"per position, bound {(extent - before - after) * stride} input pixels.")
-    lines.append(f"Input dependency envelope at {dependency_id}: {lost(dependency)} input positions.")
-    replay = (0, 0, max(0, source.height - height), max(0, source.width - width))
-    lines.append(f"Input replay border: {lost(replay)} input positions (tile extent minus safe step).")
-    print("\n".join(lines))
+    status = "generated" if engine._analytical_cache_generated else "reused"
+    report = (f"Analytical tile plan: {status}.\n"
+              f"Minimum square tile: {bound.requirements.minimum_square_tile_size} input pixels per side.\n"
+              f"{bound.requirements.explain(bound.geometry)}")
+    try:
+        print(report)
+    except (OSError, ValueError):
+        # A closed or unavailable output stream must not undo committed setup.
+        pass
 
 
 def _capture_callback_state(model):
@@ -396,8 +369,6 @@ def _prepare_analytical_impl(model, tile_size, cache_path=None, supplied_cache=N
         engine._analytical_cache_generated = generated
         if store is not None and generated and not _defer_publish:
             store.save_analytical(cache)
-        if defaults["verbose"]:
-            engine._preparation_report_data = (bound, generated)
         return engine
     except BaseException as error:
         try:
