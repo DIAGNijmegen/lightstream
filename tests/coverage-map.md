@@ -127,6 +127,8 @@ T21 adds `tests/modules/test_tile_cache_store.py` for atomic replacement, isolat
 
 T36 adds `tests/geometry/test_local_controls.py` and `tests/extensions/test_custom_sizing.py` for independent geometry and user-defined image sizing across tile plans. Existing assertions remain in place.
 
+#566 adds four symbolic report controls in `tests/preparation/test_analytical_setup.py`. They compare cold and strict rows, distinguish forward from gradient borders on a stride-two branch, separate reused calls and inactive sites, and cover a fork, terminal reduction and nested native convolution. The quiet path rejects formatting work. The original owner-step assertions remain active.
+
 The six metadata cases for #563 in `tests/preparation/test_analytical_setup.py` cover report emission on fresh and strict preparation, inactive paths, rank ownership, common borders, independent step limits and a closed output stream. Existing setup work counters and geometry proof assertions remain in place.
 
 T22 adds `tests/preparation/test_analytical_setup.py` and `tests/preparation/test_analytical_binding.py` and `tests/preparation/test_analytical_setup_cuda.py` for probe-free setup, rollback, cold and warm plans and separate CUDA metadata comparisons. Existing assertions remain in place.

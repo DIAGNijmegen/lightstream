@@ -373,19 +373,21 @@ Expect four metadata passes. The original configurations require 5 by 13 and 7 b
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py tests/preparation/test_analytical_binding.py
 ```
 
-Expect 56 passes without skips. Cold preparation and strict reuse each bind and validate the forward plan once. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
+Expect 60 passes without skips. Cold preparation and strict reuse each bind and validate the forward plan once. A configured leaf beside BatchNorm must prepare without a tensor forward. Strict reuse must reject changed leaf configuration and restore BatchNorm on failure. A valid warm hit should skip geometry propagation and both callbacks. A stale plan in normal mode should regenerate. A stale plan in strict mode should fail. Installation and write failures should preserve the original layer identities and cache file. Check both the synthetic root and a child named root. Stop on any attempted measurement or real tensor forward. The default and distributed routes use the same setup now. The distributed launch is a separate opt-in.
 
 ### Verbose analytical tile report
 
 After section 1 use this data-only selection. It covers generated and strictly reused plans, inactive output, independent heads and a shared reducer crop.
 
 ```sh
-python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py -k "verbose_report or report_uses_common_reducer_crop or public_preparation_reports"
+python -m pytest -ra -v -m cpu_safe tests/preparation/test_analytical_setup.py -k "verbose_report or report_uses_common_reducer_crop or public_preparation_reports or call_border"
 ```
 
-Expect six passes. The two output-stream error cases must preserve the saved plan. For the padded 3 × 5 convolution on an 8 × 11 tile, expect `Lost(top=1, left=2, bottom=1, right=2)` on the output. The safe step is (6, 7) input pixels. Its trailing replay border loses two rows and four columns. Independent heads can limit different axes. A reducer must respect the common crop.
+Expect ten passes. The two output-stream error cases must preserve the saved plan. For the padded 3 × 5 convolution on an 8 × 11 tile, expect `Lost(top=1, left=2, bottom=1, right=2)` on the output. The safe step is (6, 7) input pixels. Its trailing replay border loses two rows and four columns. Independent heads can limit different axes. A reducer must respect the common crop.
 
-For your own cache, pass `verbose=True` to `prepare_streaming` or `StreamingConstructor`. Expect one report on rank zero after successful preparation. The header should distinguish a generated plan from a reused one. With `verbose=False` the report should be absent. Compare the values with the [worked example](docs/modules/preparation.md#read-the-tile-report). Report any change in the plan or additional tracing on reuse. A failed strict match must still raise its original error.
+For a focused check of the layer rows, use the same command with `-k call_border`. Expect three passes. The public nested convolution in the wider selection also checks that the original operator name survives installation. On an 8 × 10 grid, a ReLU feeding a 1 × 1 convolution with stride two should have zero forward loss. Its last used row is 6 and last used column is 8, so the backward border is `Lost(top=0, left=0, bottom=1, right=1)`. The convolution itself loses zero positions on its smaller output grid.
+
+For your own cache, pass `verbose=True` to `prepare_streaming` or `StreamingConstructor`. Expect one report on rank zero after successful preparation. The header should distinguish a generated plan from a reused one. With `verbose=False` the report should be absent. In the ConvNeXt gradient example, `--verbose` should show the spatial call rows once between the step summary and tile starts. Look for an early convolution, the MLP Dropout path and the last residual addition. The 18-position head crop in the original report belongs to the last output grid. Compare the values with the [worked example](docs/modules/preparation.md#read-the-tile-report). Report any change in the plan or additional tracing on reuse. A failed strict match must still raise its original error.
 
 ### Public preparation and cache reuse
 
