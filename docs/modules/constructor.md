@@ -41,6 +41,8 @@ with torch.inference_mode():
 
 A one-pixel kernel preserves the complete 35 × 41 grid. The two paths apply the same weights. The first object contributes only the validated plan. An ordinary preparation regenerates a stale plan. `cache_only=True` rejects an incompatible plan before installation. Check the graph, registry entries, model mode and tile configuration. To regenerate, prepare a native model in ordinary mode and take a new copy with `get_tile_cache()`. An existing engine also rejects incompatible data in `load_tile_cache()` and keeps its current plan.
 
+The constructor defaults to `verbose=True`, printing one analytical tile report after successful preparation. Set `verbose=False` to skip it. The report identifies generated or reused geometry and distinguishes forward output borders from input dependency and replay borders. See [the tile report](preparation.md#read-the-tile-report) for units and a worked rectangle.
+
 ## Choose input units and placement
 
 - The default normalization expects RGB in the range 0–255. It divides by 255, subtracts each channel's mean and divides by its standard deviation. Set `normalize_on_gpu=False` for preprocessed floating-point inputs on the model's scale.

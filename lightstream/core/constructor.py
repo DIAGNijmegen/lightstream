@@ -37,7 +37,7 @@ class StreamingConstructor:
         tile_size : int
             Side length of a square input tile in pixels.
         verbose : bool, optional
-            Enable setup messages. Tile diagnostics use the engine's debug log.
+            Print one analytical tile report after successful preparation. False skips diagnostics.
         deterministic : bool, optional
             Compatibility flag. Analytical preparation leaves global cuDNN settings unchanged.
         saliency : bool, optional

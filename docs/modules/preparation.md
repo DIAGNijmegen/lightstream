@@ -30,6 +30,10 @@ Reuse the analysis for additional sizes before installing layers. Each valid req
 
 Pass `report=print` to `for_tile` or use `report=messages.append` to collect the text. One successful binding returns the cache and sends one message with the chosen grid. The crop counts output positions in top, left, bottom, right order at interior seams. This example discards `(1, 2, 1, 2)` from the 64 by 96 grid. Multiply the remaining span by its stride to recover the input-pixel bound. The common `safe_step` rounds the tightest bound down to the replay period on each axis. A real image boundary can retain additional positions.
 
+Preparation also prints one report by default (`verbose=True`) after it succeeds. It says whether the plan was generated or reused and gives the requested tile, minimum, alignment, per-head borders, usable spans and limiting safe steps. Set `verbose=False` to skip this diagnostic. In collective preparation, only rank zero prints, after all ranks install and publication succeeds. Direct `StreamingEngine` construction defaults to `verbose=False`.
+
+For the 64 × 96 padded convolution above, the forward output border is `Lost(top=1, left=2, bottom=1, right=2)` in output positions. Its height span is `64 - 1 - 1 = 62` positions and its width span is `96 - 2 - 2 = 92`; stride one gives the same bounds in input pixels. The input replay border is `Lost(top=0, left=0, bottom=2, right=4)` input positions: the difference between tile extent and safe step is assigned to the trailing sides. The separately reported input dependency envelope describes which input positions the outputs depend on; it is not the forward output crop or an ownership boundary. For a reducer, payloads use the intersection of their usable interiors when determining spans and steps. Independent heads retain their own crops.
+
 For a decoder with a two-pixel tile multiple and a four-pixel minimum, the preceding aligned candidate is two. A size of five clears the lower bound but cuts a source cell. Choose six. The diagnostic uses the analytical bounds for rejected requests and the selected plan for accepted requests.
 
 ## Generate a plan and require reuse
