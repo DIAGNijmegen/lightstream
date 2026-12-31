@@ -31,6 +31,11 @@ def _prepare(
         """Create a fresh native network for this preparation attempt."""
         model = builder(pretrained=pretrained, **(model_kwargs or {}))
         backbone = nn.Sequential(model.stem, model.stages[:4])
+        # Dropout masks cannot be replayed across tiles. Leave all other
+        # module modes as supplied by the upstream builder.
+        for module in backbone.modules():
+            if isinstance(module, nn.Dropout):
+                module.eval()
         return backbone
 
     options = dict(options)
