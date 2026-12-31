@@ -730,7 +730,7 @@ def test_verbose_report_generated_reused_quiet_and_failure(monkeypatch, capsys):
     from lightstream import _streaming_setup
     monkeypatch.setattr(TileRequirements, "explain", forbidden)
     monkeypatch.setattr(_streaming_setup, "_finish_report", forbidden)
-    monkeypatch.setattr(_streaming_setup, "_call_labels", forbidden)
+    monkeypatch.setattr(_streaming_setup, "_call_border_report", forbidden)
     _prepare_analytical(model, (8, 11), supplied_cache=first.analytical_cache,
                         cache_only=True, constructor_options={"verbose": False})
     assert capsys.readouterr().out == ""
@@ -863,9 +863,9 @@ def test_verbose_call_borders_cold_warm_and_output_grid(monkeypatch, capsys):
     cold = _prepare_analytical(model, (8, 10), constructor_options={"verbose": True})
     cold_report = capsys.readouterr().out
     first = ("Conv2d at _0 (target 0): forward Lost(top=1, left=1, bottom=1, right=1); "
-             "backward Lost(top=1, left=1, bottom=1, right=1) output positions.")
+             "backward Lost(top=1, left=1, bottom=1, right=1).")
     second = ("Conv2d at _1 (target 1): forward Lost(top=2, left=2, bottom=2, right=2); "
-              "backward Lost(top=2, left=2, bottom=2, right=2) output positions.")
+              "backward Lost(top=2, left=2, bottom=2, right=2).")
     assert cold_report.count(first) == cold_report.count(second) == 1
     _prepare_analytical(model, (8, 10), supplied_cache=cold.analytical_cache,
                         cache_only=True, constructor_options={"verbose": True})
@@ -878,14 +878,14 @@ def test_verbose_call_borders_cold_warm_and_output_grid(monkeypatch, capsys):
     _prepare_analytical(model, (8, 10), constructor_options={"verbose": True})
     report = capsys.readouterr().out
     assert ("ReLU at _0 (target 0): forward Lost(top=0, left=0, bottom=0, right=0); "
-            "backward Lost(top=0, left=0, bottom=1, right=1) output positions.") in report
+            "backward Lost(top=0, left=0, bottom=1, right=1).") in report
     assert ("Conv2d at _1 (target 1): forward Lost(top=0, left=0, bottom=0, right=0); "
-            "backward Lost(top=0, left=0, bottom=0, right=0) output positions.") in report
+            "backward Lost(top=0, left=0, bottom=0, right=0).") in report
 
 
 def test_call_border_report_inactive_and_repeated_sites():
     from types import SimpleNamespace
-    from lightstream._streaming_setup import _call_border_report, _call_labels
+    from lightstream._streaming_setup import _call_border_report
     from lightstream.core.geometry import Lost
 
     grid = SimpleNamespace(lost=Lost(1, 2, 3, 4))
@@ -893,17 +893,19 @@ def test_call_border_report_inactive_and_repeated_sites():
                     for name, metadata in (("shared", (("dependency_loss", (4, 3, 2, 1)),)),
                                            ("shared_1", ())))
     trace = SimpleNamespace(
-        calls=tuple(SimpleNamespace(call_id=name, kind="call_module", target="shared")
+        calls=tuple(SimpleNamespace(call_id=name, kind="call_module", target="shared",
+                                    registration=SimpleNamespace(target=nn.ReLU))
                     for name in ("shared", "shared_1")),
         graph=SimpleNamespace(get_submodule=lambda target: nn.ReLU()),
     )
-    lines = _call_border_report(SimpleNamespace(calls=records), _call_labels(trace)).splitlines()
+    lines = _call_border_report(SimpleNamespace(calls=records), trace).splitlines()[1:]
     assert lines == [
         "ReLU at shared (target shared): forward Lost(top=1, left=2, bottom=3, right=4); "
-        "backward Lost(top=4, left=3, bottom=2, right=1) output positions.",
+        "backward Lost(top=4, left=3, bottom=2, right=1).",
         "ReLU at shared_1 (target shared): forward Lost(top=1, left=2, bottom=3, right=4); "
-        "backward inactive output positions.",
+        "backward inactive.",
     ]
+
 
 def test_verbose_call_borders_for_fork_and_reducer(monkeypatch, capsys):
     from lightstream.core.reducers import MeanReducer
@@ -921,19 +923,32 @@ def test_verbose_call_borders_for_fork_and_reducer(monkeypatch, capsys):
             return merged, self.mean(merged)
 
     class Engine:
-        def __init__(self, bound):
+        def __init__(self, trace, bound):
+            self.analytical_trace = trace
             self.analytical_plan = bound
 
         def restore_analytical(self):
             pass
 
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(
-        lambda cls, model, tile, trace, bound, cache, **options: Engine(bound)))
+        lambda cls, model, tile, trace, bound, cache, **options: Engine(trace, bound)))
     _prepare_analytical(Fork(), 8, constructor_options={"verbose": True})
     report = capsys.readouterr().out
     assert report.count("ReLU at shared (target shared):") == 1
     assert report.count("Conv2d at conv (target conv):") == 1
-    assert report.count(" at add (target ") == 1
-    add_line = next(line for line in report.splitlines() if " at add (target " in line)
+    assert report.count(" at add:") == 1
+    add_line = next(line for line in report.splitlines() if " at add:" in line)
     assert "add" in add_line and "backward Lost(top=1, left=1, bottom=1, right=1)" in add_line
     assert "mean (target mean):" not in report
+
+
+def test_public_preparation_reports_nested_native_operator(capsys):
+    from lightstream import prepare_streaming
+
+    model = nn.Sequential(nn.Sequential(nn.Conv2d(3, 3, 3, padding=1, device="meta")))
+    engine = prepare_streaming(model, tile_size=8, verbose=True, normalize_on_gpu=False)
+    report = capsys.readouterr().out
+    assert "Spatial call borders (positions on each output grid):" in report
+    assert ("Conv2d at _0_0 (target 0.0): forward Lost(top=1, left=1, bottom=1, right=1); "
+            "backward Lost(top=1, left=1, bottom=1, right=1).") in report
+    assert not hasattr(engine, "_analytical_call_labels")
