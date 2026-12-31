@@ -4,8 +4,11 @@ import pytest
 import torch
 from torch import nn
 
+from lightstream import prepare_streaming
+from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.layers import StreamingConv2d
 from lightstream.core.reducers.adapter import ReducerAdapter
+from lightstream.models.convnext import streaming_convnext_atto
 from lightstream.models.resnet import streaming_resnet18
 from lightstream.models.segment import streaming_wss
 from lightstream.models.sshr import streaming_sshr
@@ -93,3 +96,60 @@ def test_testnet_gates_and_strict_factory_cache_reuse():
     assert [call.target for call in warm_calls] == [call.target for call in cold_calls]
     assert warm.stream_module is not cold.stream_module
     assert warm.analytical_outputs[0][1] is not cold.analytical_outputs[0][1]
+
+
+@pytest.mark.cuda
+def test_convnext_atto_cold_and_strict_factory_cache_reuse():
+    """Trace the real random-weight backbone and rebind its strict cache."""
+    events = []
+
+    def before(model):
+        gammas = [module.gamma for module in model.modules()
+                  if getattr(module, "gamma", None) is not None]
+        assert gammas and all(torch.all(gamma == 1) for gamma in gammas)
+        events.append("before")
+
+    def after(model):
+        gammas = [module.gamma for module in model.modules()
+                  if getattr(module, "gamma", None) is not None]
+        assert gammas and all(torch.any(gamma != 1) for gamma in gammas)
+        events.append("after")
+
+    options = dict(tile_size=3200, pretrained=False, verbose=False,
+                   before_streaming_init_callbacks=[before],
+                   after_streaming_init_callbacks=[after])
+    cold = streaming_convnext_atto(**options)
+    cold_calls = assert_prepared(cold, 0, batch_norm=False)
+    assert cold._analytical_cache_generated is True
+    assert events == ["before", "after"]
+    dropouts = [module for module in cold.stream_module.modules()
+                if isinstance(module, nn.Dropout)]
+    assert dropouts and all(not module.training for module in dropouts)
+    assert cold.stream_module.training
+    assert all(parameter.requires_grad for parameter in cold.stream_module.parameters())
+
+    events.clear()
+    cache = cold.get_tile_cache()
+    warm = streaming_convnext_atto(tile_cache=cache, cache_only=True, **options)
+    warm_calls = assert_prepared(warm, 0, batch_norm=False)
+    assert warm._analytical_cache_generated is False
+    assert warm.get_tile_cache() == cache
+    assert [call.target for call in warm_calls] == [call.target for call in cold_calls]
+    assert warm.stream_module is not cold.stream_module
+    assert events == []
+    warm_dropouts = [module for module in warm.stream_module.modules()
+                     if isinstance(module, nn.Dropout)]
+    assert warm_dropouts and all(not module.training for module in warm_dropouts)
+    changed_options = {**options, "tile_size": 3232}
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        streaming_convnext_atto(tile_cache=cache, cache_only=True, **changed_options)
+    assert events == []
+
+
+@pytest.mark.cuda
+def test_direct_preparation_rejects_active_dropout():
+    """The named factory policy must not change direct caller validation."""
+    model = nn.Sequential(nn.Conv2d(3, 3, 1), nn.Dropout(p=0.5))
+    with pytest.raises(UnsupportedGeometryError, match="Dropout must be in eval mode"):
+        prepare_streaming(model, tile_size=32, verbose=False)
+    assert model.training and model[1].training
