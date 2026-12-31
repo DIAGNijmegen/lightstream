@@ -145,6 +145,8 @@ T35 adds `tests/engine/test_engine_composition.py` for lazy imports in both orde
 
 T40 retains specialized-layer assertions in `tests/layers/`. Default controls cover geometry, masks, parameter metadata and layer aliases. Real forwards and gradients require CUDA. BF16, Inductor and pinned attention parity have separate selectors. The strict backend smoke keeps its historical node ID.
 
+The two CUDA preparation controls in #562 extend the F02 factory selection. Real timm ConvNeXt atto covers fresh and strict installation, the gamma callback, leaf mode and rejection of changed tile identity. Direct preparation still rejects training Dropout. The factory routing and pointwise validation checks remain in place.
+
 F02 adds `tests/models/test_factory_preparation.py` alongside the routing controls. The five CUDA preparation cases trace public factories with random weights, inspect replacements, gates and BatchNorm, and exercise strict cache reuse without a convolution forward.
 
 T37 adds `tests/modules/test_prepare_streaming.py` and `tests/modules/test_streaming_public_api.py` and `tests/integration/test_private_extensions.py` for transactional public preparation, callbacks and distributed failure handling. Existing assertions remain in place.
