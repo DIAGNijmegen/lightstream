@@ -8,7 +8,6 @@ from lightstream import prepare_streaming
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
 from lightstream.core.layers import StreamingConv2d
 from lightstream.core.reducers.adapter import ReducerAdapter
-from lightstream.models.convnext import streaming_convnext_atto
 from lightstream.models.resnet import streaming_resnet18
 from lightstream.models.segment import streaming_wss
 from lightstream.models.sshr import streaming_sshr
@@ -101,6 +100,8 @@ def test_testnet_gates_and_strict_factory_cache_reuse():
 @pytest.mark.cuda
 def test_convnext_atto_cold_and_strict_factory_cache_reuse():
     """Trace the real random-weight backbone and rebind its strict cache."""
+    from lightstream.models.convnext import streaming_convnext_atto
+
     events = []
 
     def before(model):
