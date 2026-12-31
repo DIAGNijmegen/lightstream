@@ -91,6 +91,12 @@ def test_residual_projection_and_two_windows_need_eight_pixels_for_one_jump():
     assert requirements.tile_multiple == (1, 1)
     assert requirements.required_input_alignment == (2, 2)
     assert plan.output_grids[0].lost == Lost(2, 2, 1, 1)
+    report = requirements.explain(plan)
+    assert "height 9 - 2 - 1 = 6 output positions at stride 2" in report
+    assert "width 10 - 2 - 1 = 7 output positions at stride 2" in report
+    assert "height step limited by output.sum at sum: 12 rounded down to a multiple of 2 gives 12" in report
+    assert "width step limited by output.sum at sum: 14 rounded down to a multiple of 2 gives 14" in report
+    assert "Input replay border: Lost(top=0, left=0, bottom=6, right=6) input positions" in report
 
 
 def test_centered_neighborhood_keeps_exactly_one_query_at_the_minimum():

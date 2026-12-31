@@ -309,7 +309,7 @@ def test_before_callback_restores_dtype_grad_storage_and_flags(monkeypatch, fail
     assert gradient.untyped_storage().data_ptr() == gradient_storage
 
 
-def test_constructor_registry_and_placement_do_not_move_model(monkeypatch):
+def test_constructor_registry_and_placement_do_not_move_model(monkeypatch, capsys):
     from lightstream.core.constructor import StreamingConstructor
     from lightstream.core.defaults import production_registry
     from lightstream.core.analytical_geometry.operators.pointwise import PointwiseGeometry
@@ -322,15 +322,24 @@ def test_constructor_registry_and_placement_do_not_move_model(monkeypatch):
         raise AssertionError("unexpected device move")
     monkeypatch.setattr(model, "to", forbidden)
     captured = []
+    verbose_options = []
     class Engine:
+        def __init__(self, bound):
+            self.analytical_plan = bound
         def restore_analytical(self):
             pass
     def install(cls, model, tile, trace, bound, cache, **options):
         captured.append(trace.calls[0].registration)
-        return Engine()
+        verbose_options.append(options["verbose"])
+        return Engine(bound)
     monkeypatch.setattr(StreamingEngine, "from_analytical", classmethod(install), raising=False)
     constructor = StreamingConstructor(model, 4, registry=registry)
     assert isinstance(constructor.prepare_streaming_model(), Engine)
+    assert capsys.readouterr().out.count("Analytical tile plan: generated.") == 1
+    quiet = StreamingConstructor(SymbolicOnly(), 4, registry=registry, verbose=False)
+    assert isinstance(quiet.prepare_streaming_model(), Engine)
+    assert capsys.readouterr().out == ""
+    assert verbose_options == [True, False]
     assert captured[0].leaf and captured[0].geometry is provider
     assert registry.resolve_module(nn.Identity).leaf
     with pytest.raises(ValueError, match="CUDA-placed model"):
@@ -384,7 +393,12 @@ def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
     supplied = {"engine_cache_version": 1, "old_tensor": torch.tensor([2, 3])}
     original_tensor = supplied["old_tensor"]
     events = []
+    commits = []
+    class Policy:
+        def commit(self):
+            commits.append((list(events), len(records)))
     class Engine:
+        _batch_norm_policy = Policy()
         analytical_cache = {"schema": 1}
         _analytical_cache_generated = True
         def restore_analytical(self):
@@ -398,10 +412,12 @@ def test_distributed_retired_tensor_cache_preflight(monkeypatch, strict):
         with pytest.raises(RuntimeError, match="retired measured cache.*cache-only"):
             _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
         assert events == []
+        assert commits == []
     else:
         assert isinstance(_streaming_setup.prepare(SymbolicOnly(), 4, None, supplied,
                                                    {"cache_only": False}), Engine)
         assert events == ["prepare"]
+        assert commits == [(["prepare"], 4)]
         assert records[0][0][4] == "retired-measured-schema"
     assert supplied["old_tensor"] is original_tensor
 
@@ -441,7 +457,12 @@ def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict
     monkeypatch.setattr(distributed, "broadcast_object_list", lambda message, src: None)
     supplied = {"schema": 1, "plan": []}
     events = []
+    commits = []
+    class Policy:
+        def commit(self):
+            commits.append((list(events), len(records)))
     class Engine:
+        _batch_norm_policy = Policy()
         analytical_cache = {"schema": 1}
         _analytical_cache_generated = True
         def restore_analytical(self):
@@ -455,9 +476,11 @@ def test_distributed_malformed_supplied_cache_is_coordinated(monkeypatch, strict
         with pytest.raises(RuntimeError, match="invalid supplied cache in cache-only"):
             _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": True})
         assert not events
+        assert commits == []
     else:
         _streaming_setup.prepare(SymbolicOnly(), 4, None, supplied, {"cache_only": False})
         assert records[0][0][4] == "invalid-supplied-cache" and events == ["prepare"]
+        assert commits == [(["prepare"], 4)]
     assert supplied == {"schema": 1, "plan": []}
 
 
