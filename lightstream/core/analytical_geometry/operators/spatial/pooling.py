@@ -33,7 +33,7 @@ class PoolingGeometry(GeometryOperator):
         pooling uses unit dilation. The context configuration is the module.
     """
 
-    version = 1
+    version = 2
 
     def __init__(self, mode):
         if mode not in ("max", "average"):

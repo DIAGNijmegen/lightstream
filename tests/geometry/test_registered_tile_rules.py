@@ -9,7 +9,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lightstream.core.analytical_geometry.errors import UnsupportedGeometryError
-from lightstream.core.analytical_geometry.forward import ForwardCall
+from lightstream.core.analytical_geometry.forward import ForwardCall, build_forward_plan
 from lightstream.core.analytical_geometry.operators.base import Operand
 from lightstream.core.analytical_geometry.operators.sizing import TileRule
 from lightstream.core.analytical_geometry.requirements import derive_requirements
@@ -108,6 +108,56 @@ def test_resampling_keeps_accumulated_input_period_across_local_strides():
     requirements = derive_requirements(calls, "image", ("result",), ("output",), ((0,),))
     assert requirements.required_input_alignment == (6, 6)
     assert requirements.minimum_tile_size == (12, 12)
+
+
+def _sshr_calls(operands, *, shifted=False):
+    """Model SSHR's stride-4 skip and stride-32 context with one channel."""
+    registry = production_registry()
+    conv = registry.resolve_module(nn.Conv2d)
+
+    def projection(name, source, stride, kernel=1):
+        config = SimpleNamespace(kernel_size=kernel, stride=stride, padding=0,
+                                 padding_mode="zeros", dilation=1, out_channels=1)
+        return _call(conv, config, source=source, name=name)
+
+    calls = [projection("skip", "image", 4)]
+    if shifted:
+        # A valid 3x3 moves the center one skip cell. Decimation still gives
+        # 96 positions from 766 cells, just as it does from 768.
+        calls.append(projection("shift", "skip", 1, kernel=3))
+    calls.append(projection("deep", "shift" if shifted else "skip", 8))
+    pool = SimpleNamespace(kernel_size=8, stride=8, padding=0, ceil_mode=False)
+    calls.append(_call(registry.resolve_module(nn.AvgPool2d), pool, source="deep", name="pool"))
+    calls.append(_call(registry.resolve_module(nn.Upsample), ("bilinear", 64, False),
+                       source="pool", name="weights"))
+    calls.append(ForwardCall("mul", "multiply", tuple(Operand(key) for key in operands),
+                             (), operands, None, registry.resolve_function(operator.mul)))
+    return tuple(calls)
+
+
+@pytest.mark.parametrize("operands", [("skip", "weights"), ("weights", "skip")])
+def test_sshr_block_pooling_preserves_skip_phase(operands):
+    calls = _sshr_calls(operands)
+    requirements = derive_requirements(calls, "image", ("mul",), ("output",), ((0,),))
+    assert requirements.required_input_alignment == (256, 256)
+    requirements.check((3072, 3072))
+    plan = build_forward_plan(calls, "image", (3072, 3072), 1, ("mul",), ("output",),
+                              ("tensor",), ((0,),))
+    weights = next(call.output for call in plan.calls if call.call_id == "weights")
+    assert weights.origin == (224, 224)
+    assert weights.phase == (0, 0)
+    (result,) = plan.output_grids
+    assert (result.height, result.width, result.stride) == (768, 768, (4, 4))
+
+
+@pytest.mark.parametrize("operands", [("skip", "weights"), ("weights", "skip")])
+def test_sshr_block_pooling_keeps_an_upstream_shift(operands):
+    calls = _sshr_calls(operands, shifted=True)
+    with pytest.raises(ValueError, match="mul: incompatible operand"):
+        derive_requirements(calls, "image", ("mul",), ("output",), ((0,),))
+    with pytest.raises(UnsupportedGeometryError, match="incompatible spatial grids"):
+        build_forward_plan(calls, "image", (3072, 3072), 1, ("mul",), ("output",),
+                           ("tensor",), ((0,),))
 
 
 def test_invalid_static_settings_keep_provider_diagnostics_before_grid_binding():

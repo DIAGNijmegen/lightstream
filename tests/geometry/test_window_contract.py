@@ -57,6 +57,16 @@ def test_lattice_phase_separates_even_centers_from_whole_cell_shifts():
     assert padded.phase == (-1, -1)
 
 
+def test_block_phase_is_axis_specific_and_preserves_input_displacement():
+    source = Spatial(96, 98, 1, (32, 32), (8, 0), Lost(0, 0, 0, 0), phase=(8, 0))
+    # Both axes yield 12 cells. The width window overlaps the next block
+    # and its first center is one source cell beyond the block center.
+    output = window_geometry(source, (8, 10), 8, 0, 1, 1)
+    assert (output.height, output.width) == (12, 12)
+    assert output.origin == (232, 288)
+    assert output.phase == (8, 256)
+
+
 def test_even_windows_preserve_cancelling_half_cell_shifts():
     source = Spatial(10, 10, 1, (1, 1), (0, 0), Lost(0, 0, 0, 0))
     first = window_geometry(source, 2, 1, 0, 1, 1)

@@ -8,6 +8,21 @@ from lightstream.core.analytical_geometry.spatial import Spatial, pair
 from lightstream.core.geometry import Lost
 
 
+def window_phase_shift(span, step, padding):
+    """Return one axis's lattice displacement in doubled source-grid units.
+
+    An unpadded even window covering one stride block starts at the block
+    boundary. Its center moves within the block, but its index stays anchored.
+    For other even strided windows retain the whole-cell displacement.
+    """
+    displacement = span - 1 - 2 * padding
+    if span % 2 or step == 1:
+        return displacement
+    if span == step and padding == 0:
+        return 0
+    return displacement - 1
+
+
 def window_geometry(source, kernel, stride, padding, dilation, channels):
     """Return the output grid and invalid borders for a floor-mode window.
 
@@ -20,7 +35,7 @@ def window_geometry(source, kernel, stride, padding, dilation, channels):
     sizes = (source.height, source.width)
     borders = ((source.lost.top, source.lost.bottom),
                (source.lost.left, source.lost.right))
-    out_sizes, losses, origins = [], [], []
+    out_sizes, losses, origins, phases = [], [], [], []
     for axis in range(2):
         effective = dilation[axis] * (kernel[axis] - 1) + 1
         size = (sizes[axis] + 2 * padding[axis] - effective) // stride[axis] + 1
@@ -32,15 +47,15 @@ def window_geometry(source, kernel, stride, padding, dilation, channels):
         losses.append((first, size - 1 - last))
         origins.append(source.origin[axis]
                        + (effective - 1 - 2 * padding[axis]) * source.stride[axis])
+        shift = window_phase_shift(effective, stride[axis], padding[axis])
+        phases.append(source.phase[axis] + shift * source.stride[axis])
     return Spatial(
         *out_sizes, channels,
         tuple(source.stride[i] * stride[i] for i in range(2)),
         tuple(origins),
         Lost(losses[0][0], losses[1][0], losses[0][1], losses[1][1]),
         resampled=source.resampled,
-        phase=tuple(source.phase[i] + (dilation[i] * (kernel[i] - 1) - 2 * padding[i]
-                    - (int(stride[i] > 1) if dilation[i] * (kernel[i] - 1) % 2 else 0))
-                    * source.stride[i] for i in range(2)),
+        phase=tuple(phases),
     )
 
 

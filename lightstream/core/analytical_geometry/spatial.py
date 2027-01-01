@@ -19,8 +19,8 @@ class Spatial:
     Origins use twice the input-pixel coordinate, allowing half-pixel centers
     to be represented exactly with integers. Phase tracks whole-cell lattice
     shifts separately, in doubled input-pixel coordinates. Stride-one windows
-    retain half-cell displacement; even decimation windows remove the half-cell
-    displacement within a newly formed stride block.
+    retain half-cell displacement. Unpadded even windows spanning one stride
+    block preserve the incoming phase and record the center in the origin.
     """
 
     height: int
