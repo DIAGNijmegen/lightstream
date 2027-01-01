@@ -8,10 +8,36 @@ import torch
 from torch import nn
 
 
+@pytest.fixture
+def _smoke_natten_gemm_route():
+    """Optionally select and restore the process-wide route for this smoke."""
+    route = os.environ.get("LIGHTSTREAM_NATTEN_GEMM_ROUTE")
+    if route is None:
+        yield
+        return
+    if route not in {"on", "off"}:
+        pytest.fail("LIGHTSTREAM_NATTEN_GEMM_ROUTE must be on or off")
+    if not torch.cuda.is_available():
+        pytest.fail("Real attention requires CUDA before backend import")
+    try:
+        import natten
+    except ImportError:
+        if os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1":
+            pytest.fail("the production NAT job requires the real NATTEN backend")
+        pytest.skip("optional NATTEN installation required")
+    from tests.layers.test_streamingneighborhoodattention import _temporarily_set_natten_gemm
+
+    previous = natten.is_gemm_na_enabled()
+    enabled = route == "on"
+    with _temporarily_set_natten_gemm(natten, enabled):
+        print(f"NATTEN_GEMM_DIAGNOSTIC: enabled={enabled}, previous={previous}")
+        yield
+
+
 @pytest.mark.cuda
 @pytest.mark.natten
 @pytest.mark.cuda_integration
-def test_direct_engine_real_natten_cuda_forward_backward(tmp_path, monkeypatch):
+def test_direct_engine_real_natten_cuda_forward_backward(tmp_path, monkeypatch, _smoke_natten_gemm_route):
     required = os.environ.get("LIGHTSTREAM_REQUIRE_NATTEN") == "1"
     if required:
         import natten
