@@ -22,8 +22,8 @@ def replay_alignment(geometry, head_bounds):
     """Return common replay period and safe step for every internal head.
 
     Grouped reducer payloads must already have intersected bounds. Forward
-    validity and backward dependency envelopes have distinct semantics: only
-    the former determines output ownership and therefore replay coverage.
+    validity and backward dependency envelopes have distinct semantics. The
+    step cannot exceed the forward-valid interior or any stricter head bound.
     """
     grids = geometry.output_grids
     if not grids or len(grids) != len(head_bounds):
@@ -50,8 +50,8 @@ def replay_alignment(geometry, head_bounds):
                 raise ValueError("reducer payloads have incompatible stride periods")
     limits = []
     for path, grid, bounds in zip(geometry.output_paths, grids, head_bounds):
-        rows = grid.height - bounds.top - bounds.bottom
-        columns = grid.width - bounds.left - bounds.right
+        rows = grid.height - max(grid.lost.top, bounds.top) - max(grid.lost.bottom, bounds.bottom)
+        columns = grid.width - max(grid.lost.left, bounds.left) - max(grid.lost.right, bounds.right)
         limits.append((rows * grid.stride[0], columns * grid.stride[1]))
         if any(limit < p for limit, p in zip(limits[-1], period)):
             raise InvalidTileError(f"{path}: no positive aligned replay step; "
