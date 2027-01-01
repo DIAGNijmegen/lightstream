@@ -21,7 +21,7 @@ class ConvolutionGeometry(GeometryOperator):
     coordinates. Dependency envelopes may overlap and are not ownership.
     """
 
-    version = 1
+    version = 2
 
     def _parameters(self, context):
         config = context.configuration

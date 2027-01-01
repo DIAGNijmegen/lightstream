@@ -11,6 +11,7 @@ from math import lcm
 from .alignment import forward_extent
 from .errors import InvalidTileError, UnsupportedGeometryError
 from .operators.sizing import TileRule
+from .operators.spatial.window import window_phase_shift
 
 
 def _ceil(value, unit):
@@ -180,7 +181,7 @@ def _transform(source, stage, axis, name):
         return _Grid(_ceil(start + pad, step), jump * step,
                      (bias + 2 * pad - span) // step + 1,
                      origin + (span - 1 - 2 * pad) * jump, sampled,
-                     phase + (span - 1 - 2 * pad - (int(step > 1) if span % 2 == 0 else 0)) * jump)
+                     phase + window_phase_shift(span, step, pad) * jump)
     if stage.kind == "neighborhood":
         radius = (stage.kernel[axis] // 2) * stage.dilation[axis]
         return _Grid(start + radius, jump, bias, origin, sampled, phase)
