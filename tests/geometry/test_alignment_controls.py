@@ -52,6 +52,20 @@ def test_rectangular_grouped_heads_and_shifted_step():
     assert all(value % align == 0 for value, align in zip(step, period))
 
 
+def test_head_bounds_intersect_forward_validity_on_each_side():
+    grid = Spatial(12, 15, 1, (2, 3), (0, 0), Lost(2, 1, 1, 3))
+    geometry = SimpleNamespace(output_grids=(grid,), output_paths=("image",),
+                               reducer_groups=(), required_input_alignment=(4, 6))
+
+    # Wider bounds cannot extend ownership beyond the forward-valid interior.
+    assert replay_alignment(geometry, (Lost(0, 0, 0, 0),)) == ((4, 6), (16, 30))
+    # Each side independently uses the stricter of the two bounds.
+    assert replay_alignment(geometry, (Lost(0, 3, 4, 0),)) == ((4, 6), (12, 24))
+    # A stricter bound can eliminate every positive aligned step.
+    with pytest.raises(ValueError, match="no positive aligned replay step"):
+        replay_alignment(geometry, (Lost(10, 0, 0, 0),))
+
+
 def test_no_replay_step_and_conflicting_group_phase():
     first = Spatial(3, 5, 1, (2, 2), (0, 0), Lost(1, 1, 1, 1))
     second = Spatial(3, 5, 1, (2, 2), (1, 0), Lost(1, 1, 1, 1))
