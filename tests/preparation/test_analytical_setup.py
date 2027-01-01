@@ -936,9 +936,11 @@ def test_verbose_call_borders_for_fork_and_reducer(monkeypatch, capsys):
     report = capsys.readouterr().out
     assert report.count("ReLU at shared (target shared):") == 1
     assert report.count("Conv2d at conv (target conv):") == 1
-    assert report.count(" at add:") == 1
-    add_line = next(line for line in report.splitlines() if " at add:" in line)
-    assert "add" in add_line and "backward Lost(top=1, left=1, bottom=1, right=1)" in add_line
+    call_borders = report.split("Spatial call borders (positions on each output grid):\n", 1)[1]
+    add_lines = [line for line in call_borders.splitlines()
+                 if line.partition(":")[0].endswith(" at add")]
+    assert len(add_lines) == 1
+    assert "backward Lost(top=1, left=1, bottom=1, right=1)" in add_lines[0]
     assert "mean (target mean):" not in report
 
 
