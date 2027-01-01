@@ -120,10 +120,13 @@ def test_pooling_then_upsampling_binds_both_grids():
     assert model[0] is pool
     assert isinstance(model[1], StreamingLayerScale)
     assert model[1].weight is scale.weight
-    assert tuple(model[1].output_stride) == (1, 2, 2)
     assert isinstance(model[2], StreamingChannelLayerNorm)
     assert model[2].norm is norm.norm
-    assert tuple(model[2].output_stride) == (1, 2, 2)
+    for target in ("1", "2"):
+        (record,) = (call for call in engine.analytical_plan.geometry.calls if call.target == target)
+        assert len(record.inputs) == 1
+        assert record.inputs[0].stride == (2, 2)
+        assert record.output.stride == (2, 2)
     assert isinstance(model[3], StreamingUpsample2d)
     assert tuple(model[3].pre_upsample_output_stride) == (1, 2, 2)
     assert tuple(model[3].output_stride) == (1, 1, 1)
