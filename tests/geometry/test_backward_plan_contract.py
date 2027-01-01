@@ -153,7 +153,7 @@ def test_tile_errors_are_distinct_from_structural_errors():
     from lightstream.core.analytical_geometry.errors import InvalidTileError
     from lightstream.core.analytical_geometry.spatial import Spatial
 
-    grid = Spatial(4, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0))
+    grid = Spatial(4, 5, 3, (1, 1), (0, 0), Lost(0, 0, 0, 0), phase=(0, 0))
     with pytest.raises(InvalidTileError, match="tiny"):
         _valid_grid(replace(grid, lost=Lost(2, 0, 2, 0)), "tiny")
     with pytest.raises(ValueError, match="negative") as error:
