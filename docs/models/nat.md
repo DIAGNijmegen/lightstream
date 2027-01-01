@@ -64,6 +64,41 @@ python -m pip install -e ".[nat]" timm
 
 To require that backend, explicitly set `attention_backend="natten"`. Keep the initial CUDA guard before importing any native backend. Its hardware smoke check is separate from the Flex example.
 
+## Selecting the NATTEN GEMM route
+
+NATTEN exposes the GEMM route as a process-wide backend setting. Select it
+explicitly after the CUDA guard and before constructing or running the model:
+
+```python
+import torch
+
+if not torch.cuda.is_available():
+    raise SystemExit("NATTEN requires CUDA")
+
+import natten
+
+natten.use_gemm_na(False)  # Use True to enable the GEMM route.
+print("NATTEN GEMM enabled:", natten.is_gemm_na_enabled())
+```
+
+Keep the chosen setting consistent for the untiled reference, streaming
+forward and backward, and any delayed replay. The setting is shared by other
+NATTEN work in the process; coordinate changes with that work. Lightstream
+does not select or restore this process-wide route. The route flag is separate
+from both NATTEN's `use_tf32_in_gemm_na` and PyTorch's FP32 precision policy.
+Selecting `attention_backend="natten"` chooses the attention backend, not the
+GEMM route; `attention_backend="auto"` also does not choose that route.
+
+In one reported CUDA run with both PyTorch and NATTEN TF32 disabled, five
+previously failing parity cases and their FP64 reference checks passed at the
+existing bounds with GEMM disabled. With GEMM enabled, the same five cases
+failed those bounds. This result is limited to that setup and test selection:
+it neither proves that NATTEN GEMM is incorrect nor establishes that its
+differences are harmless for every model, dtype or GPU. GEMM may be faster,
+but the performance difference for your workload is not established by these
+checks. Validate the selected route on your hardware before relying on its
+numerical behavior; see [NATTEN route checks](../testing.md#natten-route-checks).
+
 ## NCHW NAT layers and checkpoints
 
 `lightstream.models.nat.NCHWNATLayer` is the streaming-friendly NAT layer. It
