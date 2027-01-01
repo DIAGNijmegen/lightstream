@@ -188,8 +188,9 @@ def test_data_round_trip_rebinds_sizes_and_rejects_stale_identity():
 
 def test_provider_version_and_unverifiable_configuration_rejected():
     trace, calls, _ = fixture()
-    for provider in (ConvolutionGeometry(), InterpolationGeometry(), NeighborhoodAttentionGeometry()):
-        assert provider.version == 1
+    assert ConvolutionGeometry.version == 2
+    assert InterpolationGeometry.version == 1
+    assert NeighborhoodAttentionGeometry.version == 1
     registration = OperatorRegistration("module", nn.Identity, object())
     from dataclasses import replace
     trace = replace(trace, calls=(replace(trace.calls[0], registration=registration),))
@@ -198,6 +199,17 @@ def test_provider_version_and_unverifiable_configuration_rejected():
     trace, calls, _ = fixture()
     with pytest.raises(ValueError, match="unverifiable"):
         analytical_fingerprint(trace, calls, (8, 10), 3, lambda call: object())
+
+
+def test_cache_rejects_changed_provider_version(monkeypatch):
+    trace, calls, _ = fixture()
+    cache = encode_analytical_cache(trace, calls, (8, 10), 3, config)
+    provider_class = type(trace.calls[0].registration.geometry)
+    monkeypatch.setattr(provider_class, "version", provider_class.version + 1)
+
+    with pytest.raises(ValueError, match="fingerprint"):
+        decode_analytical_cache(cache, trace, calls, (8, 10), 3, config)
+
 
 def test_cache_rejects_corruption_types_and_recomputed_malformed_plan():
     from lightstream.core.analytical_geometry.cache import _digest
