@@ -38,6 +38,50 @@ python -m examples.tiling.compare_analytical_cnn --device cuda --strict
 
 Expect both the single convolution and the small CNN to agree with untiled PyTorch. Keep distributed CUDA, compilation and [real neighborhood attention](https://github.com/DIAGNijmegen/lightstream/blob/refactor/MANUAL_CHECKS.md#4-real-natten-on-cuda) in their dedicated environments. The convolution checks require no attention backend.
 
+## NATTEN route checks
+
+The [NAT guide](models/nat.md#selecting-the-natten-gemm-route) explains how
+applications select NATTEN's process-wide GEMM setting. These manual CUDA
+checks compare the same five reported cases with GEMM off and on. They retain
+the original full-frame versus streaming assertions and their tolerances, as
+well as the independent FP64 full-frame and tiled comparisons. The
+asymmetric-bias control must pass before interpreting the FP64 reference.
+
+Run each command separately from the repository root in the compatible NATTEN
+environment described in the NAT guide. Both select 11 CUDA cases. The
+test-only environment variables scope and restore the NATTEN route, NATTEN
+TF32 and PyTorch IEEE FP32 settings; they do not configure application runs.
+
+```sh
+LIGHTSTREAM_REQUIRE_NATTEN=1 \
+LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 \
+LIGHTSTREAM_NATTEN_DISABLE_TF32=1 \
+LIGHTSTREAM_NATTEN_GEMM_ROUTE=off \
+  python -m pytest -ra -v -s -m "cuda and natten" \
+  'tests/layers/test_streamingneighborhoodattention.py::test_real_natten_full_manual_and_streaming_match_everywhere[k3-d2-h2-b2]' \
+  tests/layers/test_streamingneighborhoodattention.py::test_two_real_natten_layers_match_and_reset_unique_queries \
+  tests/layers/test_natten_fp64_routes.py --tb=short -p no:cacheprovider
+```
+
+```sh
+LIGHTSTREAM_REQUIRE_NATTEN=1 \
+LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 \
+LIGHTSTREAM_NATTEN_DISABLE_TF32=1 \
+LIGHTSTREAM_NATTEN_GEMM_ROUTE=on \
+  python -m pytest -ra -v -s -m "cuda and natten" \
+  'tests/layers/test_streamingneighborhoodattention.py::test_real_natten_full_manual_and_streaming_match_everywhere[k3-d2-h2-b2]' \
+  tests/layers/test_streamingneighborhoodattention.py::test_two_real_natten_layers_match_and_reset_unique_queries \
+  tests/layers/test_natten_fp64_routes.py --tb=short -p no:cacheprovider
+```
+
+One reported run passed all 11 cases with GEMM off. With GEMM on, the five
+original cases and their five diagnostic counterparts failed the existing
+bounds; the bias control passed. These results are evidence for that setup,
+not a blanket verdict on NATTEN or Lightstream. A different build or GPU can
+produce different results, and the non-GEMM route may be unavailable.
+Preserve the output, exit status, route flags, device and versions for both
+runs. A test that only prints a diagnostic is not an equivalence pass.
+
 ## Locate a discrepancy
 
 | Symptom | First check |
