@@ -275,7 +275,7 @@ def test_shared_child_direct_alias_keeps_native_semantics(shape):
 def test_shared_norm_child_engine_disable_and_enable():
     from lightstream.core.constructor import StreamingConstructor
 
-    first, second = ChannelLayerNorm(4), ChannelLayerNorm(4)
+    first, second = ChannelLayerNorm(3), ChannelLayerNorm(3)
     child = first.norm
     second.norm = child
     model = nn.Sequential(first, second).eval()
