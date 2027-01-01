@@ -897,24 +897,35 @@ python -m pip install -e '.[nat,test]' timm
 python -m pip check
 ```
 
-Repeat the **CUDA preflight in section 3**. Stop on failure. Then check the installed backend and run only the explicit [GPU smoke case](tests/layers/test_natten_gpu_smoke.py).
+Repeat the **CUDA preflight in section 3**. Stop on failure. Then check the installed backend and run the unchanged strict [GPU smoke case](tests/layers/test_natten_gpu_smoke.py) with the explicitly selected non-GEMM route. The route is restored after the test.
 
 ```bash
 python -c "import natten; print(natten.__version__)"
-LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+LIGHTSTREAM_REQUIRE_NATTEN=1 LIGHTSTREAM_NATTEN_GEMM_ROUTE=off python -m pytest -ra -v -s -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 ```
 
-For an already configured PowerShell GPU environment, restore the previous flag after the run.
+For an already configured PowerShell GPU environment, restore both environment variables after the run.
 
 ```powershell
 $previous = $env:LIGHTSTREAM_REQUIRE_NATTEN
+$previousRoute = $env:LIGHTSTREAM_NATTEN_GEMM_ROUTE
 try {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = '1'
-    python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+    $env:LIGHTSTREAM_NATTEN_GEMM_ROUTE = 'off'
+    python -m pytest -ra -v -s -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
 } finally {
     $env:LIGHTSTREAM_REQUIRE_NATTEN = $previous
+    $env:LIGHTSTREAM_NATTEN_GEMM_ROUTE = $previousRoute
 }
 ```
+
+The previous default-route smoke remains available with the same strict assertions:
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_natten_gpu_smoke.py::test_direct_engine_real_natten_cuda_forward_backward
+```
+
+Record the selected route. One reported setup passed the five investigated parity cases with GEMM off and failed them with GEMM on; this does not establish a verdict for this smoke or a different device. A GEMM-on smoke failure remains a failure, not a pass from the separate accuracy evidence.
 
 Expect one pass. The case checks CUDA at the attention boundary, compares full and streamed outputs, input and parameter gradients, and updated weights. A missing backend, incompatible version, skip or missing test ID leaves this check unverified. Stop on failure. Run the separate parity group only after this smoke passes.
 
@@ -943,6 +954,73 @@ LIGHTSTREAM_REQUIRE_NATTEN=1 LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 LIGHTSTREAM_NA
 ```
 
 Save the route, first differing tensor and location, and the full-frame and tiled FP64 differences. Check outputs, input gradients and each named gradient. Record an unavailable route separately. A close match between the FP64 references leaves the original parity failures open. See the [precision and tile diagnostics](tests/README.md) for the earlier stage comparisons and per-tile replay controls.
+
+### Establish a separate GEMM-on accuracy budget
+
+First check the budget schema and its rejection of an exceeded limit. These two cases use fixed data and do not execute a model.
+
+```bash
+python -m pytest -ra -v -m cpu_safe tests/layers/test_natten_gemm_accuracy.py::test_gemm_accuracy_budget_requires_complete_finite_limits tests/layers/test_natten_gemm_accuracy.py::test_gemm_accuracy_budget_detects_exceedance -p no:cacheprovider
+```
+
+Expect two passes. After the strict smoke and the [dilated bias control](#investigate-the-five-attention-parity-failures), collect evidence in the same pinned CUDA environment. No GEMM-on budget is assumed. The 14 selected cases cover seven configurations with two seeds, including two tile sizes for the same single-layer image, dilation 2, and two-layer attention. Full-frame and streamed FP32 outputs, input gradients and named parameter gradients are compared with the same explicit FP64 reference and with each other.
+
+```bash
+nvidia-smi --query-gpu=name,driver_version --format=csv
+env -u LIGHTSTREAM_NATTEN_ACCURACY_BUDGET \
+LIGHTSTREAM_EVIDENCE_REVISION="$(git rev-parse HEAD)" \
+LIGHTSTREAM_REQUIRE_NATTEN=1 \
+LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 \
+LIGHTSTREAM_NATTEN_DISABLE_TF32=1 \
+LIGHTSTREAM_NATTEN_GEMM_ROUTE=on \
+  python -m pytest -ra -v -s -m "cuda and natten" \
+  tests/layers/test_natten_gemm_accuracy.py::test_gemm_on_accuracy_evidence \
+  --tb=short -p no:cacheprovider
+```
+
+With no `LIGHTSTREAM_NATTEN_ACCURACY_BUDGET` file, the cases emit
+`NATTEN_ACCURACY_REVIEW` records and end as **14 skipped: REVIEW** after
+measurement. This is not a numerical pass, even if pytest exits zero. Any
+missing device, nonfinite value, FP64 tiled-reference failure or other error
+is not a review result. Preserve the complete output and record driver,
+device, versions and revision; repeat on the representative devices and
+software configurations for which a budget would apply. Error records include
+maximum and p99 absolute error, relative error away from the stated cutoff,
+the existing strict-bound mismatch count, and the maximum-error coordinate.
+
+Stephan determines the separate acceptance limits from that evidence and the
+workload's accuracy needs. The optional JSON budget has exactly three
+comparison keys: `full_vs_fp64`, `stream_vs_fp64`, and `stream_vs_full`.
+Each contains `output`, `input`, and `parameter` objects, each with
+finite, nonnegative numeric `atol` and `rtol`. No default numbers are
+provided. A file can use the following shape after replacing every `null`
+with a reviewed number; the placeholders are intentionally rejected:
+
+```json
+{
+  "full_vs_fp64": {
+    "output": {"atol": null, "rtol": null},
+    "input": {"atol": null, "rtol": null},
+    "parameter": {"atol": null, "rtol": null}
+  },
+  "stream_vs_fp64": {
+    "output": {"atol": null, "rtol": null},
+    "input": {"atol": null, "rtol": null},
+    "parameter": {"atol": null, "rtol": null}
+  },
+  "stream_vs_full": {
+    "output": {"atol": null, "rtol": null},
+    "input": {"atol": null, "rtol": null},
+    "parameter": {"atol": null, "rtol": null}
+  }
+}
+```
+
+Set `LIGHTSTREAM_NATTEN_ACCURACY_BUDGET` to the approved JSON file and
+repeat the command **without** `env -u LIGHTSTREAM_NATTEN_ACCURACY_BUDGET` to
+enforce those explicit limits. A pass applies only
+to those supplied limits and selected cases; it does not change or replace
+the existing strict tests or resolve their GEMM-on failures.
 
 ### Attention model variants
 
