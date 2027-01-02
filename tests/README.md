@@ -15,7 +15,7 @@ Engine integration tests now use the `test_streaming_engine_` prefix in place of
 
 The historical [baseline inventory](../planning/refactor/test-inventory.md) records 267 named definitions in 37 files before parametrization. The [coverage map](coverage-map.md) links each definition to its current selector or retirement reason. A definition can generate multiple cases; optional imports can prevent collection. Read the map when a test moves or an assertion about removed measurement machinery is replaced.
 
-Stephan owns collection and execution except for the [explicitly authorized Sol listener](../planning/refactor/interactive-gpu.md). Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
+Stephan owns collection and execution. Keep the [GPU listener](../planning/refactor/interactive-gpu.md) offline. Use exact selections from the [revision guide](../MANUAL_CHECKS.md). Record skipped or unavailable checks separately.
 
 ## FP64 verification
 
@@ -28,7 +28,7 @@ The [tile matrix](equivalence/test_tile_matrix.py) compares independent full-ima
 | 21×21, 22×22, 23×23 | 12 | Either side of the two-tile span for the padded 3×3 convolution |
 | 24×24, 33×35 | 12, plus 16 for 33×35 | Exact double and shifted final tiles beyond double |
 
-The full matrix has 24 pytest items and 30 comparisons. For a manual run on a CUDA machine use `python -m pytest -q -m cuda tests/equivalence/test_tile_matrix.py --maxfail=3`. Sol uses only the linked listener groups. For new network fixtures choose feasible sizes around their own valid stride and crop transitions. Defer unsupported FP64 cases such as NATTEN in this workflow.
+The full matrix has 24 pytest items and 30 comparisons. For a manual run on a CUDA machine use `python -m pytest -q -m cuda tests/equivalence/test_tile_matrix.py --maxfail=3`. For new network fixtures choose feasible sizes around their own valid stride and crop transitions. Defer unsupported FP64 cases such as NATTEN in this workflow.
 
 These small FP64 fixtures use the reference checks' fixed absolute and relative allowances of 1e-11 and 1e-9 respectively. These are fixture-specific regression thresholds. For other models justify tolerances independently. Inspect structural failures and nonfinite values first. For numerical failures, start with the coordinate with the largest error divided by its local allowance. Compare seams, crossings, borders and interior for spatial errors. A shifted pattern or missing gradient needs investigation.
 

@@ -2,6 +2,22 @@
 
 Start with the [architecture](../architecture/index.md) to find the code that owns the behavior. For a new operator, work through the [external registration recipe](extensions.md). Include a small example, a focused regression check and a link from the tutorial that uses the change.
 
+## Trace a change through the engine
+
+Follow one output back to the input tiles it needs. Each final position has one owner. During replay, several tiles can contribute to the same input gradient.
+
+| Stage | What to preserve |
+| --- | --- |
+| Registration | Keep the reference target, leaf boundary, geometry and cache identity together. Selecting a specialized implementation must preserve the geometry rule. |
+| FX capture | Resolve calls against the registry. Derive public output paths separately from internal reducer groups. |
+| Analytical planning | Compute spatial bounds, exact sizes and replay dependencies from metadata. Verify alignment at native merges and shifted final tiles. |
+| Cache validation | Trace even on a hit. A valid hit skips geometry propagation. Reuse the trace on a miss. Never probe the model with an image to infer geometry. |
+| Preparation | Freeze BatchNorm before analysis. Keep optimizer bindings and restore module state on failure or disable. Cover direct, factory and distributed callers. |
+| Image planning | Derive the traversal and output placement from the image dimensions and reusable geometry. |
+| Forward and replay | Keep the original traversal and stable input boxes through backward. Check callback cleanup, delayed gradients and saliency capture. |
+
+For a mixed-stride regression, trace the coarse, upsampled and pooled heads in the [original multi-output case](https://github.com/DIAGNijmegen/lightstream/blob/e17d3c7/tests/engine/test_analytical_multi_output.py). Use the coverage map below to find the corresponding assertions today.
+
 ## Preserve an existing check
 
 Look up the original behavior in the [inventory](https://github.com/DIAGNijmegen/lightstream/blob/refactor/planning/refactor/test-inventory.md). Record the old name, new path and assertions in the [coverage map](https://github.com/DIAGNijmegen/lightstream/blob/refactor/tests/coverage-map.md) when moving a test. Keep unsupported input diagnostics and cleanup checks alongside successful paths. Follow the [testing guide](../testing.md) for markers and device selection.

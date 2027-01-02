@@ -1,8 +1,8 @@
 # Integrated refactor evidence
 
-**Current scope.** Start with the [E12 evidence supplement](#e12-evidence-supplement) for the revisions after the closed [E11 integration checkpoint](#e11-integration-checkpoint). Historical receipts below apply only to their stated revisions and selections; they do not establish current parity.
+**Scope.** The [E12 evidence supplement](#e12-evidence-supplement) follows the [E11 integration checkpoint](#e11-integration-checkpoint). Each result applies only to its recorded revision, environment and selection. See the [final owner decision](#final-owner-decision) for the accepted scope.
 
-**Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) pins subsequent corrections and current scope. [T49](issues/T49.md) belongs to Stephan.
+**Revision history.** [The T40R handoff](https://github.com/DIAGNijmegen/lightstream/tree/be691f12d8e78ec6cdd7ab9dad9f693e85350d03) preceded the owner’s Slurm rerun. [T48 #431](https://github.com/DIAGNijmegen/lightstream/issues/431) records subsequent corrections and the scope at that checkpoint. Stephan later [approved T49](#final-owner-decision).
 
 **Private extension replay.** The owner cleared the three focused gradient checks. The [preparation selection](#sampled-convolution-replay) then exposed two failures before gradient comparison. The corrected replay path awaits an owner run.
 
@@ -32,7 +32,7 @@ A receipt applies to its linked revision and selection. A deselected case never 
 | [cd7ec90040](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8101141471) | 2 passed, 0 skipped | Historical CUDA FP64 smoke by Sol |
 | [T22 · c750fece53](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8105275537) | 4 passed, 0 skipped | CUDA FP64 preparation by Sol |
 
-The smoke pair checks shifted residual parity and root convolution gradients. Sol's historical dispatches used the authorization in effect at the time. The [v2 listener policy](interactive-gpu.md) requires fresh authorization for Sol alone. This report has no v2 result for T46 or T48. Optional attention and the owner commands below stay with Stephan.
+The smoke pair checks shifted residual parity and root convolution gradients. Sol's historical dispatches used the authorization in effect at the time. The [v2 listener](interactive-gpu.md) is now offline. This report has no v2 result for T46 or T48. Optional attention and the owner commands below stay with Stephan.
 
 ### Regression follow-up
 
@@ -266,11 +266,11 @@ python examples/compare_grad_gem.py --device cuda --dtype float64 --tile-size 32
 
 ## Handoff
 
-For each pending check, attach the exact command, SHA, environment, counts, skip reasons and first relevant failure to the [tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). Route a registration or formula error to geometry, a stale warm hit to preparation, a misplaced seam or replay gradient to the engine, and an unresolved site target to documentation. Rerun the same narrow selection after correction and retain the original result. Sol records independent review, disposition and integration SHA in [#431](https://github.com/DIAGNijmegen/lightstream/issues/431). The [T49 decision](issues/T49.md) remains open for Stephan. Outstanding owner measurements can follow integration.
+At the T48 handoff, the [tracker](https://github.com/DIAGNijmegen/lightstream/issues/373) collected commands, revisions, environments, counts, skip reasons and failure details. [T48](https://github.com/DIAGNijmegen/lightstream/issues/431) records the review. The [E12 supplement](#e12-evidence-supplement) and [owner decision](#final-owner-decision) followed integration.
 
 ## E11 integration checkpoint
 
-The audited source base is [e6d2236ee71ea1b769952d484fd2b6114ca24bac](https://github.com/DIAGNijmegen/lightstream/tree/e6d2236ee71ea1b769952d484fd2b6114ca24bac); the report itself follows it. [Sol's prerequisite receipt](https://github.com/DIAGNijmegen/lightstream/issues/525#issuecomment-8200067887) records the integrated chain and static reviews. Runtime evidence below is revision-specific, not a pass on this tree. T48 requires independent final report review and Sol approval; only Stephan decides [T49](issues/T49.md).
+The audited source base is [e6d2236ee71ea1b769952d484fd2b6114ca24bac](https://github.com/DIAGNijmegen/lightstream/tree/e6d2236ee71ea1b769952d484fd2b6114ca24bac); the report itself follows it. [Sol's prerequisite receipt](https://github.com/DIAGNijmegen/lightstream/issues/525#issuecomment-8200067887) records the integrated chain and static reviews. Runtime evidence below is revision-specific, not a pass on this tree. T48 required independent report review and Sol approval. Stephan recorded the [final decision](#final-owner-decision).
 
 | Change | Integrated PR and commit |
 | --- | --- |
@@ -326,7 +326,7 @@ The [T40 disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#iss
 
 30 December 2026
 
-This supplement audits the integrated source at [ef0cad6](https://github.com/DIAGNijmegen/lightstream/commit/ef0cad6), after F01–F07. It does not replace the closed T48 receipt at `bf31bcb` or turn earlier results into results for this revision. The PR conversation links below contain the final Sol approval; F01 and F03–F05 also have the required independent Terra verdict. F02, F06 and F07 received Sol review. F08 itself requires independent review and Sol approval on its final SHA.
+This supplement audits the integrated source at [ef0cad6](https://github.com/DIAGNijmegen/lightstream/commit/ef0cad6), after F01–F07. It does not replace the closed T48 receipt at `bf31bcb` or turn earlier results into results for this revision. The PR conversation links below contain the final Sol approval; F01 and F03–F05 also have the required independent Terra verdict. F02, F06 and F07 received Sol review. F08 required independent review and Sol approval on its final SHA.
 
 | Change | Integrated commit and review conversation | Static disposition |
 | --- | --- | --- |
@@ -370,8 +370,14 @@ For exact commands, options and default dimensions follow the linked matrix. Com
 
 ### Open NATTEN discrepancies
 
-The [T40 owner disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) remains open with both TF32 controls off: one single-layer case with kernel size 3 and dilation 2 and four two-layer cases. The diagnostic source identifies the latter by `(kernel, second dilation)` as `(3, 1)`, `(7, 1)`, `(3, 2)` and `(7, 2)`; these four and the dilated single-layer discrepancy remain five separate findings. Reconcile the original owner logs and revision before attributing causes. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds diagnostics, not a correction.
+The [T40 owner disposition](https://github.com/DIAGNijmegen/lightstream/issues/425#issuecomment-8198028881) records five discrepancies with both TF32 controls off. These include one single-layer case with kernel size 3 and dilation 2 and four two-layer cases. The diagnostic source identifies the latter by `(kernel, second dilation)` as `(3, 1)`, `(7, 1)`, `(3, 2)` and `(7, 2)`; these four and the dilated single-layer discrepancy remain five separate findings. Reconcile the original owner logs and revision before attributing causes. [#524](https://github.com/DIAGNijmegen/lightstream/pull/524) adds diagnostics, not a correction.
 
 Keep hypotheses distinct: layer math or relative-bias indexing; backend route or precision; numerical accumulation order; assembly/ownership and replay of contributions; and geometry phase, border or tile sizing. None is established by the reported failures. After the owner CUDA preflight and strict smoke, the [documented known-index control and route procedure](../../MANUAL_CHECKS.md#investigate-the-five-attention-parity-failures) compare on/off routes against FP64, recording outputs, input and named gradients, first mismatch and unavailable routes. A skipped control or matching references does not resolve the original findings. Retain original thresholds and receipts; no automatic rerun or performance claim is authorized.
 
-The current [owner checkpoints](../../MANUAL_CHECKS.md#when-to-check-the-refactor) and linked example matrix supply the commands and expected outcomes. Current strict docs build, package builds, CI, factory checks, GPU parity, optional backends and examples remain owner-run and unverified on this source base. Missing owner runs do not block F08 integration. Sol owns tracker and T49 updates; only Stephan can accept or defer findings and approve T49, which remains open with the tracker.
+At F08, the strict documentation and package builds, CI, factory checks, GPU parity, optional backends and examples still lacked current run evidence on the audited source base. The [owner guide](../../MANUAL_CHECKS.md#choosing-a-revision) and linked example matrix supply the commands and expected outcomes.
+
+## Final owner decision
+
+Stephan [approved T49](https://github.com/DIAGNijmegen/lightstream/issues/432#issuecomment-8295591908) at [`9fa8e72`](https://github.com/DIAGNijmegen/lightstream/commit/9fa8e72) after reviewing the manual checks. The [closing checkpoint](https://github.com/DIAGNijmegen/lightstream/issues/373#issuecomment-8295592861) records integration of all twelve epics, including E12 and its [F08 supplement](https://github.com/DIAGNijmegen/lightstream/issues/553). The original [T48 evidence](https://github.com/DIAGNijmegen/lightstream/issues/431) remains tied to its source revisions.
+
+Stephan deferred the [five NATTEN cases](#open-natten-discrepancies) to [#579](https://github.com/DIAGNijmegen/lightstream/issues/579) outside the milestone. Preserve the original assertions and tolerances. Sign-off included no new per-case counts. Skips and unverified checks retain their recorded status.

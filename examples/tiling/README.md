@@ -60,7 +60,7 @@ The SSHR command compares four native-resolution branches at strides 4, 8, 16, a
 
 The only pair is `analytical-vs-untiled`. The runner prepares a separate model copy with `lightstream.prepare_streaming` and runs the unconverted PyTorch copy on the full image. Both receive identical parameters, input values, masks and upstream gradients. Repeating the supported pair selects it once.
 
-For historical measurements use a separate checkout of the old revision from before [T23](../../planning/refactor/issues/T23.md). That revision owns `legacy-vs-untiled`, `analytical-vs-legacy`, the legacy cache switches, `--repeat-legacy` and `--diagnose-cuda`. The current commands reject these options before loading model dependencies.
+For historical measurements use a separate checkout of the old revision from before [T23](https://github.com/DIAGNijmegen/lightstream/pull/465) at [`0d461e2`](https://github.com/DIAGNijmegen/lightstream/tree/0d461e21d1cd5435c504278628b3470d07e88589). That revision owns `legacy-vs-untiled`, `analytical-vs-legacy`, the legacy cache switches, `--repeat-legacy` and `--diagnose-cuda`. The current commands reject these options before loading model dependencies.
 
 The forward bound for each axis is `(output tile extent − leading loss − trailing loss) × output stride`. The two losses count discarded positions on opposite sides in the output feature grid. Multiplying the usable extent by the output stride converts the bound to input pixels.
 

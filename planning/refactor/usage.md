@@ -14,14 +14,14 @@ Each distinct response contributes fresh input, cached input and output once. Re
 
 ## Compact checkpoint
 
-Use one small JSON block in the existing tracker checkpoint. Keep the latest state here and leave detailed evidence on each PR. For maintenance without a tracker use a local handoff in chat. Do not publish local thread identifiers, private paths, credentials, listener details or usage logs.
+For coordinated work, put one small JSON block in the active issue or PR when authorized. Otherwise use a local handoff in chat. Do not publish local thread identifiers, private paths, credentials, listener details or usage logs.
 
 ```json
 {"base":"<integrated SHA>","guide":"<reviewed SHA>","active":[],"reviews":[],"blocked":[],"next":[],"verification":[],"usage":"unknown"}
 ```
 
-For active entries record task, role, requested and observed model, branch, head, owned paths and next action. For reviews include the PR, reviewed SHA and unresolved findings. For verification include group, SHA, status and outstanding owner checks. Use aggregate usage only when appropriate. Keep the checkpoint under about 300 words and link longer evidence. Verify current claims and changes before acting on it. If missing or stale, reconstruct from GitHub and Git.
+For active entries record task, role, requested and observed model, branch, head, owned paths and next action. For reviews include the PR, reviewed SHA and unresolved findings. For verification include the selector, SHA, status and outstanding owner checks. Use aggregate usage only when appropriate. Keep the checkpoint under about 300 words and link longer evidence. Verify current claims and changes before acting on it. If missing or stale, reconstruct from GitHub and Git.
 
 ## Change coordinators
 
-Stop new dispatches, settle or explicitly hand off active claims and preserve local edits. Record the checkpoint, then stop the old coordinator. Open a fresh Sol chat on the current refactor checkout and use [Resume Sol](prompts/resume.md). Confirm outstanding workers before reassigning. A new coordinator needs fresh explicit listener authorization. No listener restart is needed solely for a chat change.
+Stop new dispatches, settle or explicitly hand off active claims and preserve local edits. Record the checkpoint, then stop the old coordinator. Give the new coordinator the target revision, task scope and [maintenance guide](orchestration.md). Confirm outstanding workers before reassigning. Keep the listener offline.
