@@ -80,6 +80,8 @@ git status --short
 
 For later runs in the checks checkout, inspect `git status --short` first. Preserve any local edits. Fetch again and use `git switch --detach origin/refactor` for the latest integrated version, or `git switch --detach <commit-SHA>` with the actual SHA from Sol. Record the SHA before running anything.
 
+If collection reports an import of `graph_cache` or `minimum_square_tile` from `tests/geometry/test_legacy_minimum.py`, check the checkout revision and run `git status --short --ignored --untracked-files=all -- tests/geometry/test_legacy_minimum.py` and `git ls-files -- tests/geometry/test_legacy_minimum.py`. C06 retired those imports and deleted that test. On a revision containing C06, a remaining untracked or ignored copy can still be collected by pytest. Inspect and preserve any local work before removing or moving that leftover file outside the checkout. If Git lists the file as tracked, synchronize the checkout and guide to the intended revision instead. Then rerun the original command. The current replacement coverage is under [Reverse geometry and alignment](#reverse-geometry-and-alignment).
+
 Run all remaining commands from the **checks checkout root**. Use Python 3.12 if available. The examples below assume the activated environment's interpreter is named `python`.
 
 **Windows PowerShell**
