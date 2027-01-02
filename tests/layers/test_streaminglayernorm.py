@@ -982,13 +982,13 @@ def test_trailing_channel_layer_norm_fp64_tiled_gradients(tile, height, width):
 @pytest.mark.cuda
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
 def test_channel_norm_small_gradients_without_autocast(dtype):
-    """Reduced activations retain small gradients with FP32 affine parameters."""
+    """Reduced activations and affine parameters retain small gradients."""
     from copy import deepcopy
 
     if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
         pytest.skip("CUDA BF16 is unavailable")
     torch.manual_seed(137)
-    reference = ChannelLayerNorm(4).cuda()
+    reference = ChannelLayerNorm(4).to(device="cuda", dtype=dtype)
     native = deepcopy(reference)
     streaming = StreamingChannelLayerNorm.from_reference(native, None)
     image = torch.randn(2, 4, 5, 7, device="cuda", dtype=dtype, requires_grad=True)
@@ -998,7 +998,7 @@ def test_channel_norm_small_gradients_without_autocast(dtype):
     actual = streaming(tiled)
     expected.backward(upstream)
     actual.backward(upstream)
-    assert reference.norm.weight.grad.dtype == streaming.norm.weight.grad.dtype == torch.float32
+    assert reference.norm.weight.grad.dtype == streaming.norm.weight.grad.dtype == dtype
     assert torch.count_nonzero(reference.norm.weight.grad) > 0
     torch.testing.assert_close(tiled.grad, image.grad, rtol=0.03, atol=1e-7)
     for name in ("weight", "bias"):

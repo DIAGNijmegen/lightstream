@@ -642,7 +642,7 @@ Run the section 3 preflight first. Use the local attention stand-in to check gra
 python -m pytest -ra -v -m cuda tests/layers/test_streaminglayernorm.py tests/layers/test_streamingneighborhoodattention.py::test_channel_norm_attention_halo_fp64_gradients tests/layers/test_normalization_contract.py::test_shared_child_direct_alias_keeps_native_semantics
 ```
 
-Compare the untiled and tiled outputs, inputs and all named parameter gradients across shifted tiles. Frozen parameters must stay fixed. Hooks on the original child must fire in both passes and work after restoration. Check reduced inputs separately with FP16 and BF16. Missing BF16 support leaves that case open. A mismatch in dtype, bias ownership or a halo contribution needs investigation.
+Compare the untiled and tiled outputs, inputs and all named parameter gradients across shifted tiles. Frozen parameters must stay fixed. Hooks on the original child must fire in both passes and work after restoration. The small-gradient checks without autocast use matching FP16 or BF16 inputs and affine parameters; the autocast checks separately cover FP32 affine parameters. Missing BF16 support leaves that case open. A mismatch in dtype, bias ownership or a halo contribution needs investigation.
 
 ### Reference conversion on CUDA
 
