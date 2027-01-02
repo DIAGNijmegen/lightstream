@@ -5,9 +5,9 @@ description: Use when changing Lightstream FX tracing, spatial operators, regist
 
 # Lightstream analytical geometry
 
-**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Retire keep-module overrides. Use registry leaf=True for custom boundaries and preserve module_configuration, version and cache identity through copies. Share pointwise activation rules. Keep BatchNorm geometry independent of tile statistics. Avoid discarded trusted bindings while preserving strict external validation.
+Use registry `leaf=True` to define custom boundaries. Preserve `module_configuration`, version and cache identity when copying registrations. Share activation rules and keep BatchNorm geometry independent of tile statistics. Validate external bindings strictly and reuse trusted results.
 
-**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Intersect reducer-group crops, union replay dependencies and check resampling phases for native merges. Register tracing, configuration and cache identity together with direct and decorator APIs. Derive the exact minimum square analytically, separate from origin alignment. Retire the proof-of-concept evaluator and StreamingMerge. Preserve backward propagation and strict FX cache validation.
+Intersect reducer-group crops, union replay dependencies and check resampling phases at native merges. Register tracing, configuration and cache identity together for direct and decorator APIs. Derive minimum size analytically, separately from origin alignment. Keep strict FX cache checks and backward propagation. Consult the [geometry contract](../../../planning/refactor/plan.md#e11-final-contract) before changing these boundaries.
 
 Read [the specification](../../../planning/refactor/plan.md) §§4–6. Trace one call with hand-computed expectations before generalizing.
 

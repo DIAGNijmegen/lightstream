@@ -5,9 +5,9 @@ description: Use for Lightstream installation, tile planning, lifecycle, replay,
 
 # Lightstream streaming engine
 
-**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Keep automatic BatchNorm enforcement and restoration. Migrate to from_reference/to_reference and active saliency capture without losing hooks, optimizer identity or specialized gradients. Guard disabled debug logging before constructing origin lists.
+Freeze BatchNorm statistics and affine parameters before analysis on every path. Preserve upstream gradients, guard training changes, warn once and restore flags on disable or failure. Check channel-only LayerNorm and LayerScale gradients.
 
-**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Freeze BatchNorm statistics and affine parameters before analysis on every path. Preserve upstream gradients, guard training changes, warn once and restore flags on disable or failure. Support channel-only LayerNorm and LayerScale gradients. Retain specialized paths pending proof. Reuse unchanged preparation results and ImageTilePlan without extra traversals.
+Use `from_reference` and `to_reference` for specialized layers. Preserve hooks, optimizer identity, active saliency capture and specialized gradients through conversion. Reuse unchanged preparation results and `ImageTilePlan` without extra traversals. Guard disabled debug logging before constructing origin lists.
 
 Trace the same boundary tile through both passes. See [the specification](../../../planning/refactor/plan.md) §§2 and 7.
 

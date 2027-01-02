@@ -5,9 +5,7 @@ description: Use for Lightstream delegation, model verification, bounded reviews
 
 # Efficient delegation
 
-**[E12 corrections](../../../planning/refactor/plan.md#e12-corrections).** Use the assigned F card and changed evidence since T48. Coordinate overlapping fixtures before dispatch. F01, F03–F05 and F08 need independent final-SHA review. Sol reviews every task. No listener, polling or repeat investigations of unchanged owner failures.
-
-**[E11 final contract](../../../planning/refactor/plan.md#e11-final-contract).** Send only the assigned C card, relevant contract lines, ownership and evidence delta. Check shared paths before dispatch. The listener is offline until fresh authorization. Avoid repeated status reads or full-suite requests.
+Confirm delegation authority, ownership and the [review policy](../../../planning/refactor/orchestration.md#review-policy) before dispatch. Send the relevant contract, changed evidence and acceptance checks. Coordinate overlapping fixtures and avoid repeating investigations of unchanged owner failures. Keep the listener offline.
 
 ## Model check before work
 

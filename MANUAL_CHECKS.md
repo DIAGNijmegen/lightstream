@@ -1,10 +1,10 @@
 # Running Lightstream checks yourself
 
-Stephan runs these commands manually. Sol and Terra write tests and review code. Pending runs do not block implementation. **Never run neural networks on CPU, including NATTEN.** Use the exact test IDs below. Stop if a command fails or a required GPU is missing.
+Stephan runs these commands manually. Agents write tests and review code statically. Pending runs do not block implementation. **Never run neural networks on CPU, including NATTEN.** Use the exact test IDs below. Stop if a command fails or a required GPU is missing.
 
 ## Which checks should I run?
 
-The GPU listener is offline. Stephan owns every check and numerical decision. Record the revision and results in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). Five NATTEN discrepancies remain open, one dilated case and four two-layer cases. See [the diagnostic procedure](#investigate-the-five-attention-parity-failures) for the separate owner investigation.
+The GPU listener is offline. Record the revision and results on the relevant issue or PR. Use the [diagnostic procedure](#investigate-the-five-attention-parity-failures) for the five NATTEN cases in [#579](https://github.com/DIAGNijmegen/lightstream/issues/579).
 
 For manual multi-size comparisons on a configured GPU, do the section 3 preflight first. Use a revision missing this evidence and record any earlier result separately.
 
@@ -20,33 +20,26 @@ Expect 24 parametrized items covering 30 image and tile combinations across the 
 | Engine or gradient changes | 3 | CUDA precision and backward replay |
 | Attention changes | 4 | Real NATTEN forward, gradients and optimizer step on CUDA |
 | Packaging or documentation changes | 5 | Wheel, source archive and strict MkDocs site |
-| Reporting back to Sol | 6 | Revision, commands, results and failures |
+| Reporting results | 6 | Revision, commands, results and failures |
 
-Use the guide from the same commit as the code you check. Sol maintains these instructions [during integration](planning/refactor/orchestration.md#keeping-manual-checks-current). See the [test guide](tests/README.md) for scope and the [coverage map](tests/coverage-map.md) for moved or retired tests. If a selector no longer matches, give Sol the SHA and test ID. Do not broaden the selection to work around it.
+Use the guide from the same commit as the code you check. Update the [affected checks](planning/refactor/orchestration.md#keeping-manual-checks-current) when a selector or prerequisite changes. See the [test guide](tests/README.md) for scope and the [coverage map](tests/coverage-map.md) for moved or retired tests. If a selector no longer matches, report the SHA and test ID. Do not broaden the selection to work around it.
 
-## When to check the refactor
+## Choosing a revision
 
-Start with sections 1 and 2 now. After each checkpoint below, Sol sends a short note in chat and records it in [#373](https://github.com/DIAGNijmegen/lightstream/issues/373). Use the integrated commit in that note, even if the branch has advanced. These are reminders for Stephan. Agents continue without waiting.
+In a separate checkout, save any edits and check out the exact revision under review. Confirm it with `git rev-parse HEAD`. Use the guide and environment for that revision. Run the smallest check covering the affected behavior and report results using [section 6](#6-report-results). Keep the last known pass for that case and any earlier skips with their original revisions.
 
-1. In your separate checks checkout, save any edits, then run `git fetch origin refactor`, `git switch --detach <SHA>` and `git rev-parse HEAD`. Replace `<SHA>` with the full commit from the checkpoint. Confirm the printed SHA matches. Use that revision's guide and environment.
-2. Run the smallest check Sol lists for the affected behavior. For a model, first do the CUDA preflight in section 3. If the selection is missing or could run a model on CPU, report a gap and skip it. The table describes goals. Sol adds actual selectors as tests land.
-3. Use section 6 to report the result. Keep the last passing SHA for each check in #373. If several reminders accumulated, start with the latest revision covering the same behavior and list earlier runs as unverified. A later pass does not prove an earlier commit passed.
+For model comparisons, complete the [CUDA preflight](#3-cuda-engine-check) first. Use the same weights, inputs, seed, device, model mode, precision and upstream gradients across both paths. Include mixed precision and compilation only with safe explicit selectors. For historical comparisons use separate checkouts and compare tile origins, counts, outputs, gradients, preparation time, throughput and peak memory. Keep the revision, device, PyTorch version and precision with each result.
 
-| After integration | What to check | What would indicate a regression |
-|---|---|---|
-| T03 | Review default collection and explicit GPU selection using Sol's updated instructions | A model can execute on CPU, a GPU selection is empty or a backend silently skips |
-| T09 | Registry isolation, built-in defaults and one external registration | A custom rule leaks between registries or overrides unrelated defaults |
-| **T19** | Hand-derived borders, output sizes and dependencies on rectangular inputs with a shifted last tile | A one-pixel error, missing coverage or duplicate ownership |
-| **T22 and T23** | First check cold, warm and stale preparation, then repeat through public callers after activation | A stale plan is reused, a real probe runs or tile counts unexpectedly change |
-| T29 and T30 | Installation, rollback, optimizer references, callback order and cleanup | Changed parameter identity or state leaking into the next image |
-| **T33 and T35** | Compare full and streamed outputs, input and parameter gradients on GPU, then repeat after engine cleanup | Seams, missing gradients, excess error or incorrect structured outputs |
-| T40 | Specialized layers and model parity, including section 4 where supported | Backend mismatch or divergence after an optimizer step |
-| T46 | Strict docs build and links to examples, section 5 | Build errors, stale imports or broken instructions |
-| **T47** | Repeat the last passing geometry, cache and replay cases after legacy removal | A missing import, changed tile layout or parity failure |
-| T48 | Review the final report, rerun affected checks and build artifacts | An unexplained failure or an unverified claim presented as passing |
-| E12 supplement | Start with the [integration checkpoint](#integration-checkpoint), then [registry and strict reuse](#public-preparation-and-cache-reuse). After CUDA preflight check [factory preparation](#factory-preparation-on-cuda) and [layer conversion](#reference-conversion-on-cuda). | A missing registered leaf, changed optimizer identity, or a numerical pass without a criterion |
+| Affected behavior | What to inspect |
+|---|---|
+| Device selection and registration | Empty selections, accidental CPU execution, skipped backends and registry changes leaking across models |
+| Geometry and planning | Hand-derived borders, output sizes, dependencies, shifted final tiles and duplicate or missing owners |
+| Preparation and caching | Cold, warm and stale public calls, leaf identity, probe execution and unexpected changes in tile count |
+| Installation and replay | Rollback, optimizer references, callbacks, retained state, seams and gradients for every output head |
+| Layer and backend parity | Forward, backward and optimizer updates. For real NATTEN use the strict smoke in section 4. |
+| Packaging and examples | Strict docs, builds, current imports and numerical criteria for each reported pass |
 
-If time is limited, prioritize the bold rows. Ask Sol for a small reproducer at the first discrepancy. Use the same input, seed, device, model settings and precision on the suspect revision and the last passing revision where compatible. A missing dependency or skipped case is a coverage gap, not evidence of a mathematical error.
+For preparation changes, start with the [integration checkpoint](#integration-checkpoint) and [public preparation and cache reuse](#public-preparation-and-cache-reuse). After CUDA preflight check [factory preparation](#factory-preparation-on-cuda) and [reference conversion](#reference-conversion-on-cuda). If a discrepancy appears, compare with the last passing revision under the same conditions. Record missing dependencies and skips separately.
 
 ### What about GitHub Actions?
 
@@ -56,7 +49,7 @@ Avoid unrestricted selections. Some legacy tests still create models on CPU even
 
 ## Integration checkpoint
 
-Use the [E12 supplement](planning/refactor/verification.md#e12-evidence-supplement) and the earlier [integration report](planning/refactor/verification.md) to compare the historical receipts with the exact revision in [the tracker](https://github.com/DIAGNijmegen/lightstream/issues/373). On a laptop with the installed test environment, use the separate checkout in section 1. Confirm `git rev-parse HEAD` matches the checkpoint before reporting results.
+Use the [E12 supplement](planning/refactor/verification.md#e12-evidence-supplement) and the earlier [integration report](planning/refactor/verification.md) to interpret results at their recorded revisions. The [final decision](planning/refactor/verification.md#final-owner-decision) covers the accepted revision. Use the separate checkout in section 1.
 
 ```sh
 python -m pytest -ra -v -m cpu_safe tests/engine/test_live_planning_data.py::test_bind_image_preserves_head_order_and_snaps_each_axis tests/engine/test_live_planning_data.py::test_output_sizes_use_the_actual_stride_provider tests/layers/test_streamingneighborhoodattention.py::test_dilated_fixture_residue_envelope_and_shifted_final_crop tests/test_gradient_comparison_examples.py
@@ -68,7 +61,7 @@ For a larger check, use section 5 for artifacts, the strict site and three data 
 
 ## 1. Prepare a separate checkout
 
-Keep Sol's working directory untouched. From an existing clone, run this once per machine. Choose a new directory if the example path already exists.
+Use a separate directory to preserve local edits. From an existing clone, run this once per machine. Choose a new directory if the example path already exists.
 
 ```sh
 git fetch origin refactor
@@ -78,7 +71,7 @@ git rev-parse HEAD
 git status --short
 ```
 
-For later runs in the checks checkout, inspect `git status --short` first. Preserve any local edits. Fetch again and use `git switch --detach origin/refactor` for the latest integrated version, or `git switch --detach <commit-SHA>` with the actual SHA from Sol. Record the SHA before running anything.
+For later runs in the checks checkout, inspect `git status --short` first. Preserve any local edits. Fetch again and use `git switch --detach origin/refactor` for the latest integrated version, or `git switch --detach <commit-SHA>` with the revision under review. Record the SHA before running anything.
 
 If collection reports an import of `graph_cache` or `minimum_square_tile` from `tests/geometry/test_legacy_minimum.py`, check the checkout revision and run `git status --short --ignored --untracked-files=all -- tests/geometry/test_legacy_minimum.py` and `git ls-files -- tests/geometry/test_legacy_minimum.py`. C06 retired those imports and deleted that test. On a revision containing C06, a remaining untracked or ignored copy can still be collected by pytest. Inspect and preserve any local work before removing or moving that leftover file outside the checkout. If Git lists the file as tracked, synchronize the checkout and guide to the intended revision instead. Then rerun the original command. The current replacement coverage is under [Reverse geometry and alignment](#reverse-geometry-and-alignment).
 
@@ -121,14 +114,13 @@ python -m pip check
 
 ## 2. Quick non-model checks
 
-Run the registry, structured output and marker controls on an workstation with the general environment. The FX case constructs a graph from nodes without a model forward. The validator checks the handoff files and their original dependency graph.
+Run the registry, structured output and marker controls on a workstation with the general environment. The FX case constructs a graph from nodes without a model forward.
 
 ```sh
 python -m pytest -ra -m cpu_safe tests/preparation/test_registry.py tests/engine/test_shared_outputs.py tests/test_device_selection.py
-python planning/refactor/validate.py
 ```
 
-Expect 16 passes (11 registry, 3 traversal and 2 selector cases) plus the validator summary. The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
+Expect 16 passes (11 registry, 3 traversal and 2 selector cases). The output checks include sorted nested paths, a root tensor and a symbolic mixed head. The graph uses FX nodes with no network forward.
 
 ### Planning and model geometry without a forward pass
 
@@ -197,7 +189,7 @@ Expect five passes with metadata alone. Two even windows with opposing half-cell
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_pointwise_contract.py
 ```
 
-Expect nine passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site. The fixed geometry group omits these cases.
+Expect nine passes with grid metadata only. An activation should keep all grid fields. A trailing linear projection changes only the channel count. Training dropout, missing evaluation statistics and normalization over spatial axes should be rejected at the call site.
 
 ### Interpolation geometry
 
@@ -205,7 +197,7 @@ Expect nine passes with grid metadata only. An activation should keep all grid f
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_interpolation_contract.py
 ```
 
-Expect 13 passes with grid metadata. At scale two, output index six first reads input two for bilinear and three for nearest. Missing overlap would lose contributions during replay. A duplicate input must identify its call site. The fixed geometry group excludes this file. End-to-end FP64 replay still needs separate CUDA evidence.
+Expect 13 passes with grid metadata. At scale two, output index six first reads input two for bilinear and three for nearest. Missing overlap would lose contributions during replay. A duplicate input must identify its call site. End-to-end FP64 replay still needs separate CUDA evidence.
 
 ### Attention borders
 
@@ -221,7 +213,7 @@ Expect six passes with metadata only. A 3 by 5 neighborhood on a 12 by 16 grid k
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_structural_contract.py
 ```
 
-Expect seven passes with metadata. Check the even-pool decoder skip in both operand orders. Branch losses (1, 2, 3, 1) and (3, 1, 2, 4) should combine to (3, 2, 3, 4). Repeated inputs get a single dependency. A trailing four-channel normalization works after a layout change. Accepting a spatial-axis normalization points to an axis error. Use this file separately from the fixed geometry group.
+Expect seven passes with metadata. Check the even-pool decoder skip in both operand orders. Branch losses (1, 2, 3, 1) and (3, 1, 2, 4) should combine to (3, 2, 3, 4). Repeated inputs get a single dependency. A trailing four-channel normalization works after a layout change. Accepting a spatial-axis normalization points to an axis error.
 
 ### Convolution windows
 
@@ -229,7 +221,7 @@ Expect seven passes with metadata. Check the even-pool decoder skip in both oper
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_convolution_contract.py
 ```
 
-Expect 15 metadata passes. A 17 by 23 grid gives 8 by 8 at grid stride (4, 9) and doubled origin (3, -1). The retained input borders are (1, 4, 4, 6). An empty valid interior must name the call and report its grid dimensions. The fixed geometry group omits this provider. T09 and propagation will connect it to live CUDA execution.
+Expect 15 metadata passes. A 17 by 23 grid gives 8 by 8 at grid stride (4, 9) and doubled origin (3, -1). The retained input borders are (1, 4, 4, 6). An empty valid interior must name the call and report its grid dimensions. T09 and propagation will connect it to live CUDA execution.
 
 ### Pooling windows
 
@@ -237,7 +229,7 @@ Expect 15 metadata passes. A 17 by 23 grid gives 8 by 8 at grid stride (4, 9) an
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_pooling_contract.py
 ```
 
-Expect 15 metadata passes. A 9 by 11 grid with a 2 by 3 window and default stride should give 4 by 3. Check for discarded input borders (2, 0, 1, 5) in the uneven case. Returning indices or accepting a zero stride indicates missing validation. Pool-specific FP64 model coverage is still open. The geometry group omits this file.
+Expect 15 metadata passes. A 9 by 11 grid with a 2 by 3 window and default stride should give 4 by 3. Check for discarded input borders (2, 0, 1, 5) in the uneven case. Returning indices or accepting a zero stride indicates missing validation. Pool-specific FP64 model coverage is still open.
 
 ### Symbolic call binding
 
@@ -245,7 +237,7 @@ Expect 15 metadata passes. A 9 by 11 grid with a 2 by 3 window and default strid
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_trace_contract.py
 ```
 
-Expect 15 passes. FX uses symbolic placeholders and reads module metadata. No tensor reaches a model. A repeated call should retain two sites, and the same tensor used twice should keep both references. A mask sent as data, a shared installed layer or an intermediate reducer should fail before installation. This file is outside the fixed geometry list.
+Expect 15 passes. FX uses symbolic placeholders and reads module metadata. No tensor reaches a model. A repeated call should retain two sites, and the same tensor used twice should keep both references. A mask sent as data, a shared installed layer or an intermediate reducer should fail before installation.
 
 ### Attention conversion
 
@@ -253,7 +245,7 @@ Expect 15 passes. FX uses symbolic placeholders and reads module metadata. No te
 python -m pytest -ra -v -m cpu_safe tests/layers/test_attention_layer_contract.py
 ```
 
-Expect three metadata passes. The shared projection should stay in evaluation mode even when the wrapper is training. Mutating the first tile must leave its saved coordinates intact. A second pass starts with a cleared cursor. This stand-in needs no attention backend. Real CUDA attention remains outside the fixed groups and deferred to section 4.
+Expect three metadata passes. The shared projection should stay in evaluation mode even when the wrapper is training. Mutating the first tile must leave its saved coordinates intact. A second pass starts with a cleared cursor. This stand-in needs no attention backend. See section 4 for real CUDA attention.
 
 ### Normalization and scaling
 
@@ -269,7 +261,7 @@ Expect 16 passes from object inspection. Restoring one of two wrappers must leav
 python -m pytest -ra -v -m cpu_safe tests/extensions/test_extension_registry.py
 ```
 
-Expect six passes with no skips. Two fresh interpreters check both import orders. Registering a replacement must leave other registries alone. A three-channel scale should reshape to (1, 3, 1, 1), and an unresolved size keyword must raise an error. This selector uses FX proxies without actual tensor inference. The listener omits the extension file.
+Expect six passes with no skips. Two fresh interpreters check both import orders. Registering a replacement must leave other registries alone. A three-channel scale should reshape to (1, 3, 1, 1), and an unresolved size keyword must raise an error. This selector uses FX proxies without actual tensor inference.
 
 ### Convolution identity
 
@@ -293,7 +285,7 @@ Expect seven metadata passes. A conflicting scale or missing reverse binding sho
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_forward_planning_contract.py tests/geometry/test_forward_binding_contract.py -p no:cacheprovider
 ```
 
-Expect 26 passes and zero skips. Legacy identity providers should carry sampling phase across an aligned skip and reject ambiguous resampling. Grouped heads must retain both output paths. Changing one scale from (2, 3) to (1, 3) should trigger the matching-extents error. A half-pixel origin shift with equal shapes and strides should trigger the grid-alignment error. For a 2 by 3 stride, a 17 by 23 input produces three 9 by 8 payloads. Rebinding the same data to 24 by 31 should give three 12 by 11 payloads. Repeated work, a fourth mask head or lost borders changing on a sibling branch indicates a planning regression. The symbolic fixture rejects real input. Listener coverage excludes these files.
+Expect 26 passes and zero skips. Legacy identity providers should carry sampling phase across an aligned skip and reject ambiguous resampling. Grouped heads must retain both output paths. Changing one scale from (2, 3) to (1, 3) should trigger the matching-extents error. A half-pixel origin shift with equal shapes and strides should trigger the grid-alignment error. For a 2 by 3 stride, a 17 by 23 input produces three 9 by 8 payloads. Rebinding the same data to 24 by 31 should give three 12 by 11 payloads. Repeated work, a fourth mask head or lost borders changing on a sibling branch indicates a planning regression. The symbolic fixture rejects real input.
 
 ### Reversible installation
 
@@ -301,7 +293,7 @@ Expect 26 passes and zero skips. Legacy identity providers should carry sampling
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_transaction_contract.py tests/preparation/test_transaction_registry.py tests/preparation/test_transaction_reducer_groups.py tests/layers/test_attention_layer_contract.py::test_conversion_preserves_root_registrations_and_removable_hooks
 ```
 
-Expect 20 passes before any eager model call. An injected second conversion failure must restore both aliases, the tied parameter, its optimizer and gradient, and the original hook handle. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Two uses of native addition must retain separate graph identities. Inspect the original reducer and shared layer identities after rollback. The attention stand-in needs no optional backend. The fixed groups omit these exact files.
+Expect 20 passes before any eager model call. An injected second conversion failure must restore both aliases, the tied parameter, its optimizer and gradient, and the original hook handle. Register two reducers in reverse order. The first public reducer must still get (a, b, a), followed by the dense merge and second reducer. A failed constructor must restore the original model and state. Two uses of native addition must retain separate graph identities. Inspect the original reducer and shared layer identities after rollback. The attention stand-in needs no optional backend.
 
 ### Reverse geometry and alignment
 
@@ -309,7 +301,7 @@ Expect 20 passes before any eager model call. An injected second conversion fail
 python -m pytest -ra -v -m cpu_safe tests/geometry/test_backward_plan_contract.py tests/geometry/test_alignment_controls.py
 ```
 
-Expect 25 passes and zero skips. An external call with a different target must fail both backward propagation and finalization. A width of 10 with opposing losses of three leaves a common step of four. Independent heads can each advance seven. A wider head bound must not expand the forward-valid interior, and stricter bounds constrain each side. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression. The listener geometry group omits these files.
+Expect 25 passes and zero skips. An external call with a different target must fail both backward propagation and finalization. A width of 10 with opposing losses of three leaves a common step of four. Independent heads can each advance seven. A wider head bound must not expand the forward-valid interior, and stricter bounds constrain each side. A one-pixel tile at stride two should fail. A 2 by 2 tile on a 4 by 4 image should end at (2, 2). On a 9 by 11 tile the stride-two point sample yields a 5 by 6 output. For a 24 by 30 image the shifted final origin must be (16, 20). A three by five padded convolution on an 8 by 12 tile leaves a 6 by 8 step. Grouped outputs must agree on their valid interior. A step of zero, an omitted border or a last origin off the lattice signals a regression.
 
 For the public tile-independent API and the retained square report, use FX proxies, meta parameters and static call records only.
 
@@ -341,7 +333,7 @@ Expect seven passes. The stride-six example with upsampling needs a 12 by 12 inp
 python -m pytest -ra -v -m cpu_safe tests/preparation/test_cache.py tests/preparation/test_cache_fingerprint.py -p no:cacheprovider
 ```
 
-Expect 31 passes and zero skips. A stateless external activation must reuse a strict plan across registry copies. A changed geometry option must invalidate it. Reject an absent configuration for a dependent operator and reject declarations returning `None`. Symbolic tracing uses metadata only. Both lifted-buffer controls should reuse the strict plan after a new capture or a model copy. A mismatch at `nodes[2]` on those controls blocks evidence for the saliency gate. Changing a real buffer path or dtype must still invalidate the cache. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. The fixed groups omit these tests. T22 introduced private setup. T23 activates it through the public constructor and factory.
+Expect 31 passes and zero skips. A stateless external activation must reuse a strict plan across registry copies. A changed geometry option must invalidate it. Reject an absent configuration for a dependent operator and reject declarations returning `None`. Symbolic tracing uses metadata only. Both lifted-buffer controls should reuse the strict plan after a new capture or a model copy. A mismatch at `nodes[2]` on those controls blocks evidence for the saliency gate. Changing a real buffer path or dtype must still invalidate the cache. New weights with matching shapes should allow reuse. A stride change, missing running statistics or a different provider version must prevent reuse. A plan copied between different strides must fail validation. A warm hit should use the current size rule without rerunning geometry. T22 introduced private setup. T23 activates it through the public constructor and factory.
 
 The three indexed-buffer cases use metadata only. Inspect geometry before encoding on an independent copy and rebinding to the live model. After a successful or failed trace, the original model must keep its own attributes and module identities. A matching fresh trace must accept the strict plan. A changed graph must still fail validation.
 
@@ -626,7 +618,7 @@ python -m pytest -ra -v -m "cuda and cuda_integration and not natten" tests/laye
 
 ### Normalization and scaling on CUDA
 
-After the section 3 preflight, Stephan can run this selection outside the fixed groups.
+After the section 3 preflight, Stephan can run this selection on the allocated GPU.
 
 ```sh
 python -m pytest -ra -v -m cuda tests/layers/test_normalization_contract.py
@@ -656,7 +648,7 @@ Expect four passes without skips. Compare both inputs and every named weight gra
 
 ### Convolution identity on CUDA
 
-After the section 3 preflight, Stephan can run this selection outside the fixed groups.
+After the section 3 preflight, Stephan can run this selection on the allocated GPU.
 
 ```sh
 python -m pytest -ra -v -m cuda tests/layers/test_convolution_installation.py
@@ -666,7 +658,7 @@ Expect 3 passes and zero skips. For each of three FP64 image sizes both branches
 
 ### Interpolation installation on CUDA
 
-After the section 3 preflight, Stephan can run this selection outside the fixed groups.
+After the section 3 preflight, Stephan can run this selection on the allocated GPU.
 
 ```sh
 python -m pytest -ra -v -m cuda tests/layers/test_upsampling_contract.py
@@ -682,7 +674,7 @@ Run the section 3 preflight in the same GPU allocation first. Stop on failure or
 python -m pytest -ra -v -m cuda tests/preparation/test_analytical_setup_cuda.py
 ```
 
-Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls. The separate `preparation` listener group selects these same four cases. Check issue #373 before running. A laptop without CUDA can skip this selection. The `full` group excludes it.
+Expect four passes and no skips. For tile widths 8 and 12, compare analytical paths and image sizes against independent FP64 CUDA results on a square and a larger odd rectangle. The masked case has two public leaves. The dense leaf uses one spatial grid. The fused leaf uses six payloads. Check for unexpected setup probes, reordered payloads or changed output dimensions. Skips leave the comparison open. Output values and gradients have separate controls. A laptop without CUDA can skip this selection.
 
 ### Factory preparation on CUDA
 
@@ -1164,19 +1156,18 @@ Use the strict site command above. Verify links and captions on the [quickstart]
 
 For model-specific instructions see [ResNet](docs/models/resnet.md), [ConvNeXt](docs/models/convnext.md) and [attention](docs/models/nat.md). Keep the latter on compatible owner-managed hardware under section 4. A shape mismatch, stale model alias or missing head gradient indicates a guide or factory problem. Record strict rendering and examples separately.
 
-## 6. Send results to Sol
+## 6. Report results
 
 Use `-ra` for skip and failure reasons. Add `--junitxml=../lightstream-results.xml` to an individual pytest invocation to save a report. Use a distinct filename per run. A zero exit code can include skips. Zero tests collected is not a pass.
 
 ```text
-Owner verification for <task or PR>, refactor SHA <git rev-parse HEAD>
+Owner verification for <task or PR>, SHA <git rev-parse HEAD>
 Machine / OS / Python / torch / CUDA / GPU / NATTEN:
 Exact command:
 Passed / failed / skipped / unrun:
 First failure and traceback or report path:
 Last passing SHA for this case, if known:
-Please record this against the tested revision and triage any defect.
-Continue unrelated implementation without waiting for further runs.
+Relevant case, tile size, first mismatch and expected outcome:
 ```
 
-Keep full logs locally. Send Sol the relevant failure and revision first. For the broader project see [tracker #373](https://github.com/DIAGNijmegen/lightstream/issues/373).
+Keep full logs locally. Send the relevant failure and tested revision first. Record the outcome on the affected issue or PR. For the five deferred attention failures use [#579](https://github.com/DIAGNijmegen/lightstream/issues/579).
