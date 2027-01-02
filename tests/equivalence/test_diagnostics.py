@@ -58,10 +58,10 @@ def test_example_reports_missing_and_divergent_gradients(monkeypatch, capsys):
         "divergent": torch.tensor([0.0, -0.5], dtype=torch.float64),
         "invalid": torch.tensor([0.0, float("nan")], dtype=torch.float64),
     }
-    report_gradients(metadata, stream, normal)
+    assert not report_gradients(metadata, stream, normal)
     report = capsys.readouterr().out
-    assert "Frozen parameters excluded: 1" in report
-    assert "missing: MISSING gradient (streaming)" in report
-    assert "invalid: INVALID gradient" in report
-    assert "Parameter gradients: 1/3 compared" in report
+    assert "frozen: SKIPPED (frozen)" in report
+    assert "missing: FAIL MISSING gradient (streaming)" in report
+    assert "invalid: FAIL INVALID gradient (shape/dtype mismatch or nonfinite)" in report
+    assert "Parameter gradients: FAIL; 1/3 compared" in report
     assert "divergent:" in report and "max abs diff=5.000000e-01" in report
