@@ -933,13 +933,45 @@ Expect one pass. The case checks CUDA at the attention boundary, compares full a
 
 ### Attention layer parity
 
-Use the section 4 allocation and environment only. After the strict smoke passes, compare native and streamed NCHW values, positional bias and gradients with the pinned backend, including shifted boundaries.
+Use the section 4 allocation and environment only. After the strict smoke
+passes, run the primary strict comparison with NATTEN GEMM off and both
+PyTorch and NATTEN TF32 disabled. It compares native and streamed NCHW values,
+positional bias and gradients, including shifted boundaries. The test-scoped
+settings are restored afterward.
 
 ```bash
-LIGHTSTREAM_REQUIRE_NATTEN=1 python -m pytest -ra -v -m natten tests/layers/test_streamingneighborhoodattention.py
+LIGHTSTREAM_REQUIRE_NATTEN=1 \
+LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 \
+LIGHTSTREAM_NATTEN_DISABLE_TF32=1 \
+LIGHTSTREAM_NATTEN_GEMM_ROUTE=off \
+  python -m pytest -ra -v -s -m natten \
+  tests/layers/test_streamingneighborhoodattention.py --tb=short -p no:cacheprovider
 ```
 
-Expect 21 selected. Record any backend or device skips separately. A failure to load the pinned backend is a setup gap. A mismatch in weights, border placement or argument order needs investigation.
+Expect 21 selected and require all 21 to pass for this check. Five focused
+cases passed with GEMM off in a prior owner run; the full 21-case selection
+under these settings remains unverified. Record the revision, device, route
+and any skips. A missing backend is a setup gap; a numerical mismatch remains
+a failure and needs investigation.
+
+### GEMM-on strict parity check
+
+To investigate the same 21 cases with GEMM on, run the following separately.
+It retains the original strict assertions and tolerances and restores the
+route and precision settings afterward.
+
+```bash
+LIGHTSTREAM_REQUIRE_NATTEN=1 \
+LIGHTSTREAM_NATTEN_DIAGNOSTIC_IEEE=1 \
+LIGHTSTREAM_NATTEN_DISABLE_TF32=1 \
+LIGHTSTREAM_NATTEN_GEMM_ROUTE=on \
+  python -m pytest -ra -v -s -m natten \
+  tests/layers/test_streamingneighborhoodattention.py --tb=short -p no:cacheprovider
+```
+
+A prior owner run on one GPU reported five failures under these GEMM-on
+settings. Keep those failures visible and record the full result; this strict
+check is separate from the [GEMM-on accuracy budget evidence](#establish-a-separate-gemm-on-accuracy-budget).
 
 ### Investigate the five attention parity failures
 
